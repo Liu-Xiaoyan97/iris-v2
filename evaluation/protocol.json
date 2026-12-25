@@ -1,0 +1,26 @@
+{
+  "wikitext": {
+    "samples_sha256": "ce9b4a48b4acf3b2ac23fa8610109fa5bcaeff78749cfda0879963d07d872752",
+    "tokenizer_sha256": "1fe93b6152957cf9cfd6d89002467f789ce8b3f3e000b3a2edf27c808ddd0b9e",
+    "arrays": {
+      "x": "e1ed1bfdd07879ca685430ba418300880ad9cfde71fb30ccdcb23be715d5a355",
+      "y": "d8035e232196c341b5c93c39f060e5eb288f12e93381161ac79799b9edac95c9",
+      "doc": "78df5ae5aa42dec664e843d65001a0cfbd651188ef37037bab4d73223ed00883",
+      "words": "fbcafe7c4767816b282c184ce3813d552a84c99d2a61b683be92098d29f66248"
+    },
+    "documents": 62,
+    "words": 241335,
+    "targets": 272031,
+    "context": 1024,
+    "windows": 297,
+    "prefix": 50256
+  },
+  "slimpajama": {
+    "arrays_file": "slim_eval_shards3_4.npz",
+    "npz_sha256": "74ee47828bc3159cfc36d9673a46f92506110a73fbef0ca2a39357ee8a57a51c",
+    "n_windows": 2000,
+    "targets_per_window": 1023,
+    "context": 1024,
+    "total_targets": 2046000
+  }
+}

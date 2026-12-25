@@ -1,0 +1,4 @@
+# 训练机需另行安装匹配 CUDA 的 PyTorch 与 Triton。历史版本见 README。
+numpy==2.2.6
+pyarrow==20.0.0
+tokenizers>=0.21,<0.24

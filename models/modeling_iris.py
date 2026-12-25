@@ -1,0 +1,409 @@
+"""Iris causal language model with GPT-2 tokenizer configuration."""
+
+from dataclasses import dataclass
+import json
+from pathlib import Path
+from typing import Any
+
+import torch
+from torch import nn
+from torch.nn import functional as F
+
+try:
+    from transformers import PretrainedConfig
+except ImportError:
+    class PretrainedConfig:
+        """Minimal fallback when transformers is not installed."""
+
+        model_type: str = ""
+
+        def __init__(self, **kwargs):
+            for key, value in kwargs.items():
+                setattr(self, key, value)
+
+        def to_dict(self) -> dict[str, Any]:
+            return {**self.__dict__, "model_type": self.model_type}
+
+        @classmethod
+        def from_dict(cls, config_dict: dict[str, Any], **kwargs):
+            data = dict(config_dict)
+            data.pop("model_type", None)
+            data.update(kwargs)
+            return cls(**data)
+
+        def save_pretrained(self, save_directory: str | Path):
+            path = Path(save_directory)
+            path.mkdir(parents=True, exist_ok=True)
+            (path / "config.json").write_text(
+                json.dumps(self.to_dict(), indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+
+        @classmethod
+        def from_pretrained(cls, pretrained_model_name_or_path: str | Path, **kwargs):
+            path = Path(pretrained_model_name_or_path)
+            if path.is_dir():
+                path = path / "config.json"
+            return cls.from_dict(json.loads(path.read_text(encoding="utf-8")), **kwargs)
+
+from .utils import DenseSwiGLU, Mixer
+
+
+def _validate_positive_int(name: str, value: Any):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"{name} must be a positive integer, got {value!r}")
+
+
+class IrisConfig(PretrainedConfig):
+    """Configuration for Iris models (defaults match Iris B0 + GPT-2 tokenizer)."""
+
+    model_type = "iris"
+
+    def __init__(
+        self,
+        # GPT-2 tokenizer settings (tiktoken / HF GPT2TokenizerFast)
+        vocab_size: int = 50257,
+        bos_token_id: int = 50256,
+        eos_token_id: int = 50256,
+        pad_token_id: int | None = None,
+        tie_word_embeddings: bool = True,
+        # Core architecture (defaults match Iris B0)
+        hidden_size: int | None = None,
+        num_hidden_layers: int | None = None,
+        expansion: int = 2,
+        mixer_dim: int | None = None,
+        num_attention_heads: int | None = None,
+        head_dim: int | None = None,
+        intermediate_size: int | None = None,
+        local_kernel_size: int = 4,
+        kernel_size: int = 129,  # Legacy metadata only; causal conv uses local_kernel_size
+        max_position_embeddings: int = 1024,
+        layer_norm_epsilon: float = 1e-5,
+        initializer_range: float = 0.02,
+        # Dropout & loss
+        embd_pdrop: float = 0.0,
+        resid_pdrop: float = 0.0,
+        ce_chunk_size: int = 256,
+        # Mixer / Block architecture options
+        readout_mode: str = "read_before_write",
+        gate_granularity: str = "head",
+        use_retention_prior: bool = True,
+        ffn_bias: bool = False,
+        use_norm_after_embedding: bool = False,
+        # Compatibility aliases used in Iris configs/scripts
+        n_embd: int | None = None,
+        n_layer: int | None = None,
+        num_groups: int | None = None,
+        group_dim: int | None = None,
+        dense_inner: int | None = None,
+        **kwargs,
+    ):
+        # Resolve HuggingFace-style names and Iris repo aliases consistently.
+        resolved_hidden = hidden_size if hidden_size is not None else (n_embd if n_embd is not None else 512)
+        if hidden_size is not None and n_embd is not None and hidden_size != n_embd:
+            raise ValueError(f"Conflicting hidden_size ({hidden_size}) and n_embd ({n_embd})")
+
+        resolved_layers = (
+            num_hidden_layers if num_hidden_layers is not None else (n_layer if n_layer is not None else 21)
+        )
+        if num_hidden_layers is not None and n_layer is not None and num_hidden_layers != n_layer:
+            raise ValueError(f"Conflicting num_hidden_layers ({num_hidden_layers}) and n_layer ({n_layer})")
+
+        resolved_heads = (
+            num_attention_heads
+            if num_attention_heads is not None
+            else (num_groups if num_groups is not None else 16)
+        )
+        if num_attention_heads is not None and num_groups is not None and num_attention_heads != num_groups:
+            raise ValueError(f"Conflicting num_attention_heads ({num_attention_heads}) and num_groups ({num_groups})")
+
+        resolved_inter = (
+            intermediate_size
+            if intermediate_size is not None
+            else (dense_inner if dense_inner is not None else 2720)
+        )
+        if intermediate_size is not None and dense_inner is not None and intermediate_size != dense_inner:
+            raise ValueError(f"Conflicting intermediate_size ({intermediate_size}) and dense_inner ({dense_inner})")
+
+        resolved_mixer_dim = resolved_hidden * expansion if mixer_dim is None else mixer_dim
+        if resolved_mixer_dim != resolved_hidden * expansion:
+            raise ValueError(
+                f"mixer_dim ({resolved_mixer_dim}) must equal hidden_size * expansion "
+                f"({resolved_hidden * expansion})"
+            )
+        if resolved_mixer_dim % resolved_heads != 0:
+            raise ValueError(
+                f"mixer_dim ({resolved_mixer_dim}) must be divisible by num_attention_heads ({resolved_heads})"
+            )
+
+        expected_head_dim = resolved_mixer_dim // resolved_heads
+        resolved_head_dim = head_dim if head_dim is not None else (group_dim if group_dim is not None else expected_head_dim)
+        if resolved_head_dim != expected_head_dim:
+            raise ValueError(
+                f"head_dim ({resolved_head_dim}) must equal mixer_dim // num_attention_heads ({expected_head_dim})"
+            )
+
+        for name, val in (
+            ("vocab_size", vocab_size),
+            ("hidden_size", resolved_hidden),
+            ("num_hidden_layers", resolved_layers),
+            ("expansion", expansion),
+            ("mixer_dim", resolved_mixer_dim),
+            ("num_attention_heads", resolved_heads),
+            ("head_dim", resolved_head_dim),
+            ("intermediate_size", resolved_inter),
+            ("local_kernel_size", local_kernel_size),
+            ("max_position_embeddings", max_position_embeddings),
+            ("ce_chunk_size", ce_chunk_size),
+        ):
+            _validate_positive_int(name, val)
+
+        if readout_mode not in ("read_before_write", "read_after_write"):
+            raise ValueError("readout_mode must be 'read_before_write' or 'read_after_write'")
+        if gate_granularity not in ("head", "element"):
+            raise ValueError("gate_granularity must be 'head' or 'element'")
+
+        super().__init__(
+            bos_token_id=bos_token_id,
+            eos_token_id=eos_token_id,
+            pad_token_id=pad_token_id,
+            tie_word_embeddings=tie_word_embeddings,
+            **kwargs,
+        )
+
+        # Standard HuggingFace names
+        self.vocab_size = vocab_size
+        self.hidden_size = resolved_hidden
+        self.num_hidden_layers = resolved_layers
+        self.expansion = expansion
+        self.mixer_dim = resolved_mixer_dim
+        self.num_attention_heads = resolved_heads
+        self.head_dim = resolved_head_dim
+        self.intermediate_size = resolved_inter
+        self.local_kernel_size = local_kernel_size
+        self.kernel_size = kernel_size
+        self.max_position_embeddings = max_position_embeddings
+        self.layer_norm_epsilon = layer_norm_epsilon
+        self.initializer_range = initializer_range
+        self.embd_pdrop = embd_pdrop
+        self.resid_pdrop = resid_pdrop
+        self.ce_chunk_size = ce_chunk_size
+        self.readout_mode = readout_mode
+        self.gate_granularity = gate_granularity
+        self.use_retention_prior = use_retention_prior
+        self.ffn_bias = ffn_bias
+        self.use_norm_after_embedding = use_norm_after_embedding
+
+        # Also store Iris aliases for compatibility with existing repo configs/scripts
+        self.n_embd = resolved_hidden
+        self.n_layer = resolved_layers
+        self.num_groups = resolved_heads
+        self.group_dim = resolved_head_dim
+        self.dense_inner = resolved_inter
+
+
+@dataclass
+class IrisCausalLMOutput:
+    """Output container matching HuggingFace CausalLM attribute conventions."""
+
+    loss: torch.Tensor | None = None
+    logits: torch.Tensor | None = None
+    past_key_values: tuple[tuple[torch.Tensor, torch.Tensor], ...] | None = None
+
+
+class Block(nn.Module):
+    def __init__(self, config: IrisConfig):
+        super().__init__()
+        self.ln1 = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
+        self.ln2 = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
+        self.mixer = Mixer(config)
+        self.ffn = DenseSwiGLU(config)
+        self.resid_drop = nn.Dropout(config.resid_pdrop) if config.resid_pdrop > 0 else nn.Identity()
+
+    def forward(self, x: torch.Tensor, past_key_value=None, use_cache: bool = False):
+        mixed = self.mixer(self.ln1(x), past_key_value=past_key_value, use_cache=use_cache)
+        cache = None
+        if use_cache:
+            mixed, cache = mixed
+        x = x + self.resid_drop(mixed)
+        x = x + self.resid_drop(self.ffn(self.ln2(x)))
+        return (x, cache) if use_cache else x
+
+
+class IrisForCausalLM(nn.Module):
+    def __init__(self, config: IrisConfig):
+        super().__init__()
+        self.config = config
+        self.we = nn.Embedding(config.vocab_size, config.hidden_size)
+        self.embd_drop = nn.Dropout(config.embd_pdrop) if config.embd_pdrop > 0 else nn.Identity()
+        self.norm_after_embedding = (
+            nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
+            if config.use_norm_after_embedding
+            else nn.Identity()
+        )
+        self.block = nn.ModuleList([Block(config) for _ in range(config.num_hidden_layers)])
+        self.norm_before_lm_head = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+
+        self.apply(self._init_weights)
+        if config.tie_word_embeddings:
+            self.tie_weights()
+
+    def _init_weights(self, module: nn.Module):
+        if isinstance(module, (nn.Linear, nn.Embedding)):
+            nn.init.normal_(module.weight, mean=0.0, std=self.config.initializer_range)
+            if getattr(module, "bias", None) is not None:
+                nn.init.zeros_(module.bias)
+
+    def tie_weights(self):
+        self.lm_head.weight = self.we.weight
+
+    def _chunked_cross_entropy(
+        self,
+        hidden_states: torch.Tensor,
+        labels: torch.Tensor,
+        labels_shifted: bool = False,
+    ) -> torch.Tensor:
+        """Compute exact FP32 next-token cross-entropy without materializing full logits."""
+        offset = 0 if labels_shifted else 1
+        end = hidden_states.size(1) - offset
+        if end <= 0:
+            raise ValueError("Sequence length must be >= 2 when labels_shifted=False")
+
+        ce_sum = hidden_states.sum() * 0.0
+        n_valid = torch.zeros((), dtype=torch.int64, device=hidden_states.device)
+        chunk = self.config.ce_chunk_size
+        for start in range(0, end, chunk):
+            stop = min(start + chunk, end)
+            logits = self.lm_head(hidden_states[:, start:stop]).float()
+            targets = labels[:, start + offset : stop + offset]
+            valid = targets != -100
+            if not bool(valid.any()):
+                continue
+            token_ce = F.cross_entropy(
+                logits.reshape(-1, logits.size(-1)),
+                targets.reshape(-1),
+                ignore_index=-100,
+                reduction="sum",
+            )
+            ce_sum = ce_sum + token_ce
+            n_valid = n_valid + valid.sum()
+        return ce_sum / n_valid.clamp_min(1)
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        labels: torch.Tensor | None = None,
+        past_key_values=None,
+        use_cache: bool = False,
+        logits_to_keep: int = 0,
+        labels_shifted: bool = False,
+    ) -> IrisCausalLMOutput:
+        if past_key_values is not None:
+            if not use_cache:
+                raise ValueError("past_key_values requires use_cache=True")
+            if len(past_key_values) != len(self.block):
+                raise ValueError(
+                    f"Expected {len(self.block)} cached layer states, got {len(past_key_values)}"
+                )
+
+        x = self.norm_after_embedding(self.embd_drop(self.we(input_ids)))
+        cache = [] if use_cache else None
+        for i, block in enumerate(self.block):
+            past_key_value = past_key_values[i] if past_key_values is not None else None
+            out = block(x, past_key_value=past_key_value, use_cache=use_cache)
+            if use_cache:
+                x, block_cache = out
+                cache.append(block_cache)
+            else:
+                x = out
+
+        x = self.norm_before_lm_head(x)
+        if labels is not None:
+            loss = self._chunked_cross_entropy(x, labels, labels_shifted=labels_shifted)
+            return IrisCausalLMOutput(
+                loss=loss,
+                logits=None,
+                past_key_values=tuple(cache) if use_cache else None,
+            )
+
+        kept = x if logits_to_keep == 0 else x[:, -logits_to_keep:]
+        logits = self.lm_head(kept)
+        return IrisCausalLMOutput(
+            loss=None,
+            logits=logits,
+            past_key_values=tuple(cache) if use_cache else None,
+        )
+
+    @torch.inference_mode()
+    def generate(
+        self,
+        input_ids: torch.Tensor,
+        max_new_tokens: int = 64,
+        temperature: float = 1.0,
+        top_k: int | None = None,
+        top_p: float | None = None,
+        eos_token_id: int | None = None,
+    ) -> torch.Tensor:
+        """Autoregressive decoding using incremental ``(conv_state, recurrent_state)`` cache."""
+        if eos_token_id is None:
+            eos_token_id = self.config.eos_token_id
+        cache = None
+        current = input_ids
+        finished = torch.zeros(input_ids.size(0), dtype=torch.bool, device=input_ids.device)
+        out = input_ids
+        for _ in range(max_new_tokens):
+            result = self(current, past_key_values=cache, use_cache=True, logits_to_keep=1)
+            cache = result.past_key_values
+            logits = result.logits[:, -1, :].float()
+            if temperature <= 0:
+                next_token = logits.argmax(dim=-1, keepdim=True)
+            else:
+                logits = logits / temperature
+                if top_k is not None and top_k > 0:
+                    threshold = logits.topk(min(top_k, logits.size(-1))).values[:, -1:]
+                    logits = logits.masked_fill(logits < threshold, -torch.inf)
+                if top_p is not None and 0.0 < top_p < 1.0:
+                    sorted_logits, sorted_indices = logits.sort(descending=True)
+                    probs = sorted_logits.softmax(dim=-1)
+                    drop = probs.cumsum(dim=-1) > top_p
+                    drop[:, 1:] = drop[:, :-1].clone()
+                    drop[:, 0] = False
+                    logits = logits.masked_fill(drop.scatter(1, sorted_indices, drop), -torch.inf)
+                next_token = torch.multinomial(logits.softmax(dim=-1), num_samples=1)
+
+            if eos_token_id is not None and eos_token_id >= 0:
+                next_token = torch.where(finished[:, None], eos_token_id, next_token)
+                finished = finished | (next_token[:, 0] == eos_token_id)
+            out = torch.cat((out, next_token), dim=-1)
+            current = next_token
+            if eos_token_id is not None and eos_token_id >= 0 and bool(finished.all()):
+                break
+        return out
+
+    def save_pretrained(self, save_directory: str | Path):
+        path = Path(save_directory)
+        path.mkdir(parents=True, exist_ok=True)
+        torch.save(self.state_dict(), path / "pytorch_model.bin")
+        self.config.save_pretrained(path)
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        load_directory: str | Path,
+        map_location: str = "cpu",
+        device=None,
+        strict: bool = True,
+    ):
+        path = Path(load_directory)
+        config = IrisConfig.from_pretrained(path)
+        model = cls(config)
+        state = torch.load(path / "pytorch_model.bin", map_location="cpu", weights_only=True)
+        model.load_state_dict(state, strict=strict)
+        if config.tie_word_embeddings:
+            model.tie_weights()
+        return model.to(device if device is not None else map_location)
+
+
+def count_params(model: nn.Module) -> int:
+    return sum(p.numel() for p in model.parameters())
