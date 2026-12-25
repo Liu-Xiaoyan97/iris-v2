@@ -38,7 +38,8 @@ def make_optimizer(model, p):
     token_weight = token_emb.weight
     if getattr(model.config, "tie_word_embeddings", True) and token_weight is not model.lm_head.weight:
         raise RuntimeError("Input/output embeddings must be tied when tie_word_embeddings=True")
-    hidden, local, adam = [], [], []
+    hidden, gate, local, adam = [], [], [], []
+    multi_slot = getattr(model.config, "num_slots", 1) > 1
     seen = set()
     for name, value in model.named_parameters():
         if not value.requires_grad or id(value) in seen:
@@ -56,17 +57,48 @@ def make_optimizer(model, p):
         is_retention_prior = (
             name == "retention_prior" or name.endswith(".retention_prior")
         )
+        is_gate_proj = (
+            multi_slot
+            and value.ndim == 2
+            and value.shape[0] % 3 == 0
+            and (name == "kernel_proj.weight" or name.endswith(".kernel_proj.weight"))
+        )
         is_matrix = sum(d > 1 for d in value.shape) >= 2
         if is_matrix and not embedding and not is_retention_prior:
-            (hidden if value.ndim == 2 else local).append(value)
+            if is_gate_proj:
+                gate.append(value)
+            elif value.ndim == 2:
+                hidden.append(value)
+            else:
+                local.append(value)
         else:
             adam.append(value)
     wd = p["optimizer"]["weight_decay"]
     groups = [
-        dict(params=hidden, use_muon=True, weight_decay=wd, lr_scale=p.get("hidden_lr_multiplier", 2), role="hidden_muon"),
-        dict(params=local, use_muon=True, weight_decay=wd, lr_scale=1, role="local_muon"),
-        dict(params=adam, use_muon=False, weight_decay=0., lr_scale=1, role="adamw"),
+        dict(
+            params=hidden,
+            use_muon=True,
+            weight_decay=wd,
+            lr_scale=p.get("hidden_lr_multiplier", 2),
+            muon_chunks=1,
+            role="hidden_muon",
+        ),
     ]
+    if gate:
+        groups.append(
+            dict(
+                params=gate,
+                use_muon=True,
+                weight_decay=wd,
+                lr_scale=p.get("hidden_lr_multiplier", 2),
+                muon_chunks=3,
+                role="gate_muon",
+            )
+        )
+    groups.extend([
+        dict(params=local, use_muon=True, weight_decay=wd, lr_scale=1, muon_chunks=1, role="local_muon"),
+        dict(params=adam, use_muon=False, weight_decay=0., lr_scale=1, role="adamw"),
+    ])
     ids = [id(x) for group in groups for x in group["params"]]
     count = sum(1 for q in model.parameters() if q.requires_grad)
     if len(ids) != len(set(ids)) or len(ids) != count:

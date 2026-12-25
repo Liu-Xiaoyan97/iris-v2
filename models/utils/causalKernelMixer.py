@@ -739,18 +739,39 @@ class CausalSplitProjection(nn.Module):
             groups=self.hidden_size,
             bias=False,
         )
-        with torch.no_grad():
-            self.causalconv.weight.zero_()
-            self.causalconv.weight[:, 0, -1] = 1.0
+        if self.num_slots == 1:
+            with torch.no_grad():
+                self.causalconv.weight.zero_()
+                self.causalconv.weight[:, 0, -1] = 1.0
+            self.read_conv = None
+        else:
+            with torch.no_grad():
+                self.causalconv.weight.zero_()
+                if self.local_kernel_size >= 2:
+                    self.causalconv.weight[:, 0, -2] = 0.8
+                    self.causalconv.weight[:, 0, -1] = 0.2
+                else:
+                    self.causalconv.weight[:, 0, -1] = 1.0
+            self.read_conv = nn.Conv1d(
+                in_channels=self.hidden_size,
+                out_channels=self.hidden_size,
+                kernel_size=self.local_kernel_size,
+                padding=0,
+                groups=self.hidden_size,
+                bias=False,
+            )
+            with torch.no_grad():
+                self.read_conv.weight.zero_()
+                self.read_conv.weight[:, 0, -1] = 1.0
 
         self.kernel_proj = nn.Linear(self.hidden_size, 3 * self.gate_dim, bias=False)
 
-    def _apply_causal_conv(
+    def _prepare_conv_input(
         self,
         hidden_states: torch.Tensor,
         past_key_value: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        """Apply strictly causal depthwise conv1d over ``(B, T, C)``."""
+        """Build strictly causal padded/cached Conv1d input ``(B, C, T + K - 1)`` and next cache."""
         x = hidden_states.transpose(1, 2)  # (B, C, T)
         k = self.local_kernel_size
         if k > 1:
@@ -768,8 +789,7 @@ class CausalSplitProjection(nn.Module):
             conv_input = x
             next_past = x[:, :, :0]
 
-        conv_out = self.causalconv(conv_input)  # (B, C, T) — exact length T, no future leakage
-        return conv_out.transpose(1, 2), next_past
+        return conv_input, next_past
 
     def forward(
         self,
@@ -778,13 +798,22 @@ class CausalSplitProjection(nn.Module):
         use_cache: bool = False,
     ):
         batch_size, seq_len, _ = hidden_states.shape
-        hidden_states, next_past = self._apply_causal_conv(
+        conv_input, next_past = self._prepare_conv_input(
             hidden_states, past_key_value=past_key_value
         )
-        hidden_states = self.kernel_proj(hidden_states)
 
-        # All 3 gates have equal width (gate_dim), so chunk(3) is exact.
-        read_gate, write_gate, time_decay = hidden_states.chunk(3, dim=-1)
+        if self.num_slots == 1:
+            conv_hidden = self.causalconv(conv_input).transpose(1, 2)
+            projected = self.kernel_proj(conv_hidden)
+            # All 3 gates have equal width (gate_dim), so chunk(3) is exact.
+            read_gate, write_gate, time_decay = projected.chunk(3, dim=-1)
+        else:
+            write_hidden = self.causalconv(conv_input).transpose(1, 2)
+            read_hidden = self.read_conv(conv_input).transpose(1, 2)
+            w_read = self.kernel_proj.weight[:self.gate_dim]
+            w_write_decay = self.kernel_proj.weight[self.gate_dim:]
+            read_gate = F.linear(read_hidden, w_read)
+            write_gate, time_decay = F.linear(write_hidden, w_write_decay).chunk(2, dim=-1)
 
         gate_last = self.num_slots if self.gate_granularity == "head" else self.head_dim
         read_gate = read_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
@@ -850,7 +879,23 @@ class Mixer(nn.Module):
 
         # Strictly per-token, per-head RMSNorm over head_dim (D); replaces nn.GroupNorm
         # to avoid normalizing across the sequence dimension T (which leaks future tokens).
-        self.group_norm = RMSNorm(self.head_dim, eps=self.eps, elementwise_affine=False)
+        if self.num_slots == 1:
+            self.group_norm = RMSNorm(self.head_dim, eps=self.eps, elementwise_affine=False)
+        else:
+            raw_state_norm_eps = getattr(config, "state_norm_eps", 0.25)
+            if (
+                isinstance(raw_state_norm_eps, bool)
+                or not isinstance(raw_state_norm_eps, (int, float))
+                or not math.isfinite(raw_state_norm_eps)
+                or raw_state_norm_eps <= 0
+            ):
+                raise ValueError(
+                    f"state_norm_eps must be a positive finite number, got {raw_state_norm_eps!r}"
+                )
+            self.state_norm_eps = float(raw_state_norm_eps)
+            self.group_norm = RMSNorm(
+                self.head_dim, eps=self.state_norm_eps, elementwise_affine=True
+            )
 
         # Split content and history output projections (per-head gating happens BEFORE mixing).
         self.out_proj = nn.Linear(self.mixer_dim, self.hidden_size, bias=False)
@@ -956,32 +1001,27 @@ class Mixer(nn.Module):
             next_states_past = inclusive_states[:, -1].detach().clone()
             return mixed, (next_conv_past.detach().clone(), next_states_past)
 
-        # Multi-slot gate-overwrite recurrence (strictly FP32 for all gates and scan).
-        log_m = math.log(self.num_slots)
-
-        # Competitive write_gate with implicit null/skip slot (logit = log(M)).
+        # Multi-slot signed soft-unit-ball L2 addressing with pure per-slot decay (strictly FP32).
+        # 1. Signed Soft-Unit-Ball write addressing: bounded norm in [0, 1), scale-free wrt M.
+        #    At rms(write_logits)=1, ||write_gate||_2 = 1/sqrt(2) ≈ 0.707 (healthy norm gradient).
+        #    Boring tokens shrink logits -> norm -> 0 (skip write); key tokens approach unit sphere.
+        slot_scale = float(self.num_slots)
         write_logits = write_gate.float()
-        null_logit = torch.full(
-            (*write_logits.shape[:-1], 1),
-            log_m,
-            device=write_logits.device,
-            dtype=torch.float32,
+        write_gate = write_logits * torch.rsqrt(
+            write_logits.square().sum(dim=-1, keepdim=True) + slot_scale
         )
-        write_gate = F.softmax(torch.cat((write_logits, null_logit), dim=-1), dim=-1)[..., :-1]
 
-        # In-place overwrite time_decay: writing to slot m erases slot m, untouched slots keep base_decay.
+        # 2. Pure per-slot multi-scale decay (no blurry (1 - write_gate) truncation).
         decay_input = time_decay.float()
         if self.retention_prior is not None:
             decay_input = decay_input + self.retention_prior.float()
-        base_decay = torch.sigmoid(decay_input)
-        time_decay = base_decay * (1.0 - write_gate)
+        time_decay = torch.sigmoid(decay_input)
 
-        # Competitive read_gate with null-slot strength gating.
+        # 3. Signed unit-sphere read direction + smooth non-singular output strength gate.
         read_logits = read_gate.float()
-        read_weights = F.softmax(read_logits, dim=-1)
-        read_strength = torch.sigmoid(
-            torch.logsumexp(read_logits, dim=-1, keepdim=True) - log_m
-        )
+        read_weights = F.normalize(read_logits, dim=-1, eps=1e-5)
+        read_rms_sq = read_logits.square().mean(dim=-1, keepdim=True)
+        read_strength = torch.sqrt((read_rms_sq + 1e-8) / (read_rms_sq + 1.0))
 
         states, final_state = multi_slot_scan(
             time_decay,

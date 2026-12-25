@@ -55,8 +55,18 @@ def _validate_positive_int(name: str, value: Any):
         raise ValueError(f"{name} must be a positive integer, got {value!r}")
 
 
+def _validate_positive_float(name: str, value: Any):
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or value <= 0
+    ):
+        raise ValueError(f"{name} must be a positive finite number, got {value!r}")
+
+
 class IrisConfig(PretrainedConfig):
-    """Configuration for Iris models (defaults match Option 1C Multi-Slot Gate-Overwrite Iris + GPT-2 tokenizer)."""
+    """Configuration for Iris models (defaults match Iris-1C-v2 Multi-Slot Iris + GPT-2 tokenizer)."""
 
     model_type = "iris"
 
@@ -68,7 +78,7 @@ class IrisConfig(PretrainedConfig):
         eos_token_id: int = 50256,
         pad_token_id: int | None = None,
         tie_word_embeddings: bool = True,
-        # Core architecture (defaults match Option 1C ~148.54M)
+        # Core architecture (defaults match Iris-1C-v2 ~148.59M)
         hidden_size: int | None = None,
         num_hidden_layers: int | None = None,
         expansion: int = 1,
@@ -91,6 +101,7 @@ class IrisConfig(PretrainedConfig):
         gate_granularity: str = "head",
         use_retention_prior: bool = True,
         use_norm_after_embedding: bool = True,
+        state_norm_eps: float = 0.25,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -166,6 +177,7 @@ class IrisConfig(PretrainedConfig):
             raise ValueError("gate_granularity must be 'head' or 'element'")
         if num_slots > 1 and gate_granularity != "head":
             raise ValueError("gate_granularity must be 'head' when num_slots > 1")
+        _validate_positive_float("state_norm_eps", state_norm_eps)
 
         super().__init__(
             bos_token_id=bos_token_id,
@@ -197,6 +209,7 @@ class IrisConfig(PretrainedConfig):
         self.gate_granularity = gate_granularity
         self.use_retention_prior = use_retention_prior
         self.use_norm_after_embedding = use_norm_after_embedding
+        self.state_norm_eps = float(state_norm_eps)
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -271,14 +284,21 @@ class IrisForCausalLM(nn.Module):
             nn.init.orthogonal_(block.ffn.up_proj.weight, gain=1.0)
             nn.init.zeros_(block.ffn.down_proj.weight)
 
-            # Mixer (content proj orthogonal, gate proj small orthogonal, residual outputs zero).
+            # Mixer (content proj orthogonal, aligned read/write & small decay gate init, residual outputs zero).
             nn.init.orthogonal_(block.mixer.ctx_proj.weight, gain=1.0)
-            nn.init.orthogonal_(block.mixer.causal_split_projection.kernel_proj.weight, gain=0.1)
+            if block.mixer.num_slots > 1:
+                kp_w = block.mixer.causal_split_projection.kernel_proj.weight
+                w_read, w_write, w_decay = kp_w.chunk(3, dim=0)
+                nn.init.orthogonal_(w_read, gain=1.0)
+                w_write.copy_(w_read)
+                nn.init.orthogonal_(w_decay, gain=0.1)
+            else:
+                nn.init.orthogonal_(block.mixer.causal_split_projection.kernel_proj.weight, gain=0.1)
             nn.init.zeros_(block.mixer.out_proj.weight)
             nn.init.zeros_(block.mixer.history_proj.weight)
 
-            # Preserve LayerNorm defaults (weight=1, bias=0), causalconv impulse init,
-            # and retention_prior initialization.
+            # Preserve LayerNorm defaults (weight=1, bias=0), causalconv/read_conv init,
+            # retention_prior initialization, and group_norm.weight.
             for module in block.modules():
                 if isinstance(module, nn.Linear) and module.bias is not None:
                     nn.init.zeros_(module.bias)

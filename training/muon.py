@@ -95,6 +95,7 @@ class Muon(Optimizer):
             adamw_eps = group["adamw_eps"]
             use_muon = group.get("use_muon", True)
             weight_decay = group.get("weight_decay", 0.0)
+            muon_chunks = group.get("muon_chunks", 1)
 
             for p in group["params"]:
                 if p.grad is None:
@@ -103,14 +104,18 @@ class Muon(Optimizer):
                 g = p.grad
 
                 if use_muon and p.ndim >= 2:
-                    self._muon_update(p, g, lr, momentum, nesterov, ns_steps, weight_decay)
+                    self._muon_update(
+                        p, g, lr, momentum, nesterov, ns_steps, weight_decay, chunks=muon_chunks
+                    )
                 else:
                     self._adamw_update(p, g, lr, beta1, beta2, adamw_eps, weight_decay)
 
         return loss
 
-    def _muon_update(self, p, g, lr, momentum, nesterov, ns_steps, weight_decay):
+    def _muon_update(self, p, g, lr, momentum, nesterov, ns_steps, weight_decay, chunks=1):
         """Muon 更新：momentum buffer -> 正交化 -> 缩放 -> 减去。"""
+        if isinstance(chunks, bool) or not isinstance(chunks, int) or chunks < 1:
+            raise ValueError(f"muon_chunks 必须为正整数: {chunks!r}")
         state = self.state[p]
         if "momentum_buffer" not in state:
             state["momentum_buffer"] = torch.zeros_like(g)
@@ -122,17 +127,30 @@ class Muon(Optimizer):
         else:
             g_eff = buf
 
-        # Newton-Schulz 正交化（需要 2D）。>2D 参数把前两维外的维度合并。
+        # Newton-Schulz 正交化（需要 2D）。>2D 参数把前两维外的维度合并；
+        # chunks > 1 时沿 dim=0 分块独立正交化（例如 kernel_proj 拆为 read/write/decay）。
         orig_shape = g_eff.shape
-        if g_eff.ndim > 2:
-            g_eff = g_eff.view(g_eff.shape[0], -1)
-        G = _newton_schulz(g_eff, steps=ns_steps)
-        G = G.to(p.dtype).view_as(p)
+        if chunks == 1:
+            if g_eff.ndim > 2:
+                g_eff = g_eff.view(g_eff.shape[0], -1)
+            G = _newton_schulz(g_eff, steps=ns_steps)
+            G = G.to(p.dtype).view_as(p)
 
-        # 更新缩放：sqrt(max(fan_out, fan_in) / fan_in) 对齐 AdamW 量级。
-        d_out = orig_shape[0]
-        d_in = p.numel() // d_out
-        scale = max(1.0, (d_out / d_in) ** 0.5)
+            # 更新缩放：sqrt(max(fan_out, fan_in) / fan_in) 对齐 AdamW 量级。
+            d_out = orig_shape[0]
+            d_in = p.numel() // d_out
+            scale = max(1.0, (d_out / d_in) ** 0.5)
+        else:
+            if p.ndim != 2 or orig_shape[0] % chunks != 0:
+                raise ValueError(
+                    f"muon_chunks={chunks} 需要 2D 且第 0 维可整除 {chunks} 的参数，"
+                    f"实际形状 {tuple(orig_shape)}"
+                )
+            parts = g_eff.chunk(chunks, dim=0)
+            ortho_parts = [_newton_schulz(part, steps=ns_steps) for part in parts]
+            G = torch.cat(ortho_parts, dim=0).to(p.dtype)
+            part_out, part_in = parts[0].shape
+            scale = max(1.0, (part_out / part_in) ** 0.5)
 
         if weight_decay != 0:
             p.mul_(1 - lr * weight_decay)

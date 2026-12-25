@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -54,7 +55,7 @@ def arguments():
     cli.add_argument("--weight-decay", type=float, default=0.1)
     cli.add_argument("--hidden-lr-multiplier", type=float, default=2.0)
 
-    # 模型结构（默认 Option 1C：26 层 × 512 维，8 头 × 64 槽，expansion=1，FFN=4C=2048，约 148.54M 参数）
+    # 模型结构（默认 Iris-1C-v2：26 层 × 512 维，8 头 × 64 槽，expansion=1，FFN=4C=2048，约 148.59M 参数）
     cli.add_argument("--vocab-size", type=int, default=50257)
     cli.add_argument("--hidden-size", type=int, default=512)
     cli.add_argument("--n-layer", type=int, default=26)
@@ -63,6 +64,7 @@ def arguments():
     cli.add_argument("--num-slots", type=int, default=64)
     cli.add_argument("--intermediate-size", type=int, default=None, help="默认 4 * hidden_size")
     cli.add_argument("--local-kernel-size", type=int, default=4)
+    cli.add_argument("--state-norm-eps", type=float, default=0.25)
     cli.add_argument("--readout-mode", choices=("read_before_write", "read_after_write"), default="read_before_write")
     cli.add_argument("--gate-granularity", choices=("head", "element"), default="head")
     cli.add_argument("--no-tie-embeddings", action="store_true")
@@ -72,6 +74,8 @@ def arguments():
     args = cli.parse_args()
     if args.save_every < 0 or args.workers < 0 or args.keep_checkpoints < 0:
         cli.error("save-every、workers、keep-checkpoints 不能为负")
+    if not math.isfinite(args.state_norm_eps) or args.state_norm_eps <= 0:
+        cli.error("state-norm-eps 必须为正有限数")
     world_size = int(os.environ.get("WORLD_SIZE", 1))
     if not 0 < args.warmup_steps < args.steps or args.effective_batch % world_size:
         cli.error("预热步数须小于总步数，全局有效批量须能被进程数整除")
@@ -86,6 +90,7 @@ def arguments():
         num_slots=args.num_slots,
         intermediate_size=args.intermediate_size,
         local_kernel_size=args.local_kernel_size,
+        state_norm_eps=args.state_norm_eps,
         max_position_embeddings=args.seq_len,
         tie_word_embeddings=not args.no_tie_embeddings,
         use_norm_after_embedding=not args.no_ln0,
