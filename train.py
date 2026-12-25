@@ -37,6 +37,11 @@ def arguments():
     cli.add_argument("--data", type=Path, required=True, help="含 train/*.parquet 的 SlimPajama 目录")
     cli.add_argument("--output", type=Path, required=True, help="全新运行目录（续训时也使用新目录）")
     cli.add_argument("--resume", type=Path, default=None, help="中途检查点目录，例如 runs/xxx/checkpoint-200")
+    cli.add_argument(
+        "--allow-code-change",
+        action="store_true",
+        help="允许在 --resume 时仅忽略源码哈希差异（模型、数据前缀、优化器与训练日程仍必须完全一致）",
+    )
     cli.add_argument("--workers", type=int, default=2)
     cli.add_argument("--save-every", type=int, default=200, help="保存间隔步数（0 表示仅在末步保存）")
     cli.add_argument("--keep-checkpoints", type=int, default=2, help="最多保留最近多少个中途检查点（0 表示全部保留）")
@@ -203,11 +208,36 @@ def run(args, p, device, rank):
     optimizer = core.make_optimizer(model, p)
 
     start, ema, history, rng = 0, 0.0, [], None
+    resumed_from_source_diff = None
     if args.resume:
         saved_policy = read(args.resume / "policy.json")
-        if saved_policy != p:
-            diffs = [k for k in set(saved_policy) | set(p) if saved_policy.get(k) != p.get(k)]
-            raise ValueError(f"恢复需要相同的模型、数据前缀、代码和训练日程；差异字段: {diffs}")
+        if args.allow_code_change:
+            saved_non_source = {k: v for k, v in saved_policy.items() if k != "source"}
+            curr_non_source = {k: v for k, v in p.items() if k != "source"}
+            if saved_non_source != curr_non_source:
+                diffs = sorted(
+                    k
+                    for k in set(saved_non_source) | set(curr_non_source)
+                    if saved_non_source.get(k) != curr_non_source.get(k)
+                )
+                raise ValueError(
+                    f"恢复需要相同的模型、数据前缀和训练日程（--allow-code-change 仅允许代码变更）；差异字段: {diffs}"
+                )
+            saved_src = saved_policy.get("source") or {}
+            curr_src = p.get("source") or {}
+            if saved_src != curr_src:
+                resumed_from_source_diff = sorted(
+                    f for f in set(saved_src) | set(curr_src) if saved_src.get(f) != curr_src.get(f)
+                )
+                if rank == 0:
+                    print(
+                        f"Resuming with --allow-code-change; changed source files: {resumed_from_source_diff}",
+                        flush=True,
+                    )
+        else:
+            if saved_policy != p:
+                diffs = [k for k in set(saved_policy) | set(p) if saved_policy.get(k) != p.get(k)]
+                raise ValueError(f"恢复需要相同的模型、数据前缀、代码和训练日程；差异字段: {diffs}")
         state = torch.load(args.resume / "training_state.pt", map_location="cpu", weights_only=True)
         start, ema, history = state["step"], state["ema"], state["history"]
         if not 0 < start < p["steps"]:
@@ -226,21 +256,21 @@ def run(args, p, device, rank):
         del state
 
     if rank == 0:
-        write(
-            out / "run.json",
-            dict(
-                policy=p,
-                revision=revision(),
-                data=str(args.data.resolve()),
-                resume=str(args.resume.resolve()) if args.resume else None,
-                start_step=start,
-                torch=str(torch.__version__),
-                cuda=torch.version.cuda,
-                gpu=torch.cuda.get_device_name(device),
-                save_every=args.save_every,
-                keep_checkpoints=args.keep_checkpoints,
-            ),
+        run_meta = dict(
+            policy=p,
+            revision=revision(),
+            data=str(args.data.resolve()),
+            resume=str(args.resume.resolve()) if args.resume else None,
+            start_step=start,
+            torch=str(torch.__version__),
+            cuda=torch.version.cuda,
+            gpu=torch.cuda.get_device_name(device),
+            save_every=args.save_every,
+            keep_checkpoints=args.keep_checkpoints,
         )
+        if resumed_from_source_diff is not None:
+            run_meta["resumed_from_source_diff"] = resumed_from_source_diff
+        write(out / "run.json", run_meta)
         print(
             f"Model params={p['parameters']:,} start_step={start}/{p['steps']} "
             f"effective_batch={p['effective_batch']} microbatch={args.microbatch} "
