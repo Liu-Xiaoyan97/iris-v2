@@ -60,7 +60,7 @@ def arguments():
     cli.add_argument("--weight-decay", type=float, default=0.1)
     cli.add_argument("--hidden-lr-multiplier", type=float, default=2.0)
 
-    # 模型结构（默认 Iris-1C-v2：26 层 × 512 维，8 头 × 64 槽，expansion=1，FFN=4C=2048，约 148.59M 参数）
+    # 模型结构（默认 Iris-1C-v3 Plan 1：26 层 × 512 维，8 头 × 64 槽，expansion=1，FFN=4C=2048，约 147.84M 参数）
     cli.add_argument("--vocab-size", type=int, default=50257)
     cli.add_argument("--hidden-size", type=int, default=512)
     cli.add_argument("--n-layer", type=int, default=26)
@@ -70,6 +70,11 @@ def arguments():
     cli.add_argument("--intermediate-size", type=int, default=None, help="默认 4 * hidden_size")
     cli.add_argument("--local-kernel-size", type=int, default=4)
     cli.add_argument("--state-norm-eps", type=float, default=0.25)
+    cli.add_argument("--decay-lora-rank", type=int, default=64)
+    cli.add_argument("--out-gate-rank", type=int, default=128)
+    cli.add_argument("--value-gate-rank", type=int, default=32)
+    cli.add_argument("--no-value-residual", action="store_true")
+    cli.add_argument("--no-write-strength", action="store_true")
     cli.add_argument("--readout-mode", choices=("read_before_write", "read_after_write"), default="read_before_write")
     cli.add_argument("--gate-granularity", choices=("head", "element"), default="head")
     cli.add_argument("--no-tie-embeddings", action="store_true")
@@ -102,6 +107,11 @@ def arguments():
         readout_mode=args.readout_mode,
         gate_granularity=args.gate_granularity,
         use_retention_prior=not args.no_retention_prior,
+        decay_lora_rank=args.decay_lora_rank,
+        out_gate_rank=args.out_gate_rank,
+        value_gate_rank=args.value_gate_rank,
+        use_value_residual=not args.no_value_residual,
+        use_write_strength=not args.no_write_strength,
     )
 
     p = dict(
@@ -160,10 +170,36 @@ def enable_recompute(model, n):
     for block in model.block[:n]:
         original = block.forward
 
-        def recompute(h, past_key_value=None, use_cache=False, _forward=original):
+        def recompute(
+            x,
+            past_key_value=None,
+            use_cache=False,
+            value_first=None,
+            return_value_first=False,
+            _forward=original,
+        ):
             if torch.is_grad_enabled() and not use_cache and past_key_value is None:
-                return checkpoint(_forward, h, use_reentrant=False, preserve_rng_state=True)
-            return _forward(h, past_key_value, use_cache)
+                if value_first is None:
+                    return checkpoint(
+                        lambda x_: _forward(x_, None, False, None, return_value_first),
+                        x,
+                        use_reentrant=False,
+                        preserve_rng_state=True,
+                    )
+                return checkpoint(
+                    lambda x_, vf_: _forward(x_, None, False, vf_, return_value_first),
+                    x,
+                    value_first,
+                    use_reentrant=False,
+                    preserve_rng_state=True,
+                )
+            return _forward(
+                x,
+                past_key_value=past_key_value,
+                use_cache=use_cache,
+                value_first=value_first,
+                return_value_first=return_value_first,
+            )
 
         block.forward = recompute
 

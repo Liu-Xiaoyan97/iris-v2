@@ -55,6 +55,11 @@ def _validate_positive_int(name: str, value: Any):
         raise ValueError(f"{name} must be a positive integer, got {value!r}")
 
 
+def _validate_non_negative_int(name: str, value: Any):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+
+
 def _validate_positive_float(name: str, value: Any):
     if (
         isinstance(value, bool)
@@ -66,7 +71,7 @@ def _validate_positive_float(name: str, value: Any):
 
 
 class IrisConfig(PretrainedConfig):
-    """Configuration for Iris models (defaults match Iris-1C-v2 Multi-Slot Iris + GPT-2 tokenizer)."""
+    """Configuration for Iris models (defaults match Iris-1C-v3 Multi-Slot Iris + GPT-2 tokenizer)."""
 
     model_type = "iris"
 
@@ -78,7 +83,7 @@ class IrisConfig(PretrainedConfig):
         eos_token_id: int = 50256,
         pad_token_id: int | None = None,
         tie_word_embeddings: bool = True,
-        # Core architecture (defaults match Iris-1C-v2 ~148.59M)
+        # Core architecture (defaults match Iris-1C-v3 Plan 1 ~147.8M)
         hidden_size: int | None = None,
         num_hidden_layers: int | None = None,
         expansion: int = 1,
@@ -102,6 +107,11 @@ class IrisConfig(PretrainedConfig):
         use_retention_prior: bool = True,
         use_norm_after_embedding: bool = True,
         state_norm_eps: float = 0.25,
+        decay_lora_rank: int = 64,
+        out_gate_rank: int = 128,
+        value_gate_rank: int = 32,
+        use_value_residual: bool = True,
+        use_write_strength: bool = True,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -178,6 +188,16 @@ class IrisConfig(PretrainedConfig):
         if num_slots > 1 and gate_granularity != "head":
             raise ValueError("gate_granularity must be 'head' when num_slots > 1")
         _validate_positive_float("state_norm_eps", state_norm_eps)
+        _validate_non_negative_int("decay_lora_rank", decay_lora_rank)
+        _validate_non_negative_int("out_gate_rank", out_gate_rank)
+        if not isinstance(use_value_residual, bool):
+            raise ValueError(f"use_value_residual must be a bool, got {use_value_residual!r}")
+        if not isinstance(use_write_strength, bool):
+            raise ValueError(f"use_write_strength must be a bool, got {use_write_strength!r}")
+        if use_value_residual:
+            _validate_positive_int("value_gate_rank", value_gate_rank)
+        else:
+            _validate_non_negative_int("value_gate_rank", value_gate_rank)
 
         super().__init__(
             bos_token_id=bos_token_id,
@@ -210,6 +230,11 @@ class IrisConfig(PretrainedConfig):
         self.use_retention_prior = use_retention_prior
         self.use_norm_after_embedding = use_norm_after_embedding
         self.state_norm_eps = float(state_norm_eps)
+        self.decay_lora_rank = decay_lora_rank
+        self.out_gate_rank = out_gate_rank
+        self.value_gate_rank = value_gate_rank
+        self.use_value_residual = use_value_residual
+        self.use_write_strength = use_write_strength
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -229,22 +254,48 @@ class IrisCausalLMOutput:
 
 
 class Block(nn.Module):
-    def __init__(self, config: IrisConfig):
+    def __init__(self, config: IrisConfig, layer_id: int = 0):
         super().__init__()
+        _validate_non_negative_int("layer_id", layer_id)
+        self.layer_id = layer_id
         self.ln1 = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
         self.ln2 = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
-        self.mixer = Mixer(config)
+        self.mixer = Mixer(config, layer_id=layer_id)
         self.ffn = DenseSwiGLU(config)
         self.resid_drop = nn.Dropout(config.resid_pdrop) if config.resid_pdrop > 0 else nn.Identity()
 
-    def forward(self, x: torch.Tensor, past_key_value=None, use_cache: bool = False):
-        mixed = self.mixer(self.ln1(x), past_key_value=past_key_value, use_cache=use_cache)
+    def forward(
+        self,
+        x: torch.Tensor,
+        past_key_value=None,
+        use_cache: bool = False,
+        value_first: torch.Tensor | None = None,
+        return_value_first: bool = False,
+    ):
+        mixed = self.mixer(
+            self.ln1(x),
+            past_key_value=past_key_value,
+            use_cache=use_cache,
+            value_first=value_first,
+            return_value_first=return_value_first,
+        )
         cache = None
-        if use_cache:
+        next_value_first = value_first
+        if use_cache and return_value_first:
+            mixed, cache, next_value_first = mixed
+        elif use_cache:
             mixed, cache = mixed
+        elif return_value_first:
+            mixed, next_value_first = mixed
         x = x + self.resid_drop(mixed)
         x = x + self.resid_drop(self.ffn(self.ln2(x)))
-        return (x, cache) if use_cache else x
+        if use_cache and return_value_first:
+            return x, cache, next_value_first
+        if use_cache:
+            return x, cache
+        if return_value_first:
+            return x, next_value_first
+        return x
 
 
 class IrisForCausalLM(nn.Module):
@@ -258,7 +309,9 @@ class IrisForCausalLM(nn.Module):
             if config.use_norm_after_embedding
             else nn.Identity()
         )
-        self.block = nn.ModuleList([Block(config) for _ in range(config.num_hidden_layers)])
+        self.block = nn.ModuleList(
+            [Block(config, layer_id=i) for i in range(config.num_hidden_layers)]
+        )
         self.norm_before_lm_head = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
@@ -287,11 +340,29 @@ class IrisForCausalLM(nn.Module):
             # Mixer (content proj orthogonal, aligned read/write & small decay gate init, residual outputs zero).
             nn.init.orthogonal_(block.mixer.ctx_proj.weight, gain=1.0)
             if block.mixer.num_slots > 1:
-                kp_w = block.mixer.causal_split_projection.kernel_proj.weight
-                w_read, w_write, w_decay = kp_w.chunk(3, dim=0)
-                nn.init.orthogonal_(w_read, gain=1.0)
-                w_write.copy_(w_read)
-                nn.init.orthogonal_(w_decay, gain=0.1)
+                csp = block.mixer.causal_split_projection
+                if csp.decay_lora_rank > 0:
+                    w_read, w_write = csp.kernel_proj.weight.chunk(2, dim=0)
+                    nn.init.orthogonal_(w_read, gain=1.0)
+                    w_write.copy_(w_read)
+                    nn.init.orthogonal_(csp.decay_down.weight, gain=0.5)
+                    nn.init.orthogonal_(csp.decay_up.weight, gain=0.1)
+                else:
+                    w_read, w_write, w_decay = csp.kernel_proj.weight.chunk(3, dim=0)
+                    nn.init.orthogonal_(w_read, gain=1.0)
+                    w_write.copy_(w_read)
+                    nn.init.orthogonal_(w_decay, gain=0.1)
+                if csp.write_strength_proj is not None:
+                    nn.init.zeros_(csp.write_strength_proj.weight)
+                    nn.init.zeros_(csp.write_strength_proj.bias)
+                if block.mixer.out_gate_down is not None:
+                    nn.init.orthogonal_(block.mixer.out_gate_down.weight, gain=1.0)
+                    nn.init.orthogonal_(block.mixer.out_gate_up.weight, gain=0.1)
+                    nn.init.zeros_(block.mixer.out_gate_up.bias)
+                if block.mixer.value_gate_down is not None:
+                    nn.init.orthogonal_(block.mixer.value_gate_down.weight, gain=0.5)
+                    nn.init.zeros_(block.mixer.value_gate_up.weight)
+                    nn.init.zeros_(block.mixer.value_gate_up.bias)
             else:
                 nn.init.orthogonal_(block.mixer.causal_split_projection.kernel_proj.weight, gain=0.1)
             nn.init.zeros_(block.mixer.out_proj.weight)
@@ -338,15 +409,12 @@ class IrisForCausalLM(nn.Module):
             n_valid = n_valid + valid.sum()
         return ce_sum / n_valid.clamp_min(1)
 
-    def forward(
+    def forward_hidden(
         self,
         input_ids: torch.Tensor,
-        labels: torch.Tensor | None = None,
         past_key_values=None,
         use_cache: bool = False,
-        logits_to_keep: int = 0,
-        labels_shifted: bool = False,
-    ) -> IrisCausalLMOutput:
+    ) -> tuple[torch.Tensor, tuple[tuple[torch.Tensor, torch.Tensor], ...] | None]:
         if past_key_values is not None:
             if not use_cache:
                 raise ValueError("past_key_values requires use_cache=True")
@@ -357,22 +425,55 @@ class IrisForCausalLM(nn.Module):
 
         x = self.norm_after_embedding(self.embd_drop(self.we(input_ids)))
         cache = [] if use_cache else None
+        use_value_residual = bool(self.config.use_value_residual) and self.config.num_slots > 1
+        value_first = None
+
         for i, block in enumerate(self.block):
             past_key_value = past_key_values[i] if past_key_values is not None else None
-            out = block(x, past_key_value=past_key_value, use_cache=use_cache)
-            if use_cache:
-                x, block_cache = out
-                cache.append(block_cache)
+            if use_value_residual:
+                out = block(
+                    x,
+                    past_key_value=past_key_value,
+                    use_cache=use_cache,
+                    value_first=value_first,
+                    return_value_first=True,
+                )
+                if use_cache:
+                    x, block_cache, value_first = out
+                    cache.append(block_cache)
+                else:
+                    x, value_first = out
             else:
-                x = out
+                out = block(x, past_key_value=past_key_value, use_cache=use_cache)
+                if use_cache:
+                    x, block_cache = out
+                    cache.append(block_cache)
+                else:
+                    x = out
 
         x = self.norm_before_lm_head(x)
+        return x, (tuple(cache) if use_cache else None)
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        labels: torch.Tensor | None = None,
+        past_key_values=None,
+        use_cache: bool = False,
+        logits_to_keep: int = 0,
+        labels_shifted: bool = False,
+    ) -> IrisCausalLMOutput:
+        x, next_past_key_values = self.forward_hidden(
+            input_ids,
+            past_key_values=past_key_values,
+            use_cache=use_cache,
+        )
         if labels is not None:
             loss = self._chunked_cross_entropy(x, labels, labels_shifted=labels_shifted)
             return IrisCausalLMOutput(
                 loss=loss,
                 logits=None,
-                past_key_values=tuple(cache) if use_cache else None,
+                past_key_values=next_past_key_values,
             )
 
         kept = x if logits_to_keep == 0 else x[:, -logits_to_keep:]
@@ -380,7 +481,7 @@ class IrisForCausalLM(nn.Module):
         return IrisCausalLMOutput(
             loss=None,
             logits=logits,
-            past_key_values=tuple(cache) if use_cache else None,
+            past_key_values=next_past_key_values,
         )
 
     @torch.inference_mode()

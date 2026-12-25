@@ -40,6 +40,7 @@ def make_optimizer(model, p):
         raise RuntimeError("Input/output embeddings must be tied when tie_word_embeddings=True")
     hidden, gate, local, adam = [], [], [], []
     multi_slot = getattr(model.config, "num_slots", 1) > 1
+    gate_chunks = 2 if getattr(model.config, "decay_lora_rank", 0) > 0 else 3
     seen = set()
     for name, value in model.named_parameters():
         if not value.requires_grad or id(value) in seen:
@@ -60,7 +61,7 @@ def make_optimizer(model, p):
         is_gate_proj = (
             multi_slot
             and value.ndim == 2
-            and value.shape[0] % 3 == 0
+            and value.shape[0] % gate_chunks == 0
             and (name == "kernel_proj.weight" or name.endswith(".kernel_proj.weight"))
         )
         is_matrix = sum(d > 1 for d in value.shape) >= 2
@@ -91,7 +92,7 @@ def make_optimizer(model, p):
                 use_muon=True,
                 weight_decay=wd,
                 lr_scale=p.get("hidden_lr_multiplier", 2),
-                muon_chunks=3,
+                muon_chunks=gate_chunks,
                 role="gate_muon",
             )
         )

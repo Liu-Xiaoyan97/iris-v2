@@ -19,10 +19,7 @@ def score(model, arrays, batch_size, device):
         sl = slice(i, i + batch_size)
         inputs = torch.from_numpy(x[sl]).to(device)
         labels = torch.from_numpy(y[sl]).to(device)
-        h = model.norm_after_embedding(model.we(inputs))
-        for block in model.block:
-            h = block(h)
-        h = model.norm_before_lm_head(h)
+        h, _ = model.forward_hidden(inputs)
         mask = labels.ne(-100)
         ll = torch.zeros_like(labels, dtype=torch.float64)
         # 分块算词表投影，避免整批保留 50257 维 logits。

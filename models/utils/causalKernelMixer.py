@@ -2312,6 +2312,20 @@ class CausalSplitProjection(nn.Module):
             else self.mixer_dim
         )
 
+        raw_decay_lora_rank = getattr(config, "decay_lora_rank", 0)
+        if (
+            isinstance(raw_decay_lora_rank, bool)
+            or not isinstance(raw_decay_lora_rank, int)
+            or raw_decay_lora_rank < 0
+        ):
+            raise ValueError(
+                f"decay_lora_rank must be a non-negative integer, got {raw_decay_lora_rank!r}"
+            )
+        self.decay_lora_rank = raw_decay_lora_rank if self.num_slots > 1 else 0
+        self.use_write_strength = (
+            bool(getattr(config, "use_write_strength", False)) and self.num_slots > 1
+        )
+
         # Depthwise causal Conv1d (no symmetric padding; we left-pad explicitly).
         self.causalconv = nn.Conv1d(
             in_channels=self.hidden_size,
@@ -2346,7 +2360,24 @@ class CausalSplitProjection(nn.Module):
                 self.read_conv.weight.zero_()
                 self.read_conv.weight[:, 0, -1] = 1.0
 
-        self.kernel_proj = nn.Linear(self.hidden_size, 3 * self.gate_dim, bias=False)
+        if self.decay_lora_rank > 0:
+            self.kernel_proj = nn.Linear(self.hidden_size, 2 * self.gate_dim, bias=False)
+            self.decay_down = nn.Linear(self.hidden_size, self.decay_lora_rank, bias=False)
+            self.decay_up = nn.Linear(self.decay_lora_rank, self.gate_dim, bias=False)
+        else:
+            self.kernel_proj = nn.Linear(self.hidden_size, 3 * self.gate_dim, bias=False)
+            self.decay_down = None
+            self.decay_up = None
+
+        if self.use_write_strength:
+            self.write_strength_proj = nn.Linear(
+                self.hidden_size, self.num_attention_heads, bias=True
+            )
+            with torch.no_grad():
+                nn.init.zeros_(self.write_strength_proj.weight)
+                nn.init.zeros_(self.write_strength_proj.bias)
+        else:
+            self.write_strength_proj = None
 
     def _prepare_conv_input(
         self,
@@ -2393,14 +2424,27 @@ class CausalSplitProjection(nn.Module):
             write_hidden = self.causalconv(conv_input).transpose(1, 2)
             read_hidden = self.read_conv(conv_input).transpose(1, 2)
             w_read = self.kernel_proj.weight[:self.gate_dim]
-            w_write_decay = self.kernel_proj.weight[self.gate_dim:]
-            read_gate = F.linear(read_hidden, w_read)
-            write_gate, time_decay = F.linear(write_hidden, w_write_decay).chunk(2, dim=-1)
+            if self.decay_lora_rank > 0:
+                w_write = self.kernel_proj.weight[self.gate_dim:]
+                read_gate = F.linear(read_hidden, w_read)
+                write_gate = F.linear(write_hidden, w_write)
+                time_decay = self.decay_up(torch.tanh(self.decay_down(write_hidden)))
+            else:
+                w_write_decay = self.kernel_proj.weight[self.gate_dim:]
+                read_gate = F.linear(read_hidden, w_read)
+                write_gate, time_decay = F.linear(write_hidden, w_write_decay).chunk(2, dim=-1)
 
         gate_last = self.num_slots if self.gate_granularity == "head" else self.head_dim
         read_gate = read_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
         write_gate = write_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
         time_decay = time_decay.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
+
+        if self.use_write_strength:
+            wg_fp32 = write_gate.float()
+            wg_centered = wg_fp32 - wg_fp32.mean(dim=-1, keepdim=True)
+            w_dir = F.normalize(wg_centered, dim=-1, eps=1e-5)
+            beta = torch.sigmoid(self.write_strength_proj(write_hidden).float()).unsqueeze(-1)
+            write_gate = beta * w_dir
 
         outputs = (read_gate, write_gate, time_decay)
         if use_cache:
@@ -2411,8 +2455,11 @@ class CausalSplitProjection(nn.Module):
 class Mixer(nn.Module):
     """Causal kernel mixer with FP32 gated linear recurrence and per-head RMSNorm."""
 
-    def __init__(self, config):
+    def __init__(self, config, layer_id: int = 0):
         super().__init__()
+        if isinstance(layer_id, bool) or not isinstance(layer_id, int) or layer_id < 0:
+            raise ValueError(f"layer_id must be a non-negative integer, got {layer_id!r}")
+        self.layer_id = layer_id
         self.hidden_size = getattr(config, "hidden_size", None) or getattr(config, "n_embd")
         self.expansion = getattr(config, "expansion", 1)
         self.mixer_dim = getattr(config, "mixer_dim", None) or self.hidden_size * self.expansion
@@ -2479,6 +2526,47 @@ class Mixer(nn.Module):
                 self.head_dim, eps=self.state_norm_eps, elementwise_affine=True
             )
 
+        # Per-channel low-rank output gate (multi-slot only).
+        raw_out_gate_rank = getattr(config, "out_gate_rank", 0)
+        if (
+            isinstance(raw_out_gate_rank, bool)
+            or not isinstance(raw_out_gate_rank, int)
+            or raw_out_gate_rank < 0
+        ):
+            raise ValueError(
+                f"out_gate_rank must be a non-negative integer, got {raw_out_gate_rank!r}"
+            )
+        self.out_gate_rank = raw_out_gate_rank if self.num_slots > 1 else 0
+        if self.out_gate_rank > 0:
+            self.out_gate_down = nn.Linear(self.hidden_size, self.out_gate_rank, bias=False)
+            self.out_gate_up = nn.Linear(self.out_gate_rank, self.mixer_dim, bias=True)
+        else:
+            self.out_gate_down = None
+            self.out_gate_up = None
+
+        # Cross-layer value_first residual blended into memory write value on layers >= 1.
+        self.use_value_residual = (
+            bool(getattr(config, "use_value_residual", False)) and self.num_slots > 1
+        )
+        raw_value_gate_rank = getattr(config, "value_gate_rank", 32)
+        if (
+            isinstance(raw_value_gate_rank, bool)
+            or not isinstance(raw_value_gate_rank, int)
+            or raw_value_gate_rank < (1 if self.use_value_residual else 0)
+        ):
+            raise ValueError(
+                f"value_gate_rank must be a "
+                f"{'positive' if self.use_value_residual else 'non-negative'} integer, "
+                f"got {raw_value_gate_rank!r}"
+            )
+        self.value_gate_rank = raw_value_gate_rank
+        if self.use_value_residual and self.layer_id > 0:
+            self.value_gate_down = nn.Linear(self.hidden_size, self.value_gate_rank, bias=False)
+            self.value_gate_up = nn.Linear(self.value_gate_rank, self.mixer_dim, bias=True)
+        else:
+            self.value_gate_down = None
+            self.value_gate_up = None
+
         # Split content and history output projections (per-head gating happens BEFORE mixing).
         self.out_proj = nn.Linear(self.mixer_dim, self.hidden_size, bias=False)
         self.history_proj = nn.Linear(self.mixer_dim, self.hidden_size, bias=False)
@@ -2488,6 +2576,8 @@ class Mixer(nn.Module):
         ctx: torch.Tensor,
         past_key_value: tuple[torch.Tensor, torch.Tensor] | None = None,
         use_cache: bool = False,
+        value_first: torch.Tensor | None = None,
+        return_value_first: bool = False,
     ):
         """Run mixer over ``(B, T, C)``.
 
@@ -2525,19 +2615,21 @@ class Mixer(nn.Module):
                 raise ValueError("Cache tensors and input must be on the same device")
             states_past = states_past.float()
 
+        u = ctx
         proj_out = self.causal_split_projection(
-            ctx, past_key_value=conv_past, use_cache=use_cache
+            u, past_key_value=conv_past, use_cache=use_cache
         )
         if use_cache:
             (read_gate, write_gate, time_decay), next_conv_past = proj_out
         else:
             read_gate, write_gate, time_decay = proj_out
 
-        ctx = self.ctx_proj(ctx).reshape(
+        ctx = self.ctx_proj(u).reshape(
             batch_size, seq_len, self.num_attention_heads, self.head_dim
         )
 
         if self.num_slots == 1:
+            next_value_first = value_first
             # Compute gated recurrence strictly in FP32 to avoid BF16/FP16 precision loss on decays near 1.
             decay_input = time_decay.float()
             if self.retention_prior is not None:
@@ -2577,53 +2669,86 @@ class Mixer(nn.Module):
                 + self.out_proj(F.silu(ctx).flatten(-2))
             )
 
-            if not use_cache:
-                return mixed
+            if use_cache:
+                next_states_past = inclusive_states[:, -1].detach().clone()
+                cache = (next_conv_past.detach().clone(), next_states_past)
+                return (mixed, cache, next_value_first) if return_value_first else (mixed, cache)
 
-            next_states_past = inclusive_states[:, -1].detach().clone()
-            return mixed, (next_conv_past.detach().clone(), next_states_past)
+            return (mixed, next_value_first) if return_value_first else mixed
 
-        # Multi-slot signed soft-unit-ball L2 addressing with pure per-slot decay (strictly FP32).
-        # 1. Signed Soft-Unit-Ball write addressing: bounded norm in [0, 1), scale-free wrt M.
-        #    At rms(write_logits)=1, ||write_gate||_2 = 1/sqrt(2) ≈ 0.707 (healthy norm gradient).
-        #    Boring tokens shrink logits -> norm -> 0 (skip write); key tokens approach unit sphere.
-        slot_scale = float(self.num_slots)
-        write_logits = write_gate.float()
-        write_gate = write_logits * torch.rsqrt(
-            write_logits.square().sum(dim=-1, keepdim=True) + slot_scale
-        )
+        # Cross-layer value residual (only affects memory write_val; ctx stays untouched for out_proj).
+        if self.use_value_residual:
+            if self.layer_id == 0 or value_first is None:
+                next_value_first = ctx
+                write_val = ctx
+            else:
+                if value_first.shape != ctx.shape:
+                    raise ValueError(
+                        f"Expected value_first shape {tuple(ctx.shape)}, got {tuple(value_first.shape)}"
+                    )
+                next_value_first = value_first
+                v_gate = torch.sigmoid(
+                    self.value_gate_up(torch.tanh(self.value_gate_down(u)))
+                ).reshape(batch_size, seq_len, self.num_attention_heads, self.head_dim).to(ctx.dtype)
+                write_val = ctx + (value_first.to(ctx.dtype) - ctx) * v_gate
+        else:
+            next_value_first = value_first
+            write_val = ctx
 
-        # 2. Pure per-slot multi-scale decay (no blurry (1 - write_gate) truncation).
+        # Multi-slot addressing with pure per-slot decay (strictly FP32).
+        read_strength = None
+        if self.causal_split_projection.use_write_strength:
+            # write_gate from CausalSplitProjection is already FP32 zero-mean beta * w_dir.
+            write_gate = write_gate.float()
+            read_logits = read_gate.float()
+            read_centered = read_logits - read_logits.mean(dim=-1, keepdim=True)
+            read_weights = F.normalize(read_centered, dim=-1, eps=1e-5)
+        else:
+            # Legacy 1C-v2 soft-unit-ball write addressing + uncentered read direction & strength.
+            slot_scale = float(self.num_slots)
+            write_logits = write_gate.float()
+            write_gate = write_logits * torch.rsqrt(
+                write_logits.square().sum(dim=-1, keepdim=True) + slot_scale
+            )
+            read_logits = read_gate.float()
+            read_weights = F.normalize(read_logits, dim=-1, eps=1e-5)
+            read_rms_sq = read_logits.square().mean(dim=-1, keepdim=True)
+            read_strength = torch.sqrt((read_rms_sq + 1e-8) / (read_rms_sq + 1.0))
+
+        # Pure per-slot multi-scale decay (no blurry (1 - write_gate) truncation).
         decay_input = time_decay.float()
         if self.retention_prior is not None:
             decay_input = decay_input + self.retention_prior.float()
         time_decay = torch.sigmoid(decay_input)
 
-        # 3. Signed unit-sphere read direction + smooth non-singular output strength gate.
-        read_logits = read_gate.float()
-        read_weights = F.normalize(read_logits, dim=-1, eps=1e-5)
-        read_rms_sq = read_logits.square().mean(dim=-1, keepdim=True)
-        read_strength = torch.sqrt((read_rms_sq + 1e-8) / (read_rms_sq + 1.0))
-
         states, final_state = multi_slot_scan(
             time_decay,
             write_gate,
             read_weights,
-            ctx.float(),
+            write_val.float(),
             initial=states_past,
             read_before_write=(self.readout_mode == "read_before_write"),
             strict_positive_decay=True,
         )  # states: (B, T, H, D) FP32, final_state: (B, H, M, D) FP32
 
         norm_states = self.group_norm(states).to(ctx.dtype)
-        read_gate = read_strength.to(ctx.dtype)
+        if self.out_gate_down is not None:
+            out_gate = torch.sigmoid(
+                self.out_gate_up(F.silu(self.out_gate_down(u)))
+            ).reshape(batch_size, seq_len, self.num_attention_heads, self.head_dim).to(ctx.dtype)
+            read_gate = out_gate
+        elif read_strength is not None:
+            read_gate = read_strength.to(ctx.dtype)
+        else:
+            read_gate = 1.0
         mixed = (
             self.history_proj((read_gate * norm_states).flatten(-2))
             + self.out_proj(F.silu(ctx).flatten(-2))
         )
 
-        if not use_cache:
-            return mixed
+        if use_cache:
+            next_states_past = final_state.detach().clone()
+            cache = (next_conv_past.detach().clone(), next_states_past)
+            return (mixed, cache, next_value_first) if return_value_first else (mixed, cache)
 
-        next_states_past = final_state.detach().clone()
-        return mixed, (next_conv_past.detach().clone(), next_states_past)
+        return (mixed, next_value_first) if return_value_first else mixed
