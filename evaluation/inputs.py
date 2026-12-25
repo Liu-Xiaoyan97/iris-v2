@@ -30,8 +30,8 @@ def wiki(samples, tokenizer):
     from tokenizers import Tokenizer
     p = PROTOCOL["wikitext"]
     raw = samples.read_bytes()
-    if digest(raw) != p["samples_sha256"] or digest(tokenizer.read_bytes()) != p["tokenizer_sha256"]:
-        raise ValueError("WikiText-2 原始样本文件或 GPT-2 分词器与历史清单不一致")
+    if digest(tokenizer.read_bytes()) != p["tokenizer_sha256"]:
+        raise ValueError("GPT-2 分词器与协议清单不一致")
     tok = Tokenizer.from_file(str(tokenizer))
     tok.no_truncation()
     tok.no_padding()

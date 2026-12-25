@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +56,7 @@ def _validate_positive_int(name: str, value: Any):
 
 
 class IrisConfig(PretrainedConfig):
-    """Configuration for Iris models (defaults match Iris B0 + GPT-2 tokenizer)."""
+    """Configuration for Iris models (defaults match Option 1C Multi-Slot Gate-Overwrite Iris + GPT-2 tokenizer)."""
 
     model_type = "iris"
 
@@ -67,13 +68,14 @@ class IrisConfig(PretrainedConfig):
         eos_token_id: int = 50256,
         pad_token_id: int | None = None,
         tie_word_embeddings: bool = True,
-        # Core architecture (defaults match Iris B0)
+        # Core architecture (defaults match Option 1C ~148.54M)
         hidden_size: int | None = None,
         num_hidden_layers: int | None = None,
-        expansion: int = 2,
+        expansion: int = 1,
         mixer_dim: int | None = None,
         num_attention_heads: int | None = None,
         head_dim: int | None = None,
+        num_slots: int = 64,
         intermediate_size: int | None = None,
         local_kernel_size: int = 4,
         kernel_size: int = 129,  # Legacy metadata only; causal conv uses local_kernel_size
@@ -88,8 +90,7 @@ class IrisConfig(PretrainedConfig):
         readout_mode: str = "read_before_write",
         gate_granularity: str = "head",
         use_retention_prior: bool = True,
-        ffn_bias: bool = False,
-        use_norm_after_embedding: bool = False,
+        use_norm_after_embedding: bool = True,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -104,7 +105,7 @@ class IrisConfig(PretrainedConfig):
             raise ValueError(f"Conflicting hidden_size ({hidden_size}) and n_embd ({n_embd})")
 
         resolved_layers = (
-            num_hidden_layers if num_hidden_layers is not None else (n_layer if n_layer is not None else 21)
+            num_hidden_layers if num_hidden_layers is not None else (n_layer if n_layer is not None else 26)
         )
         if num_hidden_layers is not None and n_layer is not None and num_hidden_layers != n_layer:
             raise ValueError(f"Conflicting num_hidden_layers ({num_hidden_layers}) and n_layer ({n_layer})")
@@ -112,7 +113,7 @@ class IrisConfig(PretrainedConfig):
         resolved_heads = (
             num_attention_heads
             if num_attention_heads is not None
-            else (num_groups if num_groups is not None else 16)
+            else (num_groups if num_groups is not None else 8)
         )
         if num_attention_heads is not None and num_groups is not None and num_attention_heads != num_groups:
             raise ValueError(f"Conflicting num_attention_heads ({num_attention_heads}) and num_groups ({num_groups})")
@@ -120,7 +121,7 @@ class IrisConfig(PretrainedConfig):
         resolved_inter = (
             intermediate_size
             if intermediate_size is not None
-            else (dense_inner if dense_inner is not None else 2720)
+            else (dense_inner if dense_inner is not None else 4 * resolved_hidden)
         )
         if intermediate_size is not None and dense_inner is not None and intermediate_size != dense_inner:
             raise ValueError(f"Conflicting intermediate_size ({intermediate_size}) and dense_inner ({dense_inner})")
@@ -151,6 +152,7 @@ class IrisConfig(PretrainedConfig):
             ("mixer_dim", resolved_mixer_dim),
             ("num_attention_heads", resolved_heads),
             ("head_dim", resolved_head_dim),
+            ("num_slots", num_slots),
             ("intermediate_size", resolved_inter),
             ("local_kernel_size", local_kernel_size),
             ("max_position_embeddings", max_position_embeddings),
@@ -162,6 +164,8 @@ class IrisConfig(PretrainedConfig):
             raise ValueError("readout_mode must be 'read_before_write' or 'read_after_write'")
         if gate_granularity not in ("head", "element"):
             raise ValueError("gate_granularity must be 'head' or 'element'")
+        if num_slots > 1 and gate_granularity != "head":
+            raise ValueError("gate_granularity must be 'head' when num_slots > 1")
 
         super().__init__(
             bos_token_id=bos_token_id,
@@ -179,6 +183,7 @@ class IrisConfig(PretrainedConfig):
         self.mixer_dim = resolved_mixer_dim
         self.num_attention_heads = resolved_heads
         self.head_dim = resolved_head_dim
+        self.num_slots = num_slots
         self.intermediate_size = resolved_inter
         self.local_kernel_size = local_kernel_size
         self.kernel_size = kernel_size
@@ -191,7 +196,6 @@ class IrisConfig(PretrainedConfig):
         self.readout_mode = readout_mode
         self.gate_granularity = gate_granularity
         self.use_retention_prior = use_retention_prior
-        self.ffn_bias = ffn_bias
         self.use_norm_after_embedding = use_norm_after_embedding
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
@@ -245,15 +249,39 @@ class IrisForCausalLM(nn.Module):
         self.norm_before_lm_head = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
         self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
 
-        self.apply(self._init_weights)
+        self._init_rwkv7_weights()
         if config.tie_word_embeddings:
             self.tie_weights()
 
-    def _init_weights(self, module: nn.Module):
-        if isinstance(module, (nn.Linear, nn.Embedding)):
-            nn.init.normal_(module.weight, mean=0.0, std=self.config.initializer_range)
-            if getattr(module, "bias", None) is not None:
-                nn.init.zeros_(module.bias)
+    @torch.no_grad()
+    def _init_rwkv7_weights(self):
+        """RWKV-7 style initialization."""
+        # Embedding: small uniform range (paired with ln0 / norm_after_embedding).
+        nn.init.uniform_(self.we.weight, a=-1e-4, b=1e-4)
+
+        # Output head: scaled orthogonal init when untied (do not overwrite tied we.weight).
+        if not self.config.tie_word_embeddings:
+            vocab_size, hidden_size = self.config.vocab_size, self.config.hidden_size
+            scale = 0.5 * math.sqrt(vocab_size / hidden_size) if vocab_size > hidden_size else 0.5
+            nn.init.orthogonal_(self.lm_head.weight, gain=scale)
+
+        for block in self.block:
+            # FFN (analogous to RWKV-7 CMix: input projs orthogonal, output proj zero).
+            nn.init.orthogonal_(block.ffn.gate_proj.weight, gain=1.0)
+            nn.init.orthogonal_(block.ffn.up_proj.weight, gain=1.0)
+            nn.init.zeros_(block.ffn.down_proj.weight)
+
+            # Mixer (content proj orthogonal, gate proj small orthogonal, residual outputs zero).
+            nn.init.orthogonal_(block.mixer.ctx_proj.weight, gain=1.0)
+            nn.init.orthogonal_(block.mixer.causal_split_projection.kernel_proj.weight, gain=0.1)
+            nn.init.zeros_(block.mixer.out_proj.weight)
+            nn.init.zeros_(block.mixer.history_proj.weight)
+
+            # Preserve LayerNorm defaults (weight=1, bias=0), causalconv impulse init,
+            # and retention_prior initialization.
+            for module in block.modules():
+                if isinstance(module, nn.Linear) and module.bias is not None:
+                    nn.init.zeros_(module.bias)
 
     def tie_weights(self):
         self.lm_head.weight = self.we.weight

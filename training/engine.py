@@ -102,7 +102,9 @@ def train(model, opt, loader, device, p, mini, steps, on_step=None, *, start_ste
         if torch.is_autocast_enabled():
             raise RuntimeError("Optimizer must run outside autocast")
         # A small weight sample proves that a successful counted step also updates weights.
-        probe = raw.blocks[0].mixer.in_proj.weight
+        blocks = getattr(raw, "block", None) or getattr(raw, "blocks")
+        mixer0 = blocks[0].mixer
+        probe = getattr(mixer0, "out_proj", getattr(mixer0, "in_proj", None)).weight
         before = probe.detach().reshape(-1)[:256].clone()
         previous = opt.successful_steps
         opt.step()

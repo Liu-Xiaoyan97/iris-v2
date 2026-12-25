@@ -32,28 +32,48 @@ class CountedMuon(Muon):
 
 
 def make_optimizer(model, p):
+    token_emb = getattr(model, "we", None) or getattr(model, "wte", None)
+    if token_emb is None:
+        raise RuntimeError("Model must define token embedding `we` or `wte`")
+    token_weight = token_emb.weight
+    if getattr(model.config, "tie_word_embeddings", True) and token_weight is not model.lm_head.weight:
+        raise RuntimeError("Input/output embeddings must be tied when tie_word_embeddings=True")
     hidden, local, adam = [], [], []
+    seen = set()
     for name, value in model.named_parameters():
-        embedding = any(k in name for k in ("embed", "wte", "wpe", "lm_head")) or name.endswith("head")
-        if value.ndim >= 2 and not embedding:
+        if not value.requires_grad or id(value) in seen:
+            continue
+        seen.add(id(value))
+        embedding = (
+            value is token_weight
+            or value is model.lm_head.weight
+            or any(k in name for k in ("embed", "wte", "wpe", "lm_head"))
+            or name == "we.weight"
+            or name.endswith(".we.weight")
+            or name.endswith("head")
+            or name.endswith("head.weight")
+        )
+        is_retention_prior = (
+            name == "retention_prior" or name.endswith(".retention_prior")
+        )
+        is_matrix = sum(d > 1 for d in value.shape) >= 2
+        if is_matrix and not embedding and not is_retention_prior:
             (hidden if value.ndim == 2 else local).append(value)
         else:
             adam.append(value)
     wd = p["optimizer"]["weight_decay"]
     groups = [
-        dict(params=hidden, use_muon=True, weight_decay=wd, lr_scale=2, role="hidden_muon"),
+        dict(params=hidden, use_muon=True, weight_decay=wd, lr_scale=p.get("hidden_lr_multiplier", 2), role="hidden_muon"),
         dict(params=local, use_muon=True, weight_decay=wd, lr_scale=1, role="local_muon"),
         dict(params=adam, use_muon=False, weight_decay=0., lr_scale=1, role="adamw"),
     ]
     ids = [id(x) for group in groups for x in group["params"]]
-    count = len(list(model.parameters()))
+    count = sum(1 for q in model.parameters() if q.requires_grad)
     if len(ids) != len(set(ids)) or len(ids) != count:
         raise RuntimeError("Optimizer groups must cover every parameter exactly once")
     if p.get("optimizer_state_count", count) != count:
         raise RuntimeError("Prepared optimizer parameter tensor count changed")
     p["optimizer_state_count"] = count
-    if model.wte.weight is not model.lm_head.weight:
-        raise RuntimeError("Input/output embeddings must be tied")
     if any(q.dtype != torch.float32 for q in model.parameters()):
         raise RuntimeError("Optimizer requires FP32 model parameters")
     o = p["optimizer"]

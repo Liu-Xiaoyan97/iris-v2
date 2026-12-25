@@ -1,8 +1,615 @@
 """Causal kernel mixer with strictly causal conv, FP32 scan, and per-head RMSNorm."""
 
+import math
+
 import torch
 from torch import nn
 from torch.nn import functional as F
+
+try:
+    import triton
+    import triton.language as tl
+
+    _HAS_TRITON = True
+except ImportError:
+    _HAS_TRITON = False
+
+_MULTI_SLOT_CHUNK_LEN = 64
+
+
+if _HAS_TRITON:
+    @triton.jit
+    def _linear_scan_fwd_kernel(
+        a_ptr,
+        b_ptr,
+        init_ptr,
+        h_ptr,
+        T,
+        D,
+        HAS_INIT: tl.constexpr,
+        BROADCAST_A: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        bh = tl.program_id(0)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_d = offs_d < D
+
+        b_base = b_ptr + bh * T * D
+        h_base = h_ptr + bh * T * D
+        a_base = a_ptr + (bh * T if BROADCAST_A else bh * T * D)
+
+        if HAS_INIT:
+            h = tl.load(init_ptr + bh * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+        else:
+            h = tl.zeros([BLOCK_D], dtype=tl.float32)
+
+        for t in range(T):
+            b_t = tl.load(b_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+            if BROADCAST_A:
+                a_t = tl.load(a_base + t).to(tl.float32)
+            else:
+                a_t = tl.load(a_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+            h = a_t * h + b_t
+            tl.store(h_base + t * D + offs_d, h, mask=mask_d)
+
+    @triton.jit
+    def _linear_scan_bwd_kernel(
+        a_ptr,
+        h_ptr,
+        init_ptr,
+        grad_h_ptr,
+        grad_a_ptr,
+        grad_b_ptr,
+        grad_init_ptr,
+        T,
+        D,
+        HAS_INIT: tl.constexpr,
+        BROADCAST_A: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        bh = tl.program_id(0)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_d = offs_d < D
+
+        h_base = h_ptr + bh * T * D
+        gh_base = grad_h_ptr + bh * T * D
+        gb_base = grad_b_ptr + bh * T * D
+        a_base = a_ptr + (bh * T if BROADCAST_A else bh * T * D)
+        ga_base = grad_a_ptr + (bh * T if BROADCAST_A else bh * T * D)
+
+        if HAS_INIT:
+            init_vec = tl.load(init_ptr + bh * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+        else:
+            init_vec = tl.zeros([BLOCK_D], dtype=tl.float32)
+
+        dh = tl.zeros([BLOCK_D], dtype=tl.float32)
+        for rev in range(T):
+            t = T - 1 - rev
+            dh = dh + tl.load(gh_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+            tl.store(gb_base + t * D + offs_d, dh, mask=mask_d)
+
+            if t > 0:
+                h_prev = tl.load(h_base + (t - 1) * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+            else:
+                h_prev = init_vec
+
+            if BROADCAST_A:
+                da_t = tl.sum(dh * h_prev, axis=0)
+                tl.store(ga_base + t, da_t)
+                a_t = tl.load(a_base + t).to(tl.float32)
+            else:
+                da_t = dh * h_prev
+                tl.store(ga_base + t * D + offs_d, da_t, mask=mask_d)
+                a_t = tl.load(a_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+
+            dh = dh * a_t
+
+        if HAS_INIT:
+            tl.store(grad_init_ptr + bh * D + offs_d, dh, mask=mask_d)
+
+    @triton.jit
+    def _multi_slot_scan_fwd_kernel(
+        a_ptr,
+        w_ptr,
+        r_ptr,
+        v_ptr,
+        init_ptr,
+        y_ptr,
+        final_ptr,
+        s_ckpt_ptr,
+        T,
+        M,
+        D,
+        num_chunks,
+        CHUNK_LEN: tl.constexpr,
+        HAS_INIT: tl.constexpr,
+        READ_BEFORE_WRITE: tl.constexpr,
+        SAVE_CKPT: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        bh = tl.program_id(0).to(tl.int64)
+        offs_m = tl.arange(0, BLOCK_M)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_m = offs_m < M
+        mask_d = offs_d < D
+        mask_md = mask_m[:, None] & mask_d[None, :]
+        offs_md = offs_m[:, None] * D + offs_d[None, :]
+        stride_md = M * D
+
+        a_base = a_ptr + (bh * T) * M
+        w_base = w_ptr + (bh * T) * M
+        r_base = r_ptr + (bh * T) * M
+        v_base = v_ptr + (bh * T) * D
+        y_base = y_ptr + (bh * T) * D
+        init_base = init_ptr + (bh * M) * D
+        final_base = final_ptr + (bh * M) * D
+        ckpt_base = s_ckpt_ptr + ((bh * num_chunks) * M) * D
+
+        if HAS_INIT:
+            s = tl.load(init_base + offs_md, mask=mask_md, other=0.0).to(tl.float32)
+        else:
+            s = tl.zeros([BLOCK_M, BLOCK_D], dtype=tl.float32)
+
+        for c in range(num_chunks):
+            if SAVE_CKPT:
+                tl.store(ckpt_base + c * stride_md + offs_md, s, mask=mask_md)
+            t_start = c * CHUNK_LEN
+            t_end = tl.minimum(t_start + CHUNK_LEN, T)
+            chunk_len = t_end - t_start
+            for k in range(chunk_len):
+                t = t_start + k
+                a_t = tl.load(a_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                w_t = tl.load(w_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                r_t = tl.load(r_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                v_t = tl.load(v_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+
+                if READ_BEFORE_WRITE:
+                    y_t = tl.sum(r_t[:, None] * s, axis=0)
+                    s = a_t[:, None] * s + w_t[:, None] * v_t[None, :]
+                else:
+                    s = a_t[:, None] * s + w_t[:, None] * v_t[None, :]
+                    y_t = tl.sum(r_t[:, None] * s, axis=0)
+
+                tl.store(y_base + t * D + offs_d, y_t, mask=mask_d)
+
+        tl.store(final_base + offs_md, s, mask=mask_md)
+
+    @triton.jit
+    def _multi_slot_scan_bwd_kernel(
+        a_ptr,
+        w_ptr,
+        r_ptr,
+        v_ptr,
+        s_ckpt_ptr,
+        chunk_buf_ptr,
+        grad_y_ptr,
+        grad_final_ptr,
+        grad_a_ptr,
+        grad_w_ptr,
+        grad_r_ptr,
+        grad_v_ptr,
+        grad_init_ptr,
+        T,
+        M,
+        D,
+        num_chunks,
+        buf_len,
+        CHUNK_LEN: tl.constexpr,
+        HAS_INIT: tl.constexpr,
+        HAS_GRAD_Y: tl.constexpr,
+        HAS_GRAD_FINAL: tl.constexpr,
+        READ_BEFORE_WRITE: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        bh = tl.program_id(0).to(tl.int64)
+        offs_m = tl.arange(0, BLOCK_M)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_m = offs_m < M
+        mask_d = offs_d < D
+        mask_md = mask_m[:, None] & mask_d[None, :]
+        offs_md = offs_m[:, None] * D + offs_d[None, :]
+        stride_md = M * D
+
+        a_base = a_ptr + (bh * T) * M
+        w_base = w_ptr + (bh * T) * M
+        r_base = r_ptr + (bh * T) * M
+        v_base = v_ptr + (bh * T) * D
+        gy_base = grad_y_ptr + (bh * T) * D
+        ga_base = grad_a_ptr + (bh * T) * M
+        gw_base = grad_w_ptr + (bh * T) * M
+        gr_base = grad_r_ptr + (bh * T) * M
+        gv_base = grad_v_ptr + (bh * T) * D
+        ckpt_base = s_ckpt_ptr + ((bh * num_chunks) * M) * D
+        chunk_buf_base = chunk_buf_ptr + ((bh * buf_len) * M) * D
+        grad_final_base = grad_final_ptr + (bh * M) * D
+        grad_init_base = grad_init_ptr + (bh * M) * D
+
+        if HAS_GRAD_FINAL:
+            ds = tl.load(grad_final_base + offs_md, mask=mask_md, other=0.0).to(tl.float32)
+        else:
+            ds = tl.zeros([BLOCK_M, BLOCK_D], dtype=tl.float32)
+
+        for rev_c in range(num_chunks):
+            c = num_chunks - 1 - rev_c
+            t_start = c * CHUNK_LEN
+            t_end = tl.minimum(t_start + CHUNK_LEN, T)
+            chunk_len = t_end - t_start
+
+            # Forward-replay chunk from exact FP32 checkpoint to populate chunk_buf with S_{t-1}.
+            s = tl.load(ckpt_base + c * stride_md + offs_md, mask=mask_md, other=0.0).to(tl.float32)
+            for k in range(chunk_len):
+                t = t_start + k
+                tl.store(chunk_buf_base + k * stride_md + offs_md, s, mask=mask_md)
+                a_t = tl.load(a_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                w_t = tl.load(w_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                v_t = tl.load(v_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+                s = a_t[:, None] * s + w_t[:, None] * v_t[None, :]
+
+            # Ensure all warps finish writing chunk_buf before any warp reads it.
+            tl.debug_barrier()
+
+            # Backward-sweep chunk without any division by a_t.
+            for rev_k in range(chunk_len):
+                k = chunk_len - 1 - rev_k
+                t = t_start + k
+                s_prev = tl.load(chunk_buf_base + k * stride_md + offs_md, mask=mask_md, other=0.0).to(tl.float32)
+                a_t = tl.load(a_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                w_t = tl.load(w_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                r_t = tl.load(r_base + t * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                v_t = tl.load(v_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+                if HAS_GRAD_Y:
+                    gy_t = tl.load(gy_base + t * D + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+                else:
+                    gy_t = tl.zeros([BLOCK_D], dtype=tl.float32)
+
+                if READ_BEFORE_WRITE:
+                    grad_a_t = tl.sum(ds * s_prev, axis=1)
+                    grad_w_t = tl.sum(ds * v_t[None, :], axis=1)
+                    grad_v_t = tl.sum(ds * w_t[:, None], axis=0)
+                    grad_r_t = tl.sum(s_prev * gy_t[None, :], axis=1)
+                    ds = ds * a_t[:, None] + r_t[:, None] * gy_t[None, :]
+                else:
+                    grad_r_t = (
+                        a_t * tl.sum(s_prev * gy_t[None, :], axis=1)
+                        + w_t * tl.sum(v_t * gy_t, axis=0)
+                    )
+                    ds = ds + r_t[:, None] * gy_t[None, :]
+                    grad_a_t = tl.sum(ds * s_prev, axis=1)
+                    grad_w_t = tl.sum(ds * v_t[None, :], axis=1)
+                    grad_v_t = tl.sum(ds * w_t[:, None], axis=0)
+                    ds = ds * a_t[:, None]
+
+                tl.store(ga_base + t * M + offs_m, grad_a_t, mask=mask_m)
+                tl.store(gw_base + t * M + offs_m, grad_w_t, mask=mask_m)
+                tl.store(gr_base + t * M + offs_m, grad_r_t, mask=mask_m)
+                tl.store(gv_base + t * D + offs_d, grad_v_t, mask=mask_d)
+
+            # Ensure all warps finish reading chunk_buf before the next chunk overwrites it.
+            tl.debug_barrier()
+
+        if HAS_INIT:
+            tl.store(grad_init_base + offs_md, ds, mask=mask_md)
+
+
+class _TritonLinearScan(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, a, b, initial):
+        # a: (B, H, T, Da) FP32 contiguous, Da in {1, D}
+        # b: (B, H, T, D) FP32 contiguous
+        # initial: Optional (B, H, D) FP32 contiguous
+        B, H, T, D = b.shape
+        broadcast_a = a.shape[-1] == 1
+        has_init = initial is not None
+        h = torch.empty_like(b)
+        dummy = b.new_empty(1)
+        block_d = triton.next_power_of_2(D)
+        _linear_scan_fwd_kernel[(B * H,)](
+            a,
+            b,
+            initial if has_init else dummy,
+            h,
+            T,
+            D,
+            HAS_INIT=has_init,
+            BROADCAST_A=broadcast_a,
+            BLOCK_D=block_d,
+        )
+        ctx.broadcast_a = broadcast_a
+        ctx.has_init = has_init
+        ctx.save_for_backward(a, h, initial if has_init else dummy)
+        return h
+
+    @staticmethod
+    def backward(ctx, grad_h):
+        a, h, init_or_dummy = ctx.saved_tensors
+        grad_h = grad_h.float().contiguous()
+        B, H, T, D = h.shape
+        grad_a = torch.empty_like(a)
+        grad_b = torch.empty_like(h)
+        grad_init = torch.empty((B, H, D), device=h.device, dtype=torch.float32) if ctx.has_init else h.new_empty(1)
+        block_d = triton.next_power_of_2(D)
+        _linear_scan_bwd_kernel[(B * H,)](
+            a,
+            h,
+            init_or_dummy,
+            grad_h,
+            grad_a,
+            grad_b,
+            grad_init,
+            T,
+            D,
+            HAS_INIT=ctx.has_init,
+            BROADCAST_A=ctx.broadcast_a,
+            BLOCK_D=block_d,
+        )
+        return grad_a, grad_b, (grad_init if ctx.has_init else None)
+
+
+def _multi_slot_block_config(num_slots: int, head_dim: int) -> tuple[int, int, int]:
+    block_m = max(16, triton.next_power_of_2(num_slots))
+    block_d = max(16, triton.next_power_of_2(head_dim))
+    block_elems = block_m * block_d
+    if block_elems >= 8192:
+        num_warps = 16
+    elif block_elems >= 2048:
+        num_warps = 8
+    else:
+        num_warps = 4
+    return block_m, block_d, num_warps
+
+
+def _triton_multi_slot_scan_fwd(
+    a: torch.Tensor,
+    w: torch.Tensor,
+    r: torch.Tensor,
+    v: torch.Tensor,
+    initial: torch.Tensor | None,
+    read_before_write: bool,
+    save_ckpt: bool,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    B, H, T, M = a.shape
+    D = v.shape[-1]
+    has_init = initial is not None
+    chunk_len = _MULTI_SLOT_CHUNK_LEN
+    num_chunks = (T + chunk_len - 1) // chunk_len
+    y = torch.empty((B, H, T, D), device=v.device, dtype=torch.float32)
+    final_state = torch.empty((B, H, M, D), device=v.device, dtype=torch.float32)
+    dummy = v.new_empty(1)
+    s_ckpt = (
+        torch.empty((B * H, num_chunks, M, D), device=v.device, dtype=torch.float32)
+        if save_ckpt
+        else dummy
+    )
+    block_m, block_d, num_warps = _multi_slot_block_config(M, D)
+    _multi_slot_scan_fwd_kernel[(B * H,)](
+        a,
+        w,
+        r,
+        v,
+        initial if has_init else dummy,
+        y,
+        final_state,
+        s_ckpt,
+        T,
+        M,
+        D,
+        num_chunks,
+        CHUNK_LEN=chunk_len,
+        HAS_INIT=has_init,
+        READ_BEFORE_WRITE=bool(read_before_write),
+        SAVE_CKPT=save_ckpt,
+        BLOCK_M=block_m,
+        BLOCK_D=block_d,
+        num_warps=num_warps,
+    )
+    return y, final_state, s_ckpt
+
+
+class _TritonMultiSlotScan(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, a, w, r, v, initial, read_before_write):
+        # a, w, r: (B, H, T, M) FP32 contiguous
+        # v: (B, H, T, D) FP32 contiguous
+        # initial: Optional (B, H, M, D) FP32 contiguous
+        y, final_state, s_ckpt = _triton_multi_slot_scan_fwd(
+            a, w, r, v, initial, read_before_write=bool(read_before_write), save_ckpt=True
+        )
+        ctx.has_init = initial is not None
+        ctx.read_before_write = bool(read_before_write)
+        ctx.save_for_backward(a, w, r, v, s_ckpt)
+        return y, final_state
+
+    @staticmethod
+    def backward(ctx, grad_y, grad_final_state):
+        if grad_y is None and grad_final_state is None:
+            return None, None, None, None, None, None
+
+        a, w, r, v, s_ckpt = ctx.saved_tensors
+        B, H, T, M = a.shape
+        D = v.shape[-1]
+        chunk_len = _MULTI_SLOT_CHUNK_LEN
+        num_chunks = s_ckpt.shape[1]
+        buf_len = min(chunk_len, T)
+
+        has_grad_y = grad_y is not None
+        has_grad_final = grad_final_state is not None
+        dummy = v.new_empty(1)
+        gy = grad_y.float().contiguous() if has_grad_y else dummy
+        gf = grad_final_state.float().contiguous() if has_grad_final else dummy
+
+        grad_a = torch.empty_like(a)
+        grad_w = torch.empty_like(w)
+        grad_r = torch.empty_like(r)
+        grad_v = torch.empty_like(v)
+        grad_init = (
+            torch.empty((B, H, M, D), device=v.device, dtype=torch.float32)
+            if ctx.has_init
+            else dummy
+        )
+        chunk_buf = torch.empty((B * H, buf_len, M, D), device=v.device, dtype=torch.float32)
+
+        block_m, block_d, num_warps = _multi_slot_block_config(M, D)
+        _multi_slot_scan_bwd_kernel[(B * H,)](
+            a,
+            w,
+            r,
+            v,
+            s_ckpt,
+            chunk_buf,
+            gy,
+            gf,
+            grad_a,
+            grad_w,
+            grad_r,
+            grad_v,
+            grad_init,
+            T,
+            M,
+            D,
+            num_chunks,
+            buf_len,
+            CHUNK_LEN=chunk_len,
+            HAS_INIT=ctx.has_init,
+            HAS_GRAD_Y=has_grad_y,
+            HAS_GRAD_FINAL=has_grad_final,
+            READ_BEFORE_WRITE=ctx.read_before_write,
+            BLOCK_M=block_m,
+            BLOCK_D=block_d,
+            num_warps=num_warps,
+        )
+        return grad_a, grad_w, grad_r, grad_v, (grad_init if ctx.has_init else None), None
+
+
+def _multi_slot_scan_reference(
+    time_decay: torch.Tensor,
+    write_gate: torch.Tensor,
+    read_weights: torch.Tensor,
+    value: torch.Tensor,
+    initial: torch.Tensor | None = None,
+    read_before_write: bool = True,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pure-PyTorch FP32 reference for multi-slot recurrence ``S_t = a_t * S_{t-1} + w_t * v_t``."""
+    a = time_decay.float()
+    w = write_gate.float()
+    r = read_weights.float()
+    v = value.float()
+    batch_size, seq_len, num_heads, head_dim = v.shape
+    num_slots = a.size(-1)
+
+    if initial is None:
+        state = torch.zeros(
+            batch_size,
+            num_heads,
+            num_slots,
+            head_dim,
+            device=v.device,
+            dtype=torch.float32,
+        )
+    else:
+        state = initial.float()
+
+    if seq_len == 0:
+        return v.new_empty((batch_size, 0, num_heads, head_dim), dtype=torch.float32), state
+
+    outputs = []
+    for t in range(seq_len):
+        if read_before_write:
+            y_t = (r[:, t].unsqueeze(-1) * state).sum(dim=-2)
+            state = a[:, t].unsqueeze(-1) * state + w[:, t].unsqueeze(-1) * v[:, t].unsqueeze(-2)
+        else:
+            state = a[:, t].unsqueeze(-1) * state + w[:, t].unsqueeze(-1) * v[:, t].unsqueeze(-2)
+            y_t = (r[:, t].unsqueeze(-1) * state).sum(dim=-2)
+        outputs.append(y_t)
+
+    return torch.stack(outputs, dim=1), state
+
+
+def multi_slot_scan(
+    time_decay: torch.Tensor,
+    write_gate: torch.Tensor,
+    read_weights: torch.Tensor,
+    value: torch.Tensor,
+    initial: torch.Tensor | None = None,
+    read_before_write: bool = True,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute fused FP32 multi-slot recurrence and slot readout.
+
+    Recurrence for each ``(b, h, m, d)``:
+        ``S_t[m, d] = time_decay[t, m] * S_{t-1}[m, d] + write_gate[t, m] * value[t, d]``
+    Readout:
+        - ``read_before_write=True``:  ``y[t, d] = sum_m read_weights[t, m] * S_{t-1}[m, d]``
+        - ``read_before_write=False``: ``y[t, d] = sum_m read_weights[t, m] * S_t[m, d]``
+
+    Args:
+        time_decay: ``(B, T, H, M)``
+        write_gate: ``(B, T, H, M)``
+        read_weights: ``(B, T, H, M)``
+        value: ``(B, T, H, D)``
+        initial: Optional ``(B, H, M, D)`` state ``S_{-1}`` before step 0.
+        read_before_write: Whether readout uses ``S_{t-1}`` (True) or ``S_t`` (False).
+
+    Returns:
+        ``(outputs, final_state)`` in ``torch.float32`` with shapes
+        ``(B, T, H, D)`` and ``(B, H, M, D)``.
+    """
+    if value.ndim != 4:
+        raise ValueError(f"Expected 4D value (B, T, H, D), got {tuple(value.shape)}")
+    batch_size, seq_len, num_heads, head_dim = value.shape
+    num_slots = time_decay.size(-1)
+    expected_gate_shape = (batch_size, seq_len, num_heads, num_slots)
+    if (
+        time_decay.shape != expected_gate_shape
+        or write_gate.shape != expected_gate_shape
+        or read_weights.shape != expected_gate_shape
+    ):
+        raise ValueError(
+            f"Expected gate shapes {expected_gate_shape}, got "
+            f"time_decay={tuple(time_decay.shape)}, "
+            f"write_gate={tuple(write_gate.shape)}, "
+            f"read_weights={tuple(read_weights.shape)}"
+        )
+    if initial is not None and initial.shape != (batch_size, num_heads, num_slots, head_dim):
+        raise ValueError(
+            f"Expected initial state shape {(batch_size, num_heads, num_slots, head_dim)}, "
+            f"got {tuple(initial.shape)}"
+        )
+
+    if (
+        _HAS_TRITON
+        and value.is_cuda
+        and batch_size > 0
+        and seq_len > 0
+        and num_heads > 0
+        and num_slots <= 128
+        and head_dim <= 128
+    ):
+        a = time_decay.float().transpose(1, 2).contiguous()
+        w = write_gate.float().transpose(1, 2).contiguous()
+        r = read_weights.float().transpose(1, 2).contiguous()
+        v = value.float().transpose(1, 2).contiguous()
+        init = None if initial is None else initial.float().contiguous()
+        need_grad = torch.is_grad_enabled() and any(
+            t is not None and t.requires_grad
+            for t in (time_decay, write_gate, read_weights, value, initial)
+        )
+        if need_grad:
+            y, final_state = _TritonMultiSlotScan.apply(a, w, r, v, init, bool(read_before_write))
+        else:
+            y, final_state, _ = _triton_multi_slot_scan_fwd(
+                a, w, r, v, init, read_before_write=bool(read_before_write), save_ckpt=False
+            )
+        return y.transpose(1, 2), final_state
+
+    return _multi_slot_scan_reference(
+        time_decay,
+        write_gate,
+        read_weights,
+        value,
+        initial=initial,
+        read_before_write=bool(read_before_write),
+    )
 
 
 class RMSNorm(nn.Module):
@@ -34,8 +641,9 @@ def parallel_associative_scan(
 ) -> torch.Tensor:
     """Compute inclusive linear recurrence ``h_t = decay_t * h_{t-1} + update_t`` in FP32.
 
-    Uses a non-inplace Hillis-Steele doubling scan over the affine monoid
-    ``(a2, b2) o (a1, b1) = (a2 * a1, a2 * b1 + b2)``.
+    Uses a fused Triton FP32 scan on CUDA when available (exact same recurrence with
+    O(1) activation memory per step), falling back to a non-inplace Hillis-Steele
+    doubling scan in pure PyTorch on CPU/MPS.
 
     Args:
         decay: ``(B, T, H, D)`` or broadcastable ``(B, T, H, 1)``, in ``[0, 1]``.
@@ -45,7 +653,14 @@ def parallel_associative_scan(
     Returns:
         Inclusive states ``h`` of shape ``(B, T, H, D)`` in ``torch.float32``.
     """
-    a = decay.float().expand_as(update)
+    if _HAS_TRITON and update.is_cuda and update.size(-1) <= 1024:
+        a = decay.float().transpose(1, 2).contiguous()
+        b = update.float().transpose(1, 2).contiguous()
+        init = None if initial is None else initial.float().contiguous()
+        h = _TritonLinearScan.apply(a, b, init)
+        return h.transpose(1, 2)
+
+    a = decay.float()
     b = update.float()
     if initial is not None:
         init = initial.float()
@@ -81,7 +696,7 @@ class CausalSplitProjection(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.hidden_size = getattr(config, "hidden_size", None) or getattr(config, "n_embd")
-        self.expansion = getattr(config, "expansion", 2)
+        self.expansion = getattr(config, "expansion", 1)
         self.mixer_dim = getattr(config, "mixer_dim", None) or self.hidden_size * self.expansion
         self.num_attention_heads = (
             getattr(config, "num_attention_heads", None)
@@ -100,11 +715,19 @@ class CausalSplitProjection(nn.Module):
         if self.local_kernel_size < 1:
             raise ValueError(f"local_kernel_size must be >= 1, got {self.local_kernel_size}")
 
+        self.num_slots = getattr(config, "num_slots", 1)
+        if isinstance(self.num_slots, bool) or not isinstance(self.num_slots, int) or self.num_slots < 1:
+            raise ValueError(f"num_slots must be a positive integer, got {self.num_slots!r}")
+
         self.gate_granularity = getattr(config, "gate_granularity", "head")
         if self.gate_granularity not in ("head", "element"):
             raise ValueError("gate_granularity must be 'head' or 'element'")
+        if self.num_slots > 1 and self.gate_granularity != "head":
+            raise ValueError("gate_granularity must be 'head' when num_slots > 1")
         self.gate_dim = (
-            self.num_attention_heads if self.gate_granularity == "head" else self.mixer_dim
+            (self.num_attention_heads * self.num_slots)
+            if self.gate_granularity == "head"
+            else self.mixer_dim
         )
 
         # Depthwise causal Conv1d (no symmetric padding; we left-pad explicitly).
@@ -163,7 +786,7 @@ class CausalSplitProjection(nn.Module):
         # All 3 gates have equal width (gate_dim), so chunk(3) is exact.
         read_gate, write_gate, time_decay = hidden_states.chunk(3, dim=-1)
 
-        gate_last = 1 if self.gate_granularity == "head" else self.head_dim
+        gate_last = self.num_slots if self.gate_granularity == "head" else self.head_dim
         read_gate = read_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
         write_gate = write_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
         time_decay = time_decay.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
@@ -180,7 +803,7 @@ class Mixer(nn.Module):
     def __init__(self, config):
         super().__init__()
         self.hidden_size = getattr(config, "hidden_size", None) or getattr(config, "n_embd")
-        self.expansion = getattr(config, "expansion", 2)
+        self.expansion = getattr(config, "expansion", 1)
         self.mixer_dim = getattr(config, "mixer_dim", None) or self.hidden_size * self.expansion
         self.num_attention_heads = (
             getattr(config, "num_attention_heads", None)
@@ -188,6 +811,9 @@ class Mixer(nn.Module):
             or getattr(config, "num_heads")
         )
         self.head_dim = self.mixer_dim // self.num_attention_heads
+        self.num_slots = getattr(config, "num_slots", 1)
+        if isinstance(self.num_slots, bool) or not isinstance(self.num_slots, int) or self.num_slots < 1:
+            raise ValueError(f"num_slots must be a positive integer, got {self.num_slots!r}")
         self.eps = getattr(config, "layer_norm_epsilon", 1e-5)
 
         self.readout_mode = getattr(config, "readout_mode", "read_before_write")
@@ -198,16 +824,27 @@ class Mixer(nn.Module):
         self.causal_split_projection = CausalSplitProjection(config)
         self.ctx_proj = nn.Linear(self.hidden_size, self.mixer_dim, bias=False)
 
-        # Multi-scale retention prior: tau spans 1 .. 128 tokens across heads.
-        # Avoids collapsing initial decay to 0.5 (which forgets context in ~10 tokens).
+        # Multi-scale retention prior:
+        #   - 1-slot: tau spans 1 .. 128 tokens across heads, shape (1, 1, H, 1).
+        #   - multi-slot: tau spans 1 .. 512 tokens across slots per head, shape (1, 1, H, M).
         if self.use_retention_prior:
-            if self.num_attention_heads == 1:
-                scale = torch.zeros(1, dtype=torch.float64)
+            if self.num_slots == 1:
+                if self.num_attention_heads == 1:
+                    scale = torch.zeros(1, dtype=torch.float64)
+                else:
+                    scale = torch.linspace(0, 1, self.num_attention_heads, dtype=torch.float64)
+                tau = 128.0 ** scale
+                prior = torch.logit(torch.exp(-1.0 / tau)).float()
+                self.retention_prior = nn.Parameter(prior.view(1, 1, self.num_attention_heads, 1))
             else:
-                scale = torch.linspace(0, 1, self.num_attention_heads, dtype=torch.float64)
-            tau = 128.0 ** scale
-            prior = torch.logit(torch.exp(-1.0 / tau)).float()
-            self.retention_prior = nn.Parameter(prior.view(1, 1, self.num_attention_heads, 1))
+                scale = torch.linspace(0, 1, self.num_slots, dtype=torch.float64)
+                tau = 512.0 ** scale
+                prior = torch.logit(torch.exp(-1.0 / tau)).float()
+                self.retention_prior = nn.Parameter(
+                    prior.view(1, 1, 1, self.num_slots)
+                    .expand(1, 1, self.num_attention_heads, self.num_slots)
+                    .clone()
+                )
         else:
             self.register_parameter("retention_prior", None)
 
@@ -229,7 +866,8 @@ class Mixer(nn.Module):
 
         Cache format when ``use_cache=True`` is ``(conv_past, states_past)``:
           - ``conv_past``: ``(B, C, K - 1)`` input history before causal depthwise conv.
-          - ``states_past``: FP32 ``(B, H, D)`` state after the final token's write.
+          - ``states_past``: FP32 ``(B, H, D)`` when ``num_slots == 1``, or
+            FP32 ``(B, H, M, D)`` when ``num_slots > 1`` (state after final token's write).
         """
         if ctx.ndim != 3:
             raise ValueError(f"Expected 3D input (B, T, C), got {tuple(ctx.shape)}")
@@ -246,10 +884,14 @@ class Mixer(nn.Module):
             if not isinstance(past_key_value, (tuple, list)) or len(past_key_value) != 2:
                 raise ValueError("past_key_value must be (conv_past, states_past)")
             conv_past, states_past = past_key_value
-            if states_past.shape != (batch_size, self.num_attention_heads, self.head_dim):
+            expected_state_shape = (
+                (batch_size, self.num_attention_heads, self.head_dim)
+                if self.num_slots == 1
+                else (batch_size, self.num_attention_heads, self.num_slots, self.head_dim)
+            )
+            if states_past.shape != expected_state_shape:
                 raise ValueError(
-                    f"Expected recurrent state shape "
-                    f"{(batch_size, self.num_attention_heads, self.head_dim)}, "
+                    f"Expected recurrent state shape {expected_state_shape}, "
                     f"got {tuple(states_past.shape)}"
                 )
             if states_past.device != ctx.device or conv_past.device != ctx.device:
@@ -268,40 +910,90 @@ class Mixer(nn.Module):
             batch_size, seq_len, self.num_attention_heads, self.head_dim
         )
 
-        # Compute gated recurrence strictly in FP32 to avoid BF16/FP16 precision loss on decays near 1.
+        if self.num_slots == 1:
+            # Compute gated recurrence strictly in FP32 to avoid BF16/FP16 precision loss on decays near 1.
+            decay_input = time_decay.float()
+            if self.retention_prior is not None:
+                decay_input = decay_input + self.retention_prior.float()
+            time_decay = torch.sigmoid(decay_input)  # in (0, 1)
+            write_gate = torch.sigmoid(write_gate.float())
+            write_update = write_gate * ctx.float()
+
+            inclusive_states = parallel_associative_scan(
+                time_decay, write_update, initial=states_past
+            )  # (B, T, H, D) FP32
+
+            if self.readout_mode == "read_before_write":
+                init_state = (
+                    torch.zeros(
+                        batch_size,
+                        self.num_attention_heads,
+                        self.head_dim,
+                        device=ctx.device,
+                        dtype=torch.float32,
+                    )
+                    if states_past is None
+                    else states_past
+                )
+                if seq_len == 1:
+                    states = init_state.unsqueeze(1)
+                else:
+                    states = torch.cat((init_state.unsqueeze(1), inclusive_states[:, :-1]), dim=1)
+            else:
+                states = inclusive_states
+
+            # Normalize strictly over head_dim, gate per-head/dim, then project to model width.
+            norm_states = self.group_norm(states).to(ctx.dtype)
+            read_gate = torch.sigmoid(read_gate).to(ctx.dtype)
+            mixed = (
+                self.history_proj((read_gate * norm_states).flatten(-2))
+                + self.out_proj(F.silu(ctx).flatten(-2))
+            )
+
+            if not use_cache:
+                return mixed
+
+            next_states_past = inclusive_states[:, -1].detach().clone()
+            return mixed, (next_conv_past.detach().clone(), next_states_past)
+
+        # Multi-slot gate-overwrite recurrence (strictly FP32 for all gates and scan).
+        log_m = math.log(self.num_slots)
+
+        # Competitive write_gate with implicit null/skip slot (logit = log(M)).
+        write_logits = write_gate.float()
+        null_logit = torch.full(
+            (*write_logits.shape[:-1], 1),
+            log_m,
+            device=write_logits.device,
+            dtype=torch.float32,
+        )
+        write_gate = F.softmax(torch.cat((write_logits, null_logit), dim=-1), dim=-1)[..., :-1]
+
+        # In-place overwrite time_decay: writing to slot m erases slot m, untouched slots keep base_decay.
         decay_input = time_decay.float()
         if self.retention_prior is not None:
             decay_input = decay_input + self.retention_prior.float()
-        time_decay = torch.sigmoid(decay_input)  # in (0, 1)
-        write_gate = torch.sigmoid(write_gate.float())
-        write_update = write_gate * ctx.float()
+        base_decay = torch.sigmoid(decay_input)
+        time_decay = base_decay * (1.0 - write_gate)
 
-        inclusive_states = parallel_associative_scan(
-            time_decay, write_update, initial=states_past
-        )  # (B, T, H, D) FP32
+        # Competitive read_gate with null-slot strength gating.
+        read_logits = read_gate.float()
+        read_weights = F.softmax(read_logits, dim=-1)
+        read_strength = torch.sigmoid(
+            torch.logsumexp(read_logits, dim=-1, keepdim=True) - log_m
+        )
 
-        if self.readout_mode == "read_before_write":
-            init_state = (
-                torch.zeros(
-                    batch_size,
-                    self.num_attention_heads,
-                    self.head_dim,
-                    device=ctx.device,
-                    dtype=torch.float32,
-                )
-                if states_past is None
-                else states_past
-            )
-            if seq_len == 1:
-                states = init_state.unsqueeze(1)
-            else:
-                states = torch.cat((init_state.unsqueeze(1), inclusive_states[:, :-1]), dim=1)
-        else:
-            states = inclusive_states
+        states, final_state = multi_slot_scan(
+            time_decay,
+            write_gate,
+            read_weights,
+            ctx.float(),
+            initial=states_past,
+            read_before_write=(self.readout_mode == "read_before_write"),
+        )  # states: (B, T, H, D) FP32, final_state: (B, H, M, D) FP32
 
-        # Normalize strictly over head_dim, gate per-head/dim, then project to model width.
         norm_states = self.group_norm(states).to(ctx.dtype)
-        read_gate = torch.sigmoid(read_gate).to(ctx.dtype)
+        read_gate = read_strength.to(ctx.dtype)
         mixed = (
             self.history_proj((read_gate * norm_states).flatten(-2))
             + self.out_proj(F.silu(ctx).flatten(-2))
@@ -310,5 +1002,5 @@ class Mixer(nn.Module):
         if not use_cache:
             return mixed
 
-        next_states_past = inclusive_states[:, -1].detach().clone()
+        next_states_past = final_state.detach().clone()
         return mixed, (next_conv_past.detach().clone(), next_states_past)

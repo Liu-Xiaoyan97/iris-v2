@@ -1,10 +1,11 @@
-"""从独立日程训练 IRIS-147M，或恢复本入口生成的同日程检查点。"""
+"""训练 Iris 模型（对齐 RWKV-7 native 的 Muon + Warmup-Cosine 配方，支持保存与精确断点续训）。"""
 import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
 import random
+import shutil
 import subprocess
 
 import numpy as np
@@ -13,75 +14,140 @@ import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel
 from torch.utils.checkpoint import checkpoint
 
-from iris import IrisConfig, IrisForCausalLM, count_params
+from models import IrisConfig, IrisForCausalLM, count_params
 from training import core, engine
 
 ROOT = Path(__file__).resolve().parent
 
 
 def read(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
 def write(path, data):
-    with path.open("x", encoding="utf-8") as f:
+    with Path(path).open("x", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False, allow_nan=False)
         f.write("\n")
 
 
 def arguments():
-    budgets = read(ROOT / "configs/budgets.json")
-    variants = read(ROOT / "configs/variants.json")
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--data", type=Path, required=True, help="含 train/*.parquet 的目录")
-    cli.add_argument("--output", type=Path, required=True, help="全新运行目录，恢复时也使用新目录")
-    cli.add_argument("--budget", choices=budgets, required=True)
-    cli.add_argument("--variant", choices=variants, default="B0")
-    cli.add_argument("--microbatch", type=int, required=True, help="每卡微批大小")
-    cli.add_argument("--seed", type=int, default=2026)
+    # 数据与输出
+    cli.add_argument("--data", type=Path, required=True, help="含 train/*.parquet 的 SlimPajama 目录")
+    cli.add_argument("--output", type=Path, required=True, help="全新运行目录（续训时也使用新目录）")
+    cli.add_argument("--resume", type=Path, default=None, help="中途检查点目录，例如 runs/xxx/checkpoint-200")
     cli.add_argument("--workers", type=int, default=2)
-    cli.add_argument("--save-every", type=int, default=0, help="保存间隔步数，0 表示每约 1B tokens 保存")
-    cli.add_argument("--resume", type=Path)
+    cli.add_argument("--save-every", type=int, default=200, help="保存间隔步数（0 表示仅在末步保存）")
+    cli.add_argument("--keep-checkpoints", type=int, default=2, help="最多保留最近多少个中途检查点（0 表示全部保留）")
+
+    # 训练预算与优化器/规划器（默认对齐 RWKV-7 native 0.25B 配方）
+    cli.add_argument("--steps", type=int, default=954, help="总优化步数（0.25B 对应 954）")
+    cli.add_argument("--warmup-steps", type=int, default=25, help="线性预热步数")
+    cli.add_argument("--effective-batch", type=int, default=256, help="全局有效批大小")
+    cli.add_argument("--microbatch", type=int, required=True, help="每卡微批大小")
+    cli.add_argument("--seq-len", type=int, default=1024, help="序列长度")
+    cli.add_argument("--seed", type=int, default=2027, help="随机种子")
+    cli.add_argument("--recompute-blocks", type=int, default=0, help="激活重算前 N 层")
+
+    cli.add_argument("--peak-lr", type=float, default=0.002)
+    cli.add_argument("--min-lr-ratio", type=float, default=0.03)
+    cli.add_argument("--weight-decay", type=float, default=0.1)
+    cli.add_argument("--hidden-lr-multiplier", type=float, default=2.0)
+
+    # 模型结构（默认 Option 1C：26 层 × 512 维，8 头 × 64 槽，expansion=1，FFN=4C=2048，约 148.54M 参数）
+    cli.add_argument("--vocab-size", type=int, default=50257)
+    cli.add_argument("--hidden-size", type=int, default=512)
+    cli.add_argument("--n-layer", type=int, default=26)
+    cli.add_argument("--num-heads", type=int, default=8)
+    cli.add_argument("--expansion", type=int, default=1)
+    cli.add_argument("--num-slots", type=int, default=64)
+    cli.add_argument("--intermediate-size", type=int, default=None, help="默认 4 * hidden_size")
+    cli.add_argument("--local-kernel-size", type=int, default=4)
+    cli.add_argument("--readout-mode", choices=("read_before_write", "read_after_write"), default="read_before_write")
+    cli.add_argument("--gate-granularity", choices=("head", "element"), default="head")
+    cli.add_argument("--no-tie-embeddings", action="store_true")
+    cli.add_argument("--no-ln0", action="store_true")
+    cli.add_argument("--no-retention-prior", action="store_true")
+
     args = cli.parse_args()
-    if args.save_every < 0 or args.workers < 0:
-        cli.error("保存间隔和 worker 数不能为负")
-    p = read(ROOT / "configs/training.json")
-    p.update(budgets[args.budget])
-    p.update(variant=args.variant, seed=args.seed, budget=args.budget,
-             world_size=int(os.environ.get("WORLD_SIZE", 1)), microbatch=args.microbatch)
-    if not 0 < p["warmup_steps"] < p["steps"] or p["effective_batch"] % p["world_size"]:
-        cli.error("预热步数须小于总步数，全局批量须能被进程数整除")
-    core.micro_plan(args.microbatch, p["effective_batch"] // p["world_size"])
-    variant = variants[args.variant]
-    cfg = read(ROOT / "iris/config.json")
-    if variant["overrides"].keys() - cfg.keys():
-        cli.error("变体含模型配置未声明的字段")
-    cfg.update(variant["overrides"], ffn_backend=p["ffn_backend"])
-    if cfg["main_variant"] != "split-readout" or cfg["max_position_embeddings"] != p["seq_len"]:
-        cli.error("当前入口使用 SR 和固定训练长度")
-    p.update(config=cfg, parameters=variant["parameters"])
+    if args.save_every < 0 or args.workers < 0 or args.keep_checkpoints < 0:
+        cli.error("save-every、workers、keep-checkpoints 不能为负")
+    world_size = int(os.environ.get("WORLD_SIZE", 1))
+    if not 0 < args.warmup_steps < args.steps or args.effective_batch % world_size:
+        cli.error("预热步数须小于总步数，全局有效批量须能被进程数整除")
+    core.micro_plan(args.microbatch, args.effective_batch // world_size)
+
+    cfg = IrisConfig(
+        vocab_size=args.vocab_size,
+        hidden_size=args.hidden_size,
+        num_hidden_layers=args.n_layer,
+        num_attention_heads=args.num_heads,
+        expansion=args.expansion,
+        num_slots=args.num_slots,
+        intermediate_size=args.intermediate_size,
+        local_kernel_size=args.local_kernel_size,
+        max_position_embeddings=args.seq_len,
+        tie_word_embeddings=not args.no_tie_embeddings,
+        use_norm_after_embedding=not args.no_ln0,
+        readout_mode=args.readout_mode,
+        gate_granularity=args.gate_granularity,
+        use_retention_prior=not args.no_retention_prior,
+    )
+
+    p = dict(
+        seq_len=args.seq_len,
+        precision="bf16_amp",
+        loss_scale=1.0,
+        steps=args.steps,
+        warmup_steps=args.warmup_steps,
+        effective_batch=args.effective_batch,
+        world_size=world_size,
+        microbatch=args.microbatch,
+        recompute_blocks=args.recompute_blocks,
+        seed=args.seed,
+        peak_lr=args.peak_lr,
+        min_lr_ratio=args.min_lr_ratio,
+        hidden_lr_multiplier=args.hidden_lr_multiplier,
+        optimizer=dict(
+            learning_rate=args.peak_lr,
+            weight_decay=args.weight_decay,
+            momentum=0.95,
+            nesterov=True,
+            ns_steps=5,
+            beta1=0.9,
+            beta2=0.95,
+            epsilon=1e-8,
+        ),
+        hard_raw_grad_norm=1000,
+        hard_max_abs_grad=1000,
+        relative_grad_absolute_floor=100,
+        relative_grad_ratio=10,
+        consecutive_anomaly_steps=3,
+        config=json.loads(json.dumps(cfg.to_dict())),
+    )
     return args, p
 
 
 def source_digest():
     files = [ROOT / "train.py"]
-    for folder in ("iris", "training"):
+    for folder in ("models", "training"):
         files.extend(sorted((ROOT / folder).rglob("*.py")))
     return {str(f.relative_to(ROOT)): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
 
 
 def revision():
     try:
-        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
-                                       stderr=subprocess.DEVNULL, text=True).strip()
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, stderr=subprocess.DEVNULL, text=True
+        ).strip()
     except (FileNotFoundError, subprocess.CalledProcessError):
         return None
 
 
 def enable_recompute(model, n):
-    if not 0 <= n <= len(model.blocks):
+    if not 0 <= n <= len(model.block):
         raise ValueError("重算层数超出模型深度")
-    for block in model.blocks[:n]:
+    for block in model.block[:n]:
         original = block.forward
 
         def recompute(h, past_key_value=None, use_cache=False, _forward=original):
@@ -94,8 +160,12 @@ def enable_recompute(model, n):
 
 def capture_rng(device):
     name, keys, pos, gaussian, cached = np.random.get_state()
-    return dict(python=random.getstate(), numpy=(name, keys.tolist(), pos, gaussian, cached),
-                torch=torch.get_rng_state(), cuda=torch.cuda.get_rng_state(device))
+    return dict(
+        python=random.getstate(),
+        numpy=(name, keys.tolist(), pos, gaussian, cached),
+        torch=torch.get_rng_state(),
+        cuda=torch.cuda.get_rng_state(device),
+    )
 
 
 def run(args, p, device, rank):
@@ -105,14 +175,15 @@ def run(args, p, device, rank):
         out.mkdir(parents=True, exist_ok=False)
     if world > 1:
         dist.barrier()
+
     torch.manual_seed(p["seed"])
     random.seed(p["seed"] + rank)
     np.random.seed(p["seed"] + rank)
     model = IrisForCausalLM(IrisConfig.from_dict(p["config"]))
-    if count_params(model) != p["parameters"]:
-        raise ValueError("实际参数量与 variants.json 不符")
+    p["parameters"] = count_params(model)
     p["initial_sha256"] = core.fingerprint(model)
     p["source"] = source_digest()
+
     data = core.IndexedData(args.data, p["seq_len"])
     need = p["steps"] * p["effective_batch"]
     if len(data) < need:
@@ -120,39 +191,77 @@ def run(args, p, device, rank):
     p["prefix_manifest"] = data.base.manifest_prefix_hash(need)
     p["input_tokens"] = need * p["seq_len"]
     p["supervised_tokens"] = need * (p["seq_len"] - 1)
+
     torch.cuda.manual_seed(p["seed"] + rank)
     model.to(device)
     enable_recompute(model, p["recompute_blocks"])
     optimizer = core.make_optimizer(model, p)
-    start, ema, history, rng = 0, 0., [], None
+
+    start, ema, history, rng = 0, 0.0, [], None
     if args.resume:
-        if read(args.resume / "policy.json") != p:
-            raise ValueError("恢复需要相同的模型、数据前缀清单、进程数、代码和训练日程")
+        saved_policy = read(args.resume / "policy.json")
+        if saved_policy != p:
+            diffs = [k for k in set(saved_policy) | set(p) if saved_policy.get(k) != p.get(k)]
+            raise ValueError(f"恢复需要相同的模型、数据前缀、代码和训练日程；差异字段: {diffs}")
         state = torch.load(args.resume / "training_state.pt", map_location="cpu", weights_only=True)
         start, ema, history = state["step"], state["ema"], state["history"]
         if not 0 < start < p["steps"]:
             raise ValueError("检查点已完成或不属于这个日程")
-        model.load_state_dict(torch.load(args.resume / "pytorch_model.bin",
-                                         map_location="cpu", weights_only=True), strict=True)
+        model.load_state_dict(
+            torch.load(args.resume / "pytorch_model.bin", map_location="cpu", weights_only=True),
+            strict=True,
+        )
+        if model.config.tie_word_embeddings:
+            model.tie_weights()
         optimizer.load_state_dict(state["optimizer"])
         optimizer.successful_steps = start
         rng = state["rng"][rank]
         name, keys, pos, gaussian, cached = rng["numpy"]
         rng["numpy"] = (name, np.asarray(keys, dtype=np.uint32), pos, gaussian, cached)
         del state
+
     if rank == 0:
-        write(out / "run.json", dict(policy=p, revision=revision(), data=str(args.data.resolve()),
-                                     resume=str(args.resume.resolve()) if args.resume else None,
-                                     start_step=start, torch=str(torch.__version__), cuda=torch.version.cuda,
-                                     gpu=torch.cuda.get_device_name(device), save_every=args.save_every))
+        write(
+            out / "run.json",
+            dict(
+                policy=p,
+                revision=revision(),
+                data=str(args.data.resolve()),
+                resume=str(args.resume.resolve()) if args.resume else None,
+                start_step=start,
+                torch=str(torch.__version__),
+                cuda=torch.version.cuda,
+                gpu=torch.cuda.get_device_name(device),
+                save_every=args.save_every,
+                keep_checkpoints=args.keep_checkpoints,
+            ),
+        )
+        print(
+            f"Model params={p['parameters']:,} start_step={start}/{p['steps']} "
+            f"effective_batch={p['effective_batch']} microbatch={args.microbatch} "
+            f"tokens={p['input_tokens']:,}",
+            flush=True,
+        )
+
     sampler = core.RankBatchSampler(len(data), p["steps"], p["effective_batch"], rank, world, start)
-    loader = torch.utils.data.DataLoader(data, batch_sampler=sampler, collate_fn=core.collate,
-                                         num_workers=args.workers, pin_memory=True)
+    loader = torch.utils.data.DataLoader(
+        data,
+        batch_sampler=sampler,
+        collate_fn=core.collate,
+        num_workers=args.workers,
+        pin_memory=True,
+    )
     net = model
     if world > 1:
-        net = DistributedDataParallel(model, device_ids=[device.index], broadcast_buffers=False,
-                                      gradient_as_bucket_view=True)
+        net = DistributedDataParallel(
+            model,
+            device_ids=[device.index],
+            broadcast_buffers=False,
+            gradient_as_bucket_view=True,
+        )
+
     per_step = p["effective_batch"] * p["seq_len"]
+    saved_ckpts = []
     with (out / f"rank{rank}.jsonl").open("x", encoding="utf-8") as log:
         def on_step(row, raw, opt):
             step = row["step"]
@@ -160,10 +269,15 @@ def run(args, p, device, rank):
             del history[:-50]
             log.write(json.dumps(row, allow_nan=False) + "\n")
             log.flush()
-            if rank == 0 and (step == 1 or step % 10 == 0 or step == p["steps"]):
-                print(step, row["input_tokens"], row["loss"], row["input_tokens_per_second"], flush=True)
-            due = (step % args.save_every == 0 if args.save_every else
-                   step * per_step // 10**9 > (step - 1) * per_step // 10**9)
+            if rank == 0 and (step == start + 1 or step % 10 == 0 or step == p["steps"]):
+                print(
+                    f"step={step}/{p['steps']} tokens={row['input_tokens']} "
+                    f"loss={row['loss']:.4f} grad={row['raw_grad_norm']:.3f} "
+                    f"lr={row['lr']:.6g} tok/s={row['input_tokens_per_second']:.0f} "
+                    f"peak={row['allocated_peak_GiB']:.2f}GiB",
+                    flush=True,
+                )
+            due = args.save_every > 0 and step % args.save_every == 0
             if not due and step != p["steps"]:
                 return
             states = [capture_rng(device)]
@@ -176,25 +290,65 @@ def run(args, p, device, rank):
                 tmp.mkdir()
                 raw.save_pretrained(tmp)
                 write(tmp / "policy.json", p)
-                torch.save(dict(step=step, ema=row["grad_norm_ema"], history=history,
-                                optimizer=opt.state_dict(), rng=states), tmp / "training_state.pt")
-                tmp.rename(out / f"checkpoint-{step}")
+                torch.save(
+                    dict(
+                        step=step,
+                        ema=row["grad_norm_ema"],
+                        history=history,
+                        optimizer=opt.state_dict(),
+                        rng=states,
+                    ),
+                    tmp / "training_state.pt",
+                )
+                ckpt_dir = out / f"checkpoint-{step}"
+                tmp.rename(ckpt_dir)
+                saved_ckpts.append(ckpt_dir)
+                if args.keep_checkpoints > 0 and step != p["steps"]:
+                    while len(saved_ckpts) > args.keep_checkpoints:
+                        old = saved_ckpts.pop(0)
+                        if old.exists():
+                            shutil.rmtree(old)
+                if step == p["steps"] and args.keep_checkpoints > 0:
+                    while len(saved_ckpts) > args.keep_checkpoints:
+                        old = saved_ckpts.pop(0)
+                        if old != ckpt_dir and old.exists():
+                            shutil.rmtree(old)
             if world > 1:
                 dist.barrier()
 
-        rows, elapsed = engine.train(net, optimizer, loader, device, p, args.microbatch,
-                                     p["steps"], on_step, start_step=start, initial_ema=ema,
-                                     initial_grad_history=history, rng_state=rng)
+        rows, elapsed = engine.train(
+            net,
+            optimizer,
+            loader,
+            device,
+            p,
+            args.microbatch,
+            p["steps"],
+            on_step,
+            start_step=start,
+            initial_ema=ema,
+            initial_grad_history=history,
+            rng_state=rng,
+        )
+
     if rank == 0:
-        write(out / "result.json", dict(start_step=start, last=rows[-1], elapsed_s=elapsed,
-              checkpoint=f"checkpoint-{p['steps']}", steps_this_segment=len(rows),
-              tokens_per_s=len(rows) * per_step / sum(r["seconds"] for r in rows)))
+        write(
+            out / "result.json",
+            dict(
+                start_step=start,
+                last=rows[-1],
+                elapsed_s=elapsed,
+                checkpoint=f"checkpoint-{p['steps']}",
+                steps_this_segment=len(rows),
+                tokens_per_s=len(rows) * per_step / sum(r["seconds"] for r in rows),
+            ),
+        )
 
 
 if __name__ == "__main__":
     args, policy = arguments()
     if not torch.cuda.is_available():
-        raise RuntimeError("训练需要 NVIDIA CUDA 和 Triton")
+        raise RuntimeError("训练需要 NVIDIA CUDA GPU")
     device = torch.device("cuda", int(os.environ.get("LOCAL_RANK", 0)))
     torch.cuda.set_device(device)
     torch.backends.cuda.matmul.allow_tf32 = False
