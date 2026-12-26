@@ -90,6 +90,12 @@ def arguments():
         choices=("uniform", "head_stratified"),
         default="head_stratified",
     )
+    # Iris-1C-v5 opt-in enhancements (all default False for v3/v4 backward compatibility)
+    cli.add_argument("--bandsplit-conv", action="store_true")
+    cli.add_argument("--kernel-slot-bias", action="store_true")
+    cli.add_argument("--h47-sparse-coupled-erase", action="store_true")
+    cli.add_argument("--short-dc-scan", action="store_true")
+    cli.add_argument("--state-aware-out-gate", action="store_true")
 
     args = cli.parse_args()
     if args.save_every < 0 or args.workers < 0 or args.keep_checkpoints < 0:
@@ -127,6 +133,11 @@ def arguments():
         use_value_residual=not args.no_value_residual,
         use_write_strength=not args.no_write_strength,
         use_slot_erase=not args.no_slot_erase,
+        use_bandsplit_conv=args.bandsplit_conv,
+        use_kernel_slot_bias=args.kernel_slot_bias,
+        use_h47_sparse_coupled_erase=args.h47_sparse_coupled_erase,
+        use_short_dc_scan=args.short_dc_scan,
+        use_state_aware_out_gate=args.state_aware_out_gate,
     )
 
     p = dict(

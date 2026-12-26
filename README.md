@@ -32,6 +32,8 @@
 | **Iris-1C-v3 P2** (`6d91fd2`) | 34L/8÷3C, full Mixer v3 | `148.66M` | `40.75` | `105.16` | `-9.90` | [Exp 05](docs/exp-05-iris-1c-v3-dual-plan.md) |
 | **Iris-1C-v4 P1** (`b44a167`) | 26L tapered, head-stratified + fused erase (`58.0k tok/s`) | `147.91M` | `38.49` | **`99.13`** | **`-15.93`** | [Exp 08](docs/exp-08-iris-1c-v4-025b-breakthrough.md) |
 | **Iris-1C-v4 P2** (`b44a167`) | 34L tapered, head-stratified + fused erase (`51.4k tok/s`) | `148.76M` | **`38.17`** | **`97.89`** | **`-17.17`** | [Exp 08](docs/exp-08-iris-1c-v4-025b-breakthrough.md) |
+| **Iris-1C-v5 Plan A (`S2_12`)** | 34L tapered, bandsplit + state-aware gate + H0–3 1-slot DC + H4–7 sparse coupled erase + slot bias | `149.17M` | *Training* | *Training (8818)* | *TBD* | [Genealogy](https://liu-xiaoyan97.github.io/iris-v2/) |
+| **Iris-1C-v5 Plan B (`S2_15`)** | 34L tapered, bandsplit + state-aware gate + H0–3 1-slot DC (pure, no bias/H4–7 sparse) | `149.14M` | *Training* | *Training (8819)* | *TBD* | [Genealogy](https://liu-xiaoyan97.github.io/iris-v2/) |
 
 ---
 

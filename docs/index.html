@@ -458,14 +458,14 @@
           <span class="kpi-sub">领先同预算 RWKV-7 native (115.06) <b>-17.17 PPL</b> · 51.4k tok/s</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">Gen 6 (v5) 57.7M 消融总冠 · S2_12 (Plan A)</span>
+          <span class="kpi-label">Gen 6 (v5) 0.25B 决战 · Plan A (S2_12)</span>
           <span class="kpi-val mono" style="color: var(--success);">672.39 (-32.65 vs v4!)</span>
-          <span class="kpi-sub">Slim400 189.32 (-8.52 破 190) · 仅 +0.15M 参数</span>
+          <span class="kpi-sub">34L 149.17M · <b>8818 A800 0.25B 训练中</b> · 仅 +0.15M</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">Gen 6 (v5) 纯洁次席 · S2_15 (Plan B)</span>
+          <span class="kpi-label">Gen 6 (v5) 0.25B 决战 · Plan B (S2_15)</span>
           <span class="kpi-val mono" style="color: var(--chart-1);">674.00 (-31.04 vs v4!)</span>
-          <span class="kpi-sub">4K 长程 d512/1024/2048 全场第一 · 仅 +0.13M 参数</span>
+          <span class="kpi-sub">34L 149.14M · <b>8819 A800 0.25B 训练中</b> · 4K 全场第 1</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">推理状态显存 · 边缘侧常驻</span>
@@ -1263,7 +1263,25 @@
                                           ],
                                           numbers: '69.26M (+0.15M) · Wiki=672.39 · Slim400=189.32 · ind_rare=6.528 · ow=73.70% (2.709) · L6/L11=80.9/43.0',
                                           docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
-                                          docUrl: GEN6_DOC
+                                          docUrl: GEN6_DOC,
+                                          children: [
+                                            {
+                                              id: 'gen6_v5a_025b',
+                                              gen: 'Gen 6 · 0.25B 正式决战 (8818)',
+                                              name: 'Iris-1C-v5 Plan A (34L)',
+                                              status: 'running',
+                                              tag: '🚀 0.25B 训练中',
+                                              cardHyp: '假设：S2_12 五件套放至34L/0.25B大幅击穿97.89',
+                                              cardEff: '状态：8818 A800 954步训练中 (149.17M)',
+                                              metric: '0.25B: 8818 训练中 · 34L · 149.17M · mb=32',
+                                              hypotheses: [
+                                                H('将 S2_12 全套机制（分频卷积 + 状态感知门 + H0–3 1槽扫描 + H4–7 稀疏擦写联动 + 槽偏置）合入官方零溢出 Triton 核并全量训练 0.25B，验证其能否在 34L 规模下大幅刷新 97.89 纪录', 'running', '🚀 0.25B 正式训练中', 'Agent 1 实现 + Agent 2 独立审验 VERDICT: PASS（18 核 0 溢出、0 atomic_add、双机续训 0.0 比特等价），8818 实跑 34L mb=32 recompute=0')
+                                              ],
+                                              numbers: '34L tapered [896..1792] · 149.17M · mb=32 · recompute=0 · seed=2027 · 8818 A800',
+                                              docLabel: '查看代码实现 (models/utils/causalKernelMixer.py)',
+                                              docUrl: 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/models/utils/causalKernelMixer.py'
+                                            }
+                                          ]
                                         },
                                         {
                                           id: 'gen6_s215',
@@ -1282,6 +1300,22 @@
                                           docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
                                           docUrl: GEN6_DOC,
                                           children: [
+                                            {
+                                              id: 'gen6_v5b_025b',
+                                              gen: 'Gen 6 · 0.25B 正式决战 (8819)',
+                                              name: 'Iris-1C-v5 Plan B (34L)',
+                                              status: 'running',
+                                              tag: '🚀 0.25B 训练中',
+                                              cardHyp: '假设：纯洁三件套S2_15在34L/0.25B泛化更强',
+                                              cardEff: '状态：8819 A800 954步训练中 (149.14M)',
+                                              metric: '0.25B: 8819 训练中 · 34L · 149.14M · mb=32',
+                                              hypotheses: [
+                                                H('将极简纯洁三件套 S2_15（分频卷积 + 状态感知门 + H0–3 1槽扫描，无偏置/无 H4–7 稀疏擦写）放至 34L/0.25B 与 Plan A 正面决战，检验极简结构在 4× 预算下是否泛化反超', 'running', '🚀 0.25B 正式训练中', 'Agent 1 实现 + Agent 2 独立审验 VERDICT: PASS（18 核 0 溢出、0 atomic_add、续训 0.0 比特等价），8819 实跑 34L mb=32 recompute=0')
+                                              ],
+                                              numbers: '34L tapered [896..1792] · 149.14M · mb=32 · recompute=0 · seed=2027 · 8819 A800',
+                                              docLabel: '查看代码实现 (models/utils/causalKernelMixer.py)',
+                                              docUrl: 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/models/utils/causalKernelMixer.py'
+                                            },
                                             {
                                               id: 'gen6_s31',
                                               gen: 'Gen 6 · Stage 3',

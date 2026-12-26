@@ -58,6 +58,25 @@ def make_optimizer(model, p):
         is_retention_prior = (
             name == "retention_prior" or name.endswith(".retention_prior")
         )
+        is_v5_adam = (
+            name
+            in (
+                "r_bias",
+                "w_bias",
+                "replenish_scale_h47",
+                "state_gate_w",
+                "state_energy_proj.weight",
+            )
+            or name.endswith(
+                (
+                    ".r_bias",
+                    ".w_bias",
+                    ".replenish_scale_h47",
+                    ".state_gate_w",
+                    ".state_energy_proj.weight",
+                )
+            )
+        )
         is_gate_proj = (
             multi_slot
             and value.ndim == 2
@@ -65,7 +84,7 @@ def make_optimizer(model, p):
             and (name == "kernel_proj.weight" or name.endswith(".kernel_proj.weight"))
         )
         is_matrix = sum(d > 1 for d in value.shape) >= 2
-        if is_matrix and not embedding and not is_retention_prior:
+        if is_matrix and not embedding and not is_retention_prior and not is_v5_adam:
             if is_gate_proj:
                 gate.append(value)
             elif value.ndim == 2:

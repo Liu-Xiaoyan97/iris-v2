@@ -115,6 +115,12 @@ class IrisConfig(PretrainedConfig):
         use_write_strength: bool = True,
         use_slot_erase: bool = False,
         ffn_taper_ratio: float = 0.0,
+        # Iris-1C-v5 opt-in pure-Iris enhancements (all default False for v3/v4 compatibility)
+        use_bandsplit_conv: bool = False,
+        use_kernel_slot_bias: bool = False,
+        use_h47_sparse_coupled_erase: bool = False,
+        use_short_dc_scan: bool = False,
+        use_state_aware_out_gate: bool = False,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -216,6 +222,57 @@ class IrisConfig(PretrainedConfig):
             _validate_positive_int("value_gate_rank", value_gate_rank)
         else:
             _validate_non_negative_int("value_gate_rank", value_gate_rank)
+        for flag_name, flag_val in (
+            ("use_bandsplit_conv", use_bandsplit_conv),
+            ("use_kernel_slot_bias", use_kernel_slot_bias),
+            ("use_h47_sparse_coupled_erase", use_h47_sparse_coupled_erase),
+            ("use_short_dc_scan", use_short_dc_scan),
+            ("use_state_aware_out_gate", use_state_aware_out_gate),
+        ):
+            if not isinstance(flag_val, bool):
+                raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}")
+        if use_bandsplit_conv and (
+            num_slots == 1
+            or local_kernel_size < 2
+            or resolved_heads < 2
+            or resolved_heads % 2 != 0
+        ):
+            raise ValueError(
+                "use_bandsplit_conv=True requires num_slots > 1, local_kernel_size >= 2, "
+                "and an even num_attention_heads >= 2"
+            )
+        if use_kernel_slot_bias and num_slots == 1:
+            raise ValueError("use_kernel_slot_bias=True requires num_slots > 1")
+        if use_h47_sparse_coupled_erase and (
+            not use_slot_erase
+            or num_slots == 1
+            or not use_write_strength
+            or resolved_heads < 2
+            or resolved_heads % 2 != 0
+        ):
+            raise ValueError(
+                "use_h47_sparse_coupled_erase=True requires use_slot_erase=True, num_slots > 1, "
+                "use_write_strength=True, and an even num_attention_heads >= 2"
+            )
+        if use_short_dc_scan and (
+            num_slots == 1
+            or not use_write_strength
+            or resolved_heads < 2
+            or resolved_heads % 2 != 0
+        ):
+            raise ValueError(
+                "use_short_dc_scan=True requires num_slots > 1, use_write_strength=True, "
+                "and an even num_attention_heads >= 2"
+            )
+        if use_state_aware_out_gate and (
+            num_slots == 1
+            or out_gate_rank == 0
+            or out_gate_rank % resolved_heads != 0
+        ):
+            raise ValueError(
+                "use_state_aware_out_gate=True requires num_slots > 1, out_gate_rank > 0, "
+                "and out_gate_rank divisible by num_attention_heads"
+            )
 
         super().__init__(
             bos_token_id=bos_token_id,
@@ -256,6 +313,11 @@ class IrisConfig(PretrainedConfig):
         self.use_write_strength = use_write_strength
         self.use_slot_erase = use_slot_erase
         self.ffn_taper_ratio = float(ffn_taper_ratio)
+        self.use_bandsplit_conv = use_bandsplit_conv
+        self.use_kernel_slot_bias = use_kernel_slot_bias
+        self.use_h47_sparse_coupled_erase = use_h47_sparse_coupled_erase
+        self.use_short_dc_scan = use_short_dc_scan
+        self.use_state_aware_out_gate = use_state_aware_out_gate
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -299,7 +361,7 @@ class IrisCausalLMOutput:
 
     loss: torch.Tensor | None = None
     logits: torch.Tensor | None = None
-    past_key_values: tuple[tuple[torch.Tensor, torch.Tensor], ...] | None = None
+    past_key_values: tuple[tuple[torch.Tensor, ...], ...] | None = None
 
 
 class Block(nn.Module):
@@ -413,6 +475,14 @@ class IrisForCausalLM(nn.Module):
                 if csp.write_strength_proj is not None:
                     nn.init.zeros_(csp.write_strength_proj.weight)
                     nn.init.zeros_(csp.write_strength_proj.bias)
+                if csp.causalconv_k2 is not None:
+                    csp.causalconv_k2.weight.copy_(csp.causalconv.weight[:, :, -2:])
+                if csp.read_conv_k2 is not None:
+                    csp.read_conv_k2.weight.copy_(csp.read_conv.weight[:, :, -2:])
+                if csp.r_bias is not None:
+                    nn.init.zeros_(csp.r_bias)
+                if csp.w_bias is not None:
+                    nn.init.zeros_(csp.w_bias)
                 if block.mixer.out_gate_down is not None:
                     nn.init.orthogonal_(block.mixer.out_gate_down.weight, gain=1.0)
                     nn.init.orthogonal_(block.mixer.out_gate_up.weight, gain=0.1)
@@ -421,6 +491,15 @@ class IrisForCausalLM(nn.Module):
                     nn.init.orthogonal_(block.mixer.value_gate_down.weight, gain=0.5)
                     nn.init.zeros_(block.mixer.value_gate_up.weight)
                     nn.init.zeros_(block.mixer.value_gate_up.bias)
+                if block.mixer.replenish_scale_h47 is not None:
+                    nn.init.constant_(block.mixer.replenish_scale_h47, -1.0)
+                if block.mixer.dc_proj_short is not None:
+                    nn.init.zeros_(block.mixer.dc_proj_short.weight)
+                    nn.init.zeros_(block.mixer.dc_proj_short.bias)
+                if block.mixer.state_energy_proj is not None:
+                    nn.init.zeros_(block.mixer.state_energy_proj.weight)
+                if block.mixer.state_gate_w is not None:
+                    nn.init.zeros_(block.mixer.state_gate_w)
             else:
                 nn.init.orthogonal_(block.mixer.causal_split_projection.kernel_proj.weight, gain=0.1)
             nn.init.zeros_(block.mixer.out_proj.weight)
@@ -485,7 +564,7 @@ class IrisForCausalLM(nn.Module):
         input_ids: torch.Tensor,
         past_key_values=None,
         use_cache: bool = False,
-    ) -> tuple[torch.Tensor, tuple[tuple[torch.Tensor, torch.Tensor], ...] | None]:
+    ) -> tuple[torch.Tensor, tuple[tuple[torch.Tensor, ...], ...] | None]:
         if past_key_values is not None:
             if not use_cache:
                 raise ValueError("past_key_values requires use_cache=True")
