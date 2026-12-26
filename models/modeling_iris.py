@@ -105,6 +105,7 @@ class IrisConfig(PretrainedConfig):
         readout_mode: str = "read_before_write",
         gate_granularity: str = "head",
         use_retention_prior: bool = True,
+        retention_prior_mode: str = "uniform",
         use_norm_after_embedding: bool = True,
         state_norm_eps: float = 0.25,
         decay_lora_rank: int = 64,
@@ -112,6 +113,8 @@ class IrisConfig(PretrainedConfig):
         value_gate_rank: int = 32,
         use_value_residual: bool = True,
         use_write_strength: bool = True,
+        use_slot_erase: bool = False,
+        ffn_taper_ratio: float = 0.0,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -187,6 +190,8 @@ class IrisConfig(PretrainedConfig):
             raise ValueError("gate_granularity must be 'head' or 'element'")
         if num_slots > 1 and gate_granularity != "head":
             raise ValueError("gate_granularity must be 'head' when num_slots > 1")
+        if retention_prior_mode not in ("uniform", "head_stratified"):
+            raise ValueError("retention_prior_mode must be 'uniform' or 'head_stratified'")
         _validate_positive_float("state_norm_eps", state_norm_eps)
         _validate_non_negative_int("decay_lora_rank", decay_lora_rank)
         _validate_non_negative_int("out_gate_rank", out_gate_rank)
@@ -194,6 +199,19 @@ class IrisConfig(PretrainedConfig):
             raise ValueError(f"use_value_residual must be a bool, got {use_value_residual!r}")
         if not isinstance(use_write_strength, bool):
             raise ValueError(f"use_write_strength must be a bool, got {use_write_strength!r}")
+        if not isinstance(use_slot_erase, bool):
+            raise ValueError(f"use_slot_erase must be a bool, got {use_slot_erase!r}")
+        if use_slot_erase and (num_slots == 1 or not use_write_strength):
+            raise ValueError("use_slot_erase=True requires num_slots > 1 and use_write_strength=True")
+        if (
+            isinstance(ffn_taper_ratio, bool)
+            or not isinstance(ffn_taper_ratio, (int, float))
+            or not math.isfinite(ffn_taper_ratio)
+            or not (0.0 <= ffn_taper_ratio <= 0.75)
+        ):
+            raise ValueError(
+                f"ffn_taper_ratio must be a finite number in [0.0, 0.75], got {ffn_taper_ratio!r}"
+            )
         if use_value_residual:
             _validate_positive_int("value_gate_rank", value_gate_rank)
         else:
@@ -228,6 +246,7 @@ class IrisConfig(PretrainedConfig):
         self.readout_mode = readout_mode
         self.gate_granularity = gate_granularity
         self.use_retention_prior = use_retention_prior
+        self.retention_prior_mode = retention_prior_mode
         self.use_norm_after_embedding = use_norm_after_embedding
         self.state_norm_eps = float(state_norm_eps)
         self.decay_lora_rank = decay_lora_rank
@@ -235,6 +254,8 @@ class IrisConfig(PretrainedConfig):
         self.value_gate_rank = value_gate_rank
         self.use_value_residual = use_value_residual
         self.use_write_strength = use_write_strength
+        self.use_slot_erase = use_slot_erase
+        self.ffn_taper_ratio = float(ffn_taper_ratio)
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -242,6 +263,34 @@ class IrisConfig(PretrainedConfig):
         self.num_groups = resolved_heads
         self.group_dim = resolved_head_dim
         self.dense_inner = resolved_inter
+
+    def layer_intermediate_sizes(self) -> list[int]:
+        """Return equal-parameter per-layer FFN intermediate widths."""
+        num_layers = self.num_hidden_layers
+        inter = self.intermediate_size
+        if self.ffn_taper_ratio == 0.0 or num_layers == 1:
+            return [inter] * num_layers
+
+        two_inter = 2 * inter
+        if two_inter % 128 == 0:
+            step = 128
+        elif two_inter % 64 == 0:
+            step = 64
+        else:
+            step = 16
+
+        widths = [inter] * num_layers
+        for i in range(num_layers // 2):
+            u_i = 2.0 * i / (num_layers - 1) - 1.0
+            raw_lo = inter * (1.0 + self.ffn_taper_ratio * u_i)
+            w_lo = max(step, int(round(raw_lo / step)) * step)
+            w_lo = max(1, min(w_lo, inter))
+            w_hi = two_inter - w_lo
+            widths[i] = w_lo
+            widths[num_layers - 1 - i] = w_hi
+        if num_layers % 2 == 1:
+            widths[num_layers // 2] = inter
+        return widths
 
 
 @dataclass
@@ -261,7 +310,16 @@ class Block(nn.Module):
         self.ln1 = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
         self.ln2 = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
         self.mixer = Mixer(config, layer_id=layer_id)
-        self.ffn = DenseSwiGLU(config)
+        if config.ffn_taper_ratio == 0.0:
+            ffn_inter = config.intermediate_size
+        else:
+            widths = config.layer_intermediate_sizes()
+            if layer_id >= len(widths):
+                raise ValueError(
+                    f"layer_id ({layer_id}) must be < num_hidden_layers ({len(widths)})"
+                )
+            ffn_inter = widths[layer_id]
+        self.ffn = DenseSwiGLU(config.hidden_size, ffn_inter)
         self.resid_drop = nn.Dropout(config.resid_pdrop) if config.resid_pdrop > 0 else nn.Identity()
 
     def forward(
@@ -373,6 +431,19 @@ class IrisForCausalLM(nn.Module):
             for module in block.modules():
                 if isinstance(module, nn.Linear) and module.bias is not None:
                     nn.init.zeros_(module.bias)
+
+            # Initialize slot-selective erase_proj AFTER zero-bias loop so bias=-0.1 is preserved.
+            if (
+                block.mixer.num_slots > 1
+                and block.mixer.causal_split_projection.erase_proj is not None
+            ):
+                erase_proj = block.mixer.causal_split_projection.erase_proj
+                nn.init.normal_(
+                    erase_proj.weight,
+                    mean=0.0,
+                    std=0.05 / math.sqrt(self.config.hidden_size),
+                )
+                nn.init.constant_(erase_proj.bias, -0.1)
 
     def tie_weights(self):
         self.lm_head.weight = self.we.weight

@@ -1874,6 +1874,209 @@ if _HAS_TRITON:
             tl.store(part_dprior_ptr + (ibt * H + h) * M + offs_m, acc_dprior, mask=mask_m)
 
     @triton.jit
+    def _read_decay_erase_prep_fwd_kernel(
+        rg_ptr,
+        td_ptr,
+        prior_ptr,
+        wg_ptr,
+        el_ptr,
+        rw_out_ptr,
+        td_out_ptr,
+        mean_ptr,
+        r_ptr,
+        N_rows,
+        H,
+        M,
+        HAS_PRIOR: tl.constexpr,
+        EPS: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+    ):
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_m = tl.arange(0, BLOCK_M)
+        mask_r = offs_r < N_rows
+        mask_m = offs_m < M
+        mask_rm = mask_r[:, None] & mask_m[None, :]
+
+        offs_rm = offs_r[:, None] * M + offs_m[None, :]
+
+        # 1. Centered L2-normalized read weights
+        rg = tl.load(rg_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+        r_mean = tl.sum(rg, axis=1) / M
+        r_c = tl.where(mask_m[None, :], rg - r_mean[:, None], 0.0)
+        r_norm = tl.sqrt(tl.sum(r_c * r_c, axis=1))
+        r_inv = 1.0 / tl.maximum(r_norm, EPS)
+        rw = r_c * r_inv[:, None]
+
+        tl.store(rw_out_ptr + offs_rm, rw, mask=mask_rm)
+        tl.store(mean_ptr + offs_r, r_mean, mask=mask_r)
+        tl.store(r_ptr + offs_r, r_norm, mask=mask_r)
+
+        # 2. Pure-diagonal slot-selective erasure from centered write direction & erase logit
+        wg = tl.load(wg_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+        w_mean = tl.sum(wg, axis=1) / M
+        w_c = tl.where(mask_m[None, :], wg - w_mean[:, None], 0.0)
+        w_norm = tl.sqrt(tl.sum(w_c * w_c, axis=1))
+        w_inv = 1.0 / tl.maximum(w_norm, EPS)
+        w_dir = w_c * w_inv[:, None]
+
+        el = tl.load(el_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+        alpha = tl.minimum(tl.maximum(el, 0.0), 2.0)
+        e_raw = (alpha * M)[:, None] * (w_dir * w_dir)
+        e = tl.minimum(e_raw, 10.0)
+
+        # 3. Base decay * exp(-e), clamped to [1e-5, 1.0]
+        td = tl.load(td_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+        if HAS_PRIOR:
+            h_idx = offs_r % H
+            prior = tl.load(
+                prior_ptr + h_idx[:, None] * M + offs_m[None, :], mask=mask_rm, other=0.0
+            ).to(tl.float32)
+            td = td + prior
+        td_base = tl.sigmoid(td)
+        td_raw = td_base * tl.exp(-e)
+        a = tl.minimum(tl.maximum(td_raw, 1e-5), 1.0)
+        tl.store(td_out_ptr + offs_rm, a, mask=mask_rm)
+
+    @triton.jit
+    def _read_decay_erase_prep_bwd_kernel(
+        rg_ptr,
+        mean_ptr,
+        r_ptr,
+        a_ptr,
+        wg_ptr,
+        el_ptr,
+        drw_ptr,
+        da_ptr,
+        drg_ptr,
+        dtd_ptr,
+        dwg_ptr,
+        del_ptr,
+        part_dprior_ptr,
+        BT_total,
+        H,
+        M,
+        HAS_PRIOR: tl.constexpr,
+        HAS_DRW: tl.constexpr,
+        HAS_DA: tl.constexpr,
+        EPS: tl.constexpr,
+        BLOCK_BT: tl.constexpr,
+        STEP_ROWS: tl.constexpr,
+        BLOCK_M: tl.constexpr,
+    ):
+        """Deterministic fused backward for read_weights + decay + slot-selective erase + prior."""
+        h = tl.program_id(0).to(tl.int64)
+        ibt = tl.program_id(1).to(tl.int64)
+
+        offs_m = tl.arange(0, BLOCK_M)
+        mask_m = offs_m < M
+        bt_base = ibt * BLOCK_BT
+
+        if HAS_PRIOR:
+            acc_dprior = tl.zeros([BLOCK_M], dtype=tl.float32)
+
+        for k in range(0, BLOCK_BT, STEP_ROWS):
+            offs_bt = bt_base + k + tl.arange(0, STEP_ROWS)
+            mask_bt = offs_bt < BT_total
+            mask_rm = mask_bt[:, None] & mask_m[None, :]
+            rows = offs_bt * H + h
+            offs_rm = rows[:, None] * M + offs_m[None, :]
+
+            if HAS_DRW:
+                rg = tl.load(rg_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+                drw = tl.load(drw_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+                mean = tl.load(mean_ptr + rows, mask=mask_bt, other=0.0).to(tl.float32)
+                r = tl.load(r_ptr + rows, mask=mask_bt, other=0.0).to(tl.float32)
+
+                c = tl.where(mask_m[None, :], rg - mean[:, None], 0.0)
+                inv_denom = 1.0 / tl.maximum(r, EPS)
+                dot_dy_c = tl.sum(drw * c, axis=1)
+                active = r > EPS
+                proj = tl.where(active, dot_dy_c * (inv_denom * inv_denom), 0.0)
+                dc = inv_denom[:, None] * (drw - c * proj[:, None])
+                dc = tl.where(mask_m[None, :], dc, 0.0)
+                dc_mean = tl.sum(dc, axis=1) / M
+                drg = dc - dc_mean[:, None]
+                tl.store(drg_ptr + offs_rm, drg, mask=mask_rm)
+            else:
+                tl.store(
+                    drg_ptr + offs_rm,
+                    tl.zeros([STEP_ROWS, BLOCK_M], dtype=tl.float32),
+                    mask=mask_rm,
+                )
+
+            if HAS_DA:
+                wg = tl.load(wg_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+                el = tl.load(el_ptr + rows, mask=mask_bt, other=0.0).to(tl.float32)
+                a = tl.load(a_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+                da = tl.load(da_ptr + offs_rm, mask=mask_rm, other=0.0).to(tl.float32)
+
+                w_mean = tl.sum(wg, axis=1) / M
+                w_c = tl.where(mask_m[None, :], wg - w_mean[:, None], 0.0)
+                w_norm = tl.sqrt(tl.sum(w_c * w_c, axis=1))
+                w_inv = 1.0 / tl.maximum(w_norm, EPS)
+                w_dir = w_c * w_inv[:, None]
+
+                alpha = tl.minimum(tl.maximum(el, 0.0), 2.0)
+                w_dir_sq = w_dir * w_dir
+                e_raw = (alpha * M)[:, None] * w_dir_sq
+                e = tl.minimum(e_raw, 10.0)
+
+                # Zero gradient on clamped td_raw <= 1e-5
+                a_active = (a > 1e-5) & mask_rm
+                d_td_raw = tl.where(a_active, da, 0.0)
+
+                # Base decay & prior gradient: d_td = d_td_raw * a * (1 - td_base)
+                td_base = tl.minimum(a * tl.exp(e), 1.0)
+                d_td = d_td_raw * a * (1.0 - td_base)
+                tl.store(dtd_ptr + offs_rm, d_td, mask=mask_rm)
+                if HAS_PRIOR:
+                    acc_dprior = acc_dprior + tl.sum(
+                        tl.where(mask_rm, d_td, 0.0), axis=0
+                    )
+
+                # Erase exponent gradient: zero when e_raw >= 10.0
+                e_active = (e_raw < 10.0) & mask_rm
+                d_e_raw = tl.where(e_active, -d_td_raw * a, 0.0)
+
+                # Erase logit gradient: zero when el <= 0.0 or el >= 2.0
+                el_active = (el > 0.0) & (el < 2.0)
+                d_alpha = tl.sum(d_e_raw * w_dir_sq, axis=1) * M
+                d_el = tl.where(el_active, d_alpha, 0.0)
+                tl.store(del_ptr + rows, d_el, mask=mask_bt)
+
+                # Write logits gradient through centered L2 normalization (both active & clamped branches)
+                d_w_dir = d_e_raw * (2.0 * alpha * M)[:, None] * w_dir
+                dot_dw_wc = tl.sum(d_w_dir * w_c, axis=1)
+                w_active = w_norm > EPS
+                w_proj = tl.where(w_active, dot_dw_wc * (w_inv * w_inv), 0.0)
+                d_wc = w_inv[:, None] * (d_w_dir - w_c * w_proj[:, None])
+                d_wc = tl.where(mask_m[None, :], d_wc, 0.0)
+                d_wc_mean = tl.sum(d_wc, axis=1) / M
+                d_wg = d_wc - d_wc_mean[:, None]
+                tl.store(dwg_ptr + offs_rm, d_wg, mask=mask_rm)
+            else:
+                tl.store(
+                    dtd_ptr + offs_rm,
+                    tl.zeros([STEP_ROWS, BLOCK_M], dtype=tl.float32),
+                    mask=mask_rm,
+                )
+                tl.store(
+                    dwg_ptr + offs_rm,
+                    tl.zeros([STEP_ROWS, BLOCK_M], dtype=tl.float32),
+                    mask=mask_rm,
+                )
+                tl.store(
+                    del_ptr + rows,
+                    tl.zeros([STEP_ROWS], dtype=tl.float32),
+                    mask=mask_bt,
+                )
+
+        if HAS_PRIOR:
+            tl.store(part_dprior_ptr + (ibt * H + h) * M + offs_m, acc_dprior, mask=mask_m)
+
+    @triton.jit
     def _value_residual_fwd_kernel(
         ctx_ptr,
         vf_ptr,
@@ -2199,6 +2402,19 @@ def _is_cuda_autocast_enabled() -> bool:
         except TypeError:
             return bool(torch.is_autocast_enabled())
     return bool(torch.is_autocast_gpu_enabled())
+
+
+def _cuda_autocast_dtype() -> torch.dtype | None:
+    if not _is_cuda_autocast_enabled():
+        return None
+    if hasattr(torch, "get_autocast_dtype"):
+        try:
+            return torch.get_autocast_dtype("cuda")
+        except TypeError:
+            pass
+    if hasattr(torch, "get_autocast_gpu_dtype"):
+        return torch.get_autocast_gpu_dtype()
+    return None
 
 
 def _resolve_chunk_dot_precision(device: torch.device, requested: str) -> str:
@@ -2875,6 +3091,173 @@ def _fused_read_decay_prep(
     return read_weights, torch.sigmoid(decay_input)
 
 
+class _FusedReadDecayErasePrep(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx,
+        read_logits: torch.Tensor,
+        decay_logits: torch.Tensor,
+        retention_prior: torch.Tensor | None,
+        write_logits: torch.Tensor,
+        erase_logits: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        rg_c = read_logits.contiguous()
+        td_c = decay_logits.contiguous()
+        wg_c = write_logits.contiguous()
+        el_c = erase_logits.contiguous()
+        B, T, H, M = rg_c.shape
+        n_rows = B * T * H
+
+        has_prior = retention_prior is not None
+        prior_c = retention_prior.contiguous() if has_prior else rg_c.new_empty(1)
+
+        rw_out = torch.empty(rg_c.shape, device=rg_c.device, dtype=torch.float32)
+        td_out = torch.empty(td_c.shape, device=td_c.device, dtype=torch.float32)
+        mean = torch.empty((n_rows,), device=rg_c.device, dtype=torch.float32)
+        r = torch.empty((n_rows,), device=rg_c.device, dtype=torch.float32)
+
+        block_m = max(16, triton.next_power_of_2(M))
+        rows_per_cta = 8 if block_m <= 64 else 4
+        if n_rows > 0:
+            grid = (triton.cdiv(n_rows, rows_per_cta),)
+            _read_decay_erase_prep_fwd_kernel[grid](
+                rg_c,
+                td_c,
+                prior_c,
+                wg_c,
+                el_c,
+                rw_out,
+                td_out,
+                mean,
+                r,
+                n_rows,
+                H,
+                M,
+                HAS_PRIOR=has_prior,
+                EPS=1e-5,
+                ROWS_PER_CTA=rows_per_cta,
+                BLOCK_M=block_m,
+                num_warps=4,
+            )
+
+        ctx.has_prior = has_prior
+        ctx.prior_dtype = retention_prior.dtype if has_prior else torch.float32
+        ctx.td_dtype = td_c.dtype
+        ctx.block_m = block_m
+        # Save td_out (already retained by multi_slot_scan) & wg_c (already saved by _FusedCenteredL2Beta)
+        # so extra HBM activation overhead is effectively zero!
+        ctx.save_for_backward(rg_c, mean, r, td_out, wg_c, el_c)
+        return rw_out, td_out
+
+    @staticmethod
+    def backward(ctx, grad_rw, grad_td):
+        if grad_rw is None and grad_td is None:
+            return None, None, None, None, None
+
+        rg_c, mean, r, td_out, wg_c, el_c = ctx.saved_tensors
+        B, T, H, M = rg_c.shape
+        bt_total = B * T
+
+        has_drw = grad_rw is not None
+        has_da = grad_td is not None
+        dummy = td_out.new_empty(1)
+        drw_c = grad_rw.contiguous() if has_drw else dummy
+        da_c = grad_td.contiguous() if has_da else dummy
+
+        drg = torch.empty_like(rg_c)
+        dtd = torch.empty(rg_c.shape, device=rg_c.device, dtype=ctx.td_dtype)
+        dwg = torch.empty_like(wg_c)
+        d_el = torch.empty_like(el_c)
+
+        block_m = ctx.block_m
+        step_rows = 8 if block_m <= 64 else 4
+        block_bt = 128 if bt_total >= 128 else max(step_rows, triton.next_power_of_2(max(bt_total, 1)))
+        num_bt_blocks = triton.cdiv(bt_total, block_bt) if bt_total > 0 else 0
+
+        part_dprior = (
+            torch.empty((num_bt_blocks, H, M), device=rg_c.device, dtype=torch.float32)
+            if (ctx.has_prior and num_bt_blocks > 0)
+            else dummy
+        )
+
+        if num_bt_blocks > 0:
+            grid = (H, num_bt_blocks)
+            _read_decay_erase_prep_bwd_kernel[grid](
+                rg_c,
+                mean,
+                r,
+                td_out,
+                wg_c,
+                el_c,
+                drw_c,
+                da_c,
+                drg,
+                dtd,
+                dwg,
+                d_el,
+                part_dprior,
+                bt_total,
+                H,
+                M,
+                HAS_PRIOR=ctx.has_prior,
+                HAS_DRW=has_drw,
+                HAS_DA=has_da,
+                EPS=1e-5,
+                BLOCK_BT=block_bt,
+                STEP_ROWS=step_rows,
+                BLOCK_M=block_m,
+                num_warps=4,
+            )
+
+        if ctx.has_prior:
+            if num_bt_blocks > 0:
+                d_prior = part_dprior.sum(dim=0).view(1, 1, H, M).to(ctx.prior_dtype)
+            else:
+                d_prior = torch.zeros((1, 1, H, M), device=rg_c.device, dtype=ctx.prior_dtype)
+        else:
+            d_prior = None
+
+        return drg, dtd, d_prior, dwg, d_el
+
+
+def _fused_read_decay_erase_prep(
+    read_logits: torch.Tensor,
+    decay_logits: torch.Tensor,
+    retention_prior: torch.Tensor | None,
+    write_logits: torch.Tensor,
+    erase_logits: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Fused FP32 centered L2 read weights + base decay with pure-diagonal slot-selective erasure."""
+    if (
+        _HAS_TRITON
+        and read_logits.is_cuda
+        and decay_logits.is_cuda
+        and write_logits.is_cuda
+        and erase_logits.is_cuda
+        and read_logits.size(-1) <= 1024
+        and read_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and decay_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and write_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and erase_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and (retention_prior is None or retention_prior.is_cuda)
+    ):
+        return _FusedReadDecayErasePrep.apply(
+            read_logits, decay_logits, retention_prior, write_logits, erase_logits
+        )
+    rl = read_logits.float()
+    read_weights = F.normalize(rl - rl.mean(dim=-1, keepdim=True), dim=-1, eps=1e-5)
+    decay_input = decay_logits.float()
+    if retention_prior is not None:
+        decay_input = decay_input + retention_prior.float()
+    td_base = torch.sigmoid(decay_input)
+    wl = write_logits.float()
+    w_dir = F.normalize(wl - wl.mean(dim=-1, keepdim=True), dim=-1, eps=1e-5)
+    alpha = F.hardtanh(erase_logits.float(), min_val=0.0, max_val=2.0).unsqueeze(-1)
+    e = (alpha * float(wl.size(-1)) * w_dir.square()).clamp(max=10.0)
+    time_decay = (td_base * torch.exp(-e)).clamp(min=1e-5, max=1.0)
+    return read_weights, time_decay
+
+
 class _FusedValueResidual(torch.autograd.Function):
     @staticmethod
     def forward(
@@ -3328,6 +3711,14 @@ class CausalSplitProjection(nn.Module):
         self.use_write_strength = (
             bool(getattr(config, "use_write_strength", False)) and self.num_slots > 1
         )
+        raw_use_slot_erase = getattr(config, "use_slot_erase", False)
+        if not isinstance(raw_use_slot_erase, bool):
+            raise ValueError(f"use_slot_erase must be a bool, got {raw_use_slot_erase!r}")
+        if raw_use_slot_erase and (self.num_slots == 1 or not self.use_write_strength):
+            raise ValueError(
+                "use_slot_erase=True requires num_slots > 1 and use_write_strength=True"
+            )
+        self.use_slot_erase = raw_use_slot_erase
 
         # Depthwise causal Conv1d (no symmetric padding; we left-pad explicitly).
         self.causalconv = nn.Conv1d(
@@ -3382,6 +3773,20 @@ class CausalSplitProjection(nn.Module):
         else:
             self.write_strength_proj = None
 
+        if self.use_slot_erase:
+            self.erase_proj = nn.Linear(
+                self.hidden_size, self.num_attention_heads, bias=True
+            )
+            with torch.no_grad():
+                nn.init.normal_(
+                    self.erase_proj.weight,
+                    mean=0.0,
+                    std=0.05 / math.sqrt(self.hidden_size),
+                )
+                nn.init.constant_(self.erase_proj.bias, -0.1)
+        else:
+            self.erase_proj = None
+
     def _prepare_conv_input(
         self,
         hidden_states: torch.Tensor,
@@ -3407,11 +3812,12 @@ class CausalSplitProjection(nn.Module):
 
         return conv_input, next_past
 
-    def forward(
+    def _project(
         self,
         hidden_states: torch.Tensor,
         past_key_value: torch.Tensor | None = None,
         use_cache: bool = False,
+        return_aux: bool = False,
     ):
         batch_size, seq_len, _ = hidden_states.shape
 
@@ -3423,6 +3829,8 @@ class CausalSplitProjection(nn.Module):
             projected = self.kernel_proj(conv_hidden)
             # All 3 gates have equal width (gate_dim), so chunk(3) is exact.
             read_gate, write_gate, time_decay = projected.chunk(3, dim=-1)
+            write_hidden = conv_hidden
+            wh_proj = conv_hidden
         else:
             use_fused_conv = (
                 _HAS_TRITON
@@ -3445,30 +3853,56 @@ class CausalSplitProjection(nn.Module):
                 )
                 write_hidden = self.causalconv(conv_input).transpose(1, 2)
                 read_hidden = self.read_conv(conv_input).transpose(1, 2)
+            wh_proj = write_hidden
+            if self.use_slot_erase and write_hidden.is_cuda:
+                amp_dtype = _cuda_autocast_dtype()
+                if amp_dtype is not None and write_hidden.dtype != amp_dtype:
+                    wh_proj = write_hidden.to(amp_dtype)
             w_read = self.kernel_proj.weight[:self.gate_dim]
             if self.decay_lora_rank > 0:
                 w_write = self.kernel_proj.weight[self.gate_dim:]
                 read_gate = F.linear(read_hidden, w_read)
-                write_gate = F.linear(write_hidden, w_write)
-                time_decay = self.decay_up(torch.tanh(self.decay_down(write_hidden)))
+                write_gate = F.linear(wh_proj, w_write)
+                time_decay = self.decay_up(torch.tanh(self.decay_down(wh_proj)))
             else:
                 w_write_decay = self.kernel_proj.weight[self.gate_dim:]
                 read_gate = F.linear(read_hidden, w_read)
-                write_gate, time_decay = F.linear(write_hidden, w_write_decay).chunk(2, dim=-1)
+                write_gate, time_decay = F.linear(wh_proj, w_write_decay).chunk(2, dim=-1)
 
         gate_last = self.num_slots if self.gate_granularity == "head" else self.head_dim
         read_gate = read_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
-        write_gate = write_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
+        write_logits = write_gate.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
         time_decay = time_decay.reshape(batch_size, seq_len, self.num_attention_heads, gate_last)
 
         if self.use_write_strength:
-            beta_logits = self.write_strength_proj(write_hidden)
-            write_gate = _fused_centered_l2_beta(write_gate, beta_logits)
+            if return_aux and self.use_slot_erase and not write_logits.is_contiguous():
+                write_logits = write_logits.contiguous()
+            beta_logits = self.write_strength_proj(wh_proj)
+            write_gate = _fused_centered_l2_beta(write_logits, beta_logits)
+        else:
+            write_gate = write_logits
+
+        if return_aux:
+            erase_logits = self.erase_proj(wh_proj) if self.erase_proj is not None else None
+            return read_gate, write_gate, time_decay, (next_past if use_cache else None), write_logits, erase_logits
 
         outputs = (read_gate, write_gate, time_decay)
         if use_cache:
             return outputs, next_past
         return outputs
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        past_key_value: torch.Tensor | None = None,
+        use_cache: bool = False,
+    ):
+        return self._project(
+            hidden_states,
+            past_key_value=past_key_value,
+            use_cache=use_cache,
+            return_aux=False,
+        )
 
 
 class Mixer(nn.Module):
@@ -3497,13 +3931,17 @@ class Mixer(nn.Module):
         if self.readout_mode not in ("read_before_write", "read_after_write"):
             raise ValueError("readout_mode must be 'read_before_write' or 'read_after_write'")
         self.use_retention_prior = getattr(config, "use_retention_prior", True)
+        self.retention_prior_mode = getattr(config, "retention_prior_mode", "uniform")
+        if self.retention_prior_mode not in ("uniform", "head_stratified"):
+            raise ValueError("retention_prior_mode must be 'uniform' or 'head_stratified'")
 
         self.causal_split_projection = CausalSplitProjection(config)
         self.ctx_proj = nn.Linear(self.hidden_size, self.mixer_dim, bias=False)
 
         # Multi-scale retention prior:
         #   - 1-slot: tau spans 1 .. 128 tokens across heads, shape (1, 1, H, 1).
-        #   - multi-slot: tau spans 1 .. 512 tokens across slots per head, shape (1, 1, H, M).
+        #   - multi-slot uniform: tau spans 1 .. 512 tokens across slots per head, shape (1, 1, H, M).
+        #   - multi-slot head_stratified: per-head narrow geometric bands spanning 1 .. 2048 tokens.
         if self.use_retention_prior:
             if self.num_slots == 1:
                 if self.num_attention_heads == 1:
@@ -3513,7 +3951,7 @@ class Mixer(nn.Module):
                 tau = 128.0 ** scale
                 prior = torch.logit(torch.exp(-1.0 / tau)).float()
                 self.retention_prior = nn.Parameter(prior.view(1, 1, self.num_attention_heads, 1))
-            else:
+            elif self.retention_prior_mode == "uniform":
                 scale = torch.linspace(0, 1, self.num_slots, dtype=torch.float64)
                 tau = 512.0 ** scale
                 prior = torch.logit(torch.exp(-1.0 / tau)).float()
@@ -3522,6 +3960,44 @@ class Mixer(nn.Module):
                     .expand(1, 1, self.num_attention_heads, self.num_slots)
                     .clone()
                 )
+            else:
+                if self.num_attention_heads == 8:
+                    bands = [
+                        (1.0, 3.5),
+                        (3.5, 14.0),
+                        (14.0, 56.0),
+                        (56.0, 180.0),
+                        (150.0, 420.0),
+                        (280.0, 720.0),
+                        (500.0, 1200.0),
+                        (850.0, 2048.0),
+                    ]
+                elif self.num_attention_heads == 1:
+                    bands = [(1.0, 2048.0)]
+                else:
+                    total_log = math.log(2048.0)
+                    log_span = total_log * min(0.75, 1.5 / self.num_attention_heads)
+                    span_ratio = math.exp(log_span)
+                    bands = []
+                    for h in range(self.num_attention_heads):
+                        lo = (
+                            1.0
+                            if h == 0
+                            else math.exp(h * (total_log - log_span) / (self.num_attention_heads - 1))
+                        )
+                        hi = 2048.0 if h == self.num_attention_heads - 1 else lo * span_ratio
+                        bands.append((lo, hi))
+                prior = torch.empty(
+                    (1, 1, self.num_attention_heads, self.num_slots), dtype=torch.float32
+                )
+                for h, (lo, hi) in enumerate(bands):
+                    taus = torch.exp(
+                        torch.linspace(
+                            math.log(lo), math.log(hi), self.num_slots, dtype=torch.float64
+                        )
+                    )
+                    prior[0, 0, h] = torch.logit(torch.exp(-1.0 / taus)).float()
+                self.retention_prior = nn.Parameter(prior)
         else:
             self.register_parameter("retention_prior", None)
 
@@ -3635,13 +4111,27 @@ class Mixer(nn.Module):
             states_past = states_past.float()
 
         u = ctx
-        proj_out = self.causal_split_projection(
-            u, past_key_value=conv_past, use_cache=use_cache
-        )
-        if use_cache:
-            (read_gate, write_gate, time_decay), next_conv_past = proj_out
+        write_logits = None
+        erase_logits = None
+        if self.causal_split_projection.use_slot_erase:
+            (
+                read_gate,
+                write_gate,
+                time_decay,
+                next_conv_past,
+                write_logits,
+                erase_logits,
+            ) = self.causal_split_projection._project(
+                u, past_key_value=conv_past, use_cache=use_cache, return_aux=True
+            )
         else:
-            read_gate, write_gate, time_decay = proj_out
+            proj_out = self.causal_split_projection(
+                u, past_key_value=conv_past, use_cache=use_cache
+            )
+            if use_cache:
+                (read_gate, write_gate, time_decay), next_conv_past = proj_out
+            else:
+                read_gate, write_gate, time_decay = proj_out
 
         ctx = self.ctx_proj(u).reshape(
             batch_size, seq_len, self.num_attention_heads, self.head_dim
@@ -3717,9 +4207,14 @@ class Mixer(nn.Module):
         if self.causal_split_projection.use_write_strength:
             # write_gate from CausalSplitProjection is already FP32 zero-mean beta * w_dir.
             write_gate = write_gate.float()
-            read_weights, time_decay = _fused_read_decay_prep(
-                read_gate, time_decay, self.retention_prior
-            )
+            if self.causal_split_projection.use_slot_erase:
+                read_weights, time_decay = _fused_read_decay_erase_prep(
+                    read_gate, time_decay, self.retention_prior, write_logits, erase_logits
+                )
+            else:
+                read_weights, time_decay = _fused_read_decay_prep(
+                    read_gate, time_decay, self.retention_prior
+                )
         else:
             # Legacy 1C-v2 soft-unit-ball write addressing + uncentered read direction & strength.
             slot_scale = float(self.num_slots)

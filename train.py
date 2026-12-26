@@ -60,7 +60,7 @@ def arguments():
     cli.add_argument("--weight-decay", type=float, default=0.1)
     cli.add_argument("--hidden-lr-multiplier", type=float, default=2.0)
 
-    # 模型结构（默认 Iris-1C-v3 Plan 1：26 层 × 512 维，8 头 × 64 槽，expansion=1，FFN=4C=2048，约 147.84M 参数）
+    # 模型结构（默认 Iris-1C-v4 Plan 1：26 层 × 512 维，8 头 × 64 槽，expansion=1，等参渐宽 FFN）
     cli.add_argument("--vocab-size", type=int, default=50257)
     cli.add_argument("--hidden-size", type=int, default=512)
     cli.add_argument("--n-layer", type=int, default=26)
@@ -68,24 +68,36 @@ def arguments():
     cli.add_argument("--expansion", type=int, default=1)
     cli.add_argument("--num-slots", type=int, default=64)
     cli.add_argument("--intermediate-size", type=int, default=None, help="默认 4 * hidden_size")
+    cli.add_argument("--ffn-taper-ratio", type=float, default=0.3333333333333333)
     cli.add_argument("--local-kernel-size", type=int, default=4)
     cli.add_argument("--state-norm-eps", type=float, default=0.25)
     cli.add_argument("--decay-lora-rank", type=int, default=64)
-    cli.add_argument("--out-gate-rank", type=int, default=128)
-    cli.add_argument("--value-gate-rank", type=int, default=32)
+    cli.add_argument("--out-gate-rank", type=int, default=96)
+    cli.add_argument("--value-gate-rank", type=int, default=64)
     cli.add_argument("--no-value-residual", action="store_true")
     cli.add_argument("--no-write-strength", action="store_true")
+    slot_erase_group = cli.add_mutually_exclusive_group()
+    slot_erase_group.add_argument("--slot-erase", dest="no_slot_erase", action="store_false")
+    slot_erase_group.add_argument("--no-slot-erase", dest="no_slot_erase", action="store_true")
+    cli.set_defaults(no_slot_erase=False)
     cli.add_argument("--readout-mode", choices=("read_before_write", "read_after_write"), default="read_before_write")
     cli.add_argument("--gate-granularity", choices=("head", "element"), default="head")
     cli.add_argument("--no-tie-embeddings", action="store_true")
     cli.add_argument("--no-ln0", action="store_true")
     cli.add_argument("--no-retention-prior", action="store_true")
+    cli.add_argument(
+        "--retention-prior-mode",
+        choices=("uniform", "head_stratified"),
+        default="head_stratified",
+    )
 
     args = cli.parse_args()
     if args.save_every < 0 or args.workers < 0 or args.keep_checkpoints < 0:
         cli.error("save-every、workers、keep-checkpoints 不能为负")
     if not math.isfinite(args.state_norm_eps) or args.state_norm_eps <= 0:
         cli.error("state-norm-eps 必须为正有限数")
+    if not math.isfinite(args.ffn_taper_ratio) or not (0.0 <= args.ffn_taper_ratio <= 0.75):
+        cli.error("ffn-taper-ratio 须为 [0.0, 0.75] 内的有限数")
     world_size = int(os.environ.get("WORLD_SIZE", 1))
     if not 0 < args.warmup_steps < args.steps or args.effective_batch % world_size:
         cli.error("预热步数须小于总步数，全局有效批量须能被进程数整除")
@@ -99,6 +111,7 @@ def arguments():
         expansion=args.expansion,
         num_slots=args.num_slots,
         intermediate_size=args.intermediate_size,
+        ffn_taper_ratio=args.ffn_taper_ratio,
         local_kernel_size=args.local_kernel_size,
         state_norm_eps=args.state_norm_eps,
         max_position_embeddings=args.seq_len,
@@ -107,11 +120,13 @@ def arguments():
         readout_mode=args.readout_mode,
         gate_granularity=args.gate_granularity,
         use_retention_prior=not args.no_retention_prior,
+        retention_prior_mode=args.retention_prior_mode,
         decay_lora_rank=args.decay_lora_rank,
         out_gate_rank=args.out_gate_rank,
         value_gate_rank=args.value_gate_rank,
         use_value_residual=not args.no_value_residual,
         use_write_strength=not args.no_write_strength,
+        use_slot_erase=not args.no_slot_erase,
     )
 
     p = dict(
