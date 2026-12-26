@@ -29,17 +29,46 @@ def _newton_schulz(G: torch.Tensor, steps: int = 5) -> torch.Tensor:
     """对矩阵 G 做 Newton-Schulz 正交化，返回谱范数 ≈ 1 的正交化矩阵。
 
     G 形状 (d_out, d_in)，迭代 ``X <- a X + b X X^T X + c X (X^T X)^2``。
+    当 ``d_out > d_in`` 时先转置到 ``(d_in, d_out)`` 迭代再转置回，避免计算
+    ``(d_out, d_out)`` 的大 Gram 矩阵。
     系数 ``(3.4445, -4.7750, 2.0315)`` 在 [0,1] 奇异值区间 5 步收敛。
     """
     assert G.ndim == 2
     a, b, c = (3.4445, -4.7750, 2.0315)
     X = G.float()
+    transposed = X.size(0) > X.size(1)
+    if transposed:
+        X = X.t()
     # 归一化到谱范数 ≤ 1（避免迭代发散）；用 G 的 Frobenius 范数上界估计谱范数。
     X = X / (X.norm() + 1e-7)
     for _ in range(steps):
-        A = X @ X.t()          # (d_out, d_out)
-        B = A @ X              # (d_out, d_in)
+        A = X @ X.t()          # (min_d, min_d)
+        B = A @ X              # (min_d, max_d)
         X = a * X + b * B + c * (A @ B)
+    if transposed:
+        X = X.t()
+    return X
+
+
+def _newton_schulz_batched(G_batch: torch.Tensor, steps: int = 5) -> torch.Tensor:
+    """对一批 2D 矩阵 ``(N, r, c)`` 做 batched Newton-Schulz 正交化。
+
+    优先在 ``r <= c`` 形状上执行 5 次 ``torch.bmm`` 迭代（若 ``r > c`` 则自动转置）。
+    """
+    assert G_batch.ndim == 3
+    a, b, c = (3.4445, -4.7750, 2.0315)
+    X = G_batch.float()
+    transposed = X.size(1) > X.size(2)
+    if transposed:
+        X = X.transpose(1, 2).contiguous()
+    norms = X.flatten(1).norm(dim=1).view(-1, 1, 1)
+    X = X / (norms + 1e-7)
+    for _ in range(steps):
+        A = torch.bmm(X, X.transpose(1, 2))  # (N, r, r)
+        B = torch.bmm(A, X)                  # (N, r, c)
+        X = a * X + b * B + c * torch.bmm(A, B)
+    if transposed:
+        X = X.transpose(1, 2)
     return X
 
 
@@ -97,85 +126,205 @@ class Muon(Optimizer):
             weight_decay = group.get("weight_decay", 0.0)
             muon_chunks = group.get("muon_chunks", 1)
 
+            muon_params = []
+            adamw_params = []
             for p in group["params"]:
                 if p.grad is None:
                     continue
-
-                g = p.grad
-
                 if use_muon and p.ndim >= 2:
-                    self._muon_update(
-                        p, g, lr, momentum, nesterov, ns_steps, weight_decay, chunks=muon_chunks
-                    )
+                    muon_params.append(p)
                 else:
-                    self._adamw_update(p, g, lr, beta1, beta2, adamw_eps, weight_decay)
+                    adamw_params.append(p)
+
+            if muon_params:
+                self._muon_group_step(
+                    muon_params,
+                    lr,
+                    momentum,
+                    nesterov,
+                    ns_steps,
+                    weight_decay,
+                    chunks=muon_chunks,
+                )
+            if adamw_params:
+                self._adamw_group_step(
+                    adamw_params,
+                    lr,
+                    beta1,
+                    beta2,
+                    adamw_eps,
+                    weight_decay,
+                )
 
         return loss
 
-    def _muon_update(self, p, g, lr, momentum, nesterov, ns_steps, weight_decay, chunks=1):
-        """Muon 更新：momentum buffer -> 正交化 -> 缩放 -> 减去。"""
+    def _muon_group_step(
+        self,
+        params: list[torch.Tensor],
+        lr: float,
+        momentum: float,
+        nesterov: bool,
+        ns_steps: int,
+        weight_decay: float,
+        chunks: int = 1,
+        grads_override: list[torch.Tensor] | None = None,
+    ):
+        """整组参数批量执行 Muon 更新（foreach 动量 + 按形状分桶 batched Newton-Schulz）。"""
         if isinstance(chunks, bool) or not isinstance(chunks, int) or chunks < 1:
             raise ValueError(f"muon_chunks 必须为正整数: {chunks!r}")
-        state = self.state[p]
-        if "momentum_buffer" not in state:
-            state["momentum_buffer"] = torch.zeros_like(g)
-        buf = state["momentum_buffer"]
 
-        buf.mul_(momentum).add_(g)
-        if nesterov:
-            g_eff = g.add(buf, alpha=momentum)
-        else:
-            g_eff = buf
+        if chunks > 1:
+            for p in params:
+                if p.ndim != 2 or p.shape[0] % chunks != 0:
+                    raise ValueError(
+                        f"muon_chunks={chunks} 需要 2D 且第 0 维可整除 {chunks} 的参数，"
+                        f"实际形状 {tuple(p.shape)}"
+                    )
 
-        # Newton-Schulz 正交化（需要 2D）。>2D 参数把前两维外的维度合并；
-        # chunks > 1 时沿 dim=0 分块独立正交化（例如 kernel_proj 拆为 read/write/decay）。
-        orig_shape = g_eff.shape
-        if chunks == 1:
-            if g_eff.ndim > 2:
-                g_eff = g_eff.view(g_eff.shape[0], -1)
-            G = _newton_schulz(g_eff, steps=ns_steps)
-            G = G.to(p.dtype).view_as(p)
+        # 按 (device, dtype) 分组执行 foreach 动量与 Nesterov 更新，保持精确的 per-param state dict。
+        by_dev_dtype: dict[tuple[torch.device, torch.dtype], list[int]] = {}
+        bufs: list[torch.Tensor] = []
+        grads: list[torch.Tensor] = []
+        for idx, p in enumerate(params):
+            g = grads_override[idx] if grads_override is not None else p.grad
+            state = self.state[p]
+            if "momentum_buffer" not in state:
+                state["momentum_buffer"] = torch.zeros_like(g)
+            bufs.append(state["momentum_buffer"])
+            grads.append(g)
+            by_dev_dtype.setdefault((p.device, p.dtype), []).append(idx)
 
-            # 更新缩放：sqrt(max(fan_out, fan_in) / fan_in) 对齐 AdamW 量级。
-            d_out = orig_shape[0]
-            d_in = p.numel() // d_out
-            scale = max(1.0, (d_out / d_in) ** 0.5)
-        else:
-            if p.ndim != 2 or orig_shape[0] % chunks != 0:
-                raise ValueError(
-                    f"muon_chunks={chunks} 需要 2D 且第 0 维可整除 {chunks} 的参数，"
-                    f"实际形状 {tuple(orig_shape)}"
-                )
-            parts = g_eff.chunk(chunks, dim=0)
-            ortho_parts = [_newton_schulz(part, steps=ns_steps) for part in parts]
-            G = torch.cat(ortho_parts, dim=0).to(p.dtype)
-            part_out, part_in = parts[0].shape
-            scale = max(1.0, (part_out / part_in) ** 0.5)
+        g_effs: list[torch.Tensor | None] = [None] * len(params)
+        for indices in by_dev_dtype.values():
+            sub_bufs = [bufs[i] for i in indices]
+            sub_grads = [grads[i] for i in indices]
+            torch._foreach_mul_(sub_bufs, momentum)
+            torch._foreach_add_(sub_bufs, sub_grads)
+            if nesterov:
+                sub_eff = torch._foreach_add(sub_grads, sub_bufs, alpha=momentum)
+                for i, eff in zip(indices, sub_eff):
+                    g_effs[i] = eff
+            else:
+                for i, buf in zip(indices, sub_bufs):
+                    g_effs[i] = buf
+
+        # 拆块并展平为 2D 矩阵，高矩阵转置后按 (min_d, max_d, device) 分桶批量正交化。
+        buckets: dict[tuple[int, int, torch.device], list[tuple[torch.Tensor, int, int, bool]]] = {}
+        scales: list[float] = [1.0] * len(params)
+        param_parts: list[list[torch.Tensor | None]] = [[None] * chunks for _ in range(len(params))]
+
+        for idx, p in enumerate(params):
+            g_eff = g_effs[idx]
+            orig_shape = g_eff.shape
+            if chunks == 1:
+                mat = g_eff.view(orig_shape[0], -1) if g_eff.ndim > 2 else g_eff
+                r, c = mat.shape
+                is_tall = r > c
+                slice_2d = mat.t() if is_tall else mat
+                key = (c, r, p.device) if is_tall else (r, c, p.device)
+                buckets.setdefault(key, []).append((slice_2d, idx, 0, is_tall))
+                d_out = orig_shape[0]
+                d_in = p.numel() // d_out
+                scales[idx] = max(1.0, (d_out / d_in) ** 0.5)
+            else:
+                parts = g_eff.chunk(chunks, dim=0)
+                part_out, part_in = parts[0].shape
+                scales[idx] = max(1.0, (part_out / part_in) ** 0.5)
+                is_tall = part_out > part_in
+                key = (part_in, part_out, p.device) if is_tall else (part_out, part_in, p.device)
+                bucket = buckets.setdefault(key, [])
+                for ci, part in enumerate(parts):
+                    slice_2d = part.t() if is_tall else part
+                    bucket.append((slice_2d, idx, ci, is_tall))
+
+        for items in buckets.values():
+            G_batch = torch.stack([it[0] for it in items], dim=0)
+            ortho_batch = _newton_schulz_batched(G_batch, steps=ns_steps)
+            for ortho, (_, idx, ci, is_tall) in zip(ortho_batch.unbind(dim=0), items):
+                param_parts[idx][ci] = ortho.t() if is_tall else ortho
+
+        # 拼回各参数更新张量，按 (device, dtype) 应用解耦 weight decay，按 scale 应用更新。
+        updates: list[torch.Tensor] = []
+        for idx, p in enumerate(params):
+            if chunks == 1:
+                G = param_parts[idx][0].to(p.dtype).reshape_as(p)
+            else:
+                G = torch.cat(param_parts[idx], dim=0).to(p.dtype)
+            updates.append(G)
 
         if weight_decay != 0:
-            p.mul_(1 - lr * weight_decay)
-        p.add_(G, alpha=-lr * scale)
+            wd_factor = 1.0 - lr * weight_decay
+            for indices in by_dev_dtype.values():
+                torch._foreach_mul_([params[i] for i in indices], wd_factor)
+
+        by_scale: dict[tuple[float, torch.device, torch.dtype], list[int]] = {}
+        for idx, p in enumerate(params):
+            by_scale.setdefault((scales[idx], p.device, p.dtype), []).append(idx)
+
+        for (scale, _, _), indices in by_scale.items():
+            torch._foreach_add_(
+                [params[i] for i in indices],
+                [updates[i] for i in indices],
+                alpha=-lr * scale,
+            )
+
+    def _adamw_group_step(
+        self,
+        params: list[torch.Tensor],
+        lr: float,
+        beta1: float,
+        beta2: float,
+        eps: float,
+        weight_decay: float,
+        grads_override: list[torch.Tensor] | None = None,
+    ):
+        """整组参数批量执行标准解耦 AdamW 更新（foreach 融合，state dict 100% 兼容）。"""
+        by_key: dict[
+            tuple[int, torch.device, torch.dtype],
+            tuple[list[torch.Tensor], list[torch.Tensor], list[torch.Tensor], list[torch.Tensor]],
+        ] = {}
+
+        for idx, p in enumerate(params):
+            g = grads_override[idx] if grads_override is not None else p.grad
+            state = self.state[p]
+            if "step" not in state:
+                state["step"] = 0
+                state["exp_avg"] = torch.zeros_like(g)
+                state["exp_avg_sq"] = torch.zeros_like(g)
+            state["step"] += 1
+            step = state["step"]
+            key = (step, p.device, p.dtype)
+            if key not in by_key:
+                by_key[key] = ([], [], [], [])
+            ps, gs, avgs, sqs = by_key[key]
+            ps.append(p)
+            gs.append(g)
+            avgs.append(state["exp_avg"])
+            sqs.append(state["exp_avg_sq"])
+
+        wd_factor = 1.0 - lr * weight_decay
+        for (step, _, _), (ps, gs, avgs, sqs) in by_key.items():
+            torch._foreach_mul_(avgs, beta1)
+            torch._foreach_add_(avgs, gs, alpha=1.0 - beta1)
+            torch._foreach_mul_(sqs, beta2)
+            torch._foreach_addcmul_(sqs, gs, gs, value=1.0 - beta2)
+
+            bias_c1 = 1.0 - beta1 ** step
+            bias_c2 = 1.0 - beta2 ** step
+            denoms = torch._foreach_sqrt(sqs)
+            torch._foreach_div_(denoms, bias_c2 ** 0.5)
+            torch._foreach_add_(denoms, eps)
+
+            if weight_decay != 0:
+                torch._foreach_mul_(ps, wd_factor)
+            torch._foreach_addcdiv_(ps, avgs, denoms, value=-lr / bias_c1)
+
+    def _muon_update(self, p, g, lr, momentum, nesterov, ns_steps, weight_decay, chunks=1):
+        """单个参数的 Muon 更新（保留兼容接口）。"""
+        self._muon_group_step(
+            [p], lr, momentum, nesterov, ns_steps, weight_decay, chunks=chunks, grads_override=[g]
+        )
 
     def _adamw_update(self, p, g, lr, beta1, beta2, eps, weight_decay):
-        """标准 AdamW 更新（解耦 weight decay）。"""
-        state = self.state[p]
-        if "step" not in state:
-            state["step"] = 0
-            state["exp_avg"] = torch.zeros_like(g)
-            state["exp_avg_sq"] = torch.zeros_like(g)
-        state["step"] += 1
-        exp_avg = state["exp_avg"]
-        exp_avg_sq = state["exp_avg_sq"]
-        step = state["step"]
-
-        exp_avg.mul_(beta1).add_(g, alpha=1 - beta1)
-        exp_avg_sq.mul_(beta2).addcmul_(g, g, value=1 - beta2)
-
-        bias_c1 = 1 - beta1 ** step
-        bias_c2 = 1 - beta2 ** step
-        denom = (exp_avg_sq.sqrt() / (bias_c2 ** 0.5)).add_(eps)
-        update = (exp_avg / bias_c1) / denom
-
-        if weight_decay != 0:
-            p.mul_(1 - lr * weight_decay)
-        p.add_(update, alpha=-lr)
+        """单个参数的 AdamW 更新（保留兼容接口）。"""
+        self._adamw_group_step([p], lr, beta1, beta2, eps, weight_decay, grads_override=[g])
