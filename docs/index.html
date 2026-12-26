@@ -470,7 +470,7 @@
         <div class="kpi-card">
           <span class="kpi-label">推理状态显存 · 边缘侧常驻</span>
           <span class="kpi-val mono">O(1) 恒定 ~4.5 MB (34L)</span>
-          <span class="kpi-sub">无 KV Cache 膨胀 · 严格先读后写 · 100% 纯对角无 Token-Shift</span>
+          <span class="kpi-sub">无 KV Cache 膨胀 · 严格先读后写 · Phase-2 零溢出核 <b>48.2k–51.9k tok/s</b></span>
         </div>
       </div>
 
@@ -1280,7 +1280,25 @@
                                               ],
                                               numbers: 'Commit a571f8f · 34L · 149.17M · mb=32 (58.7G, 40.8k) · Wiki=96.39 · Slim=37.81 · LAMBADA=14.46%/513.7 · OW=87.24% · Needle 84/62/41%',
                                               docLabel: '打开 Exp 09 完整决战报告 (docs/exp-09-iris-1c-v5-025b.md)',
-                                              docUrl: GEN6_DOC
+                                              docUrl: GEN6_DOC,
+                                              children: [
+                                                {
+                                                  id: 'gen6_v5_opt',
+                                                  gen: 'Gen 6.5 · Phase-2 提速',
+                                                  name: 'v5 Phase-2 SM80 五大融合',
+                                                  status: 'eng',
+                                                  tag: '⚙️ 工程晋级',
+                                                  cardHyp: '假设：零拷贝分频+融合扫描RMSNorm+降寄存器追回v4速',
+                                                  cardEff: '效果：48.2k–51.9k (+16.7~19%!) · 显存-1.82G · 0溢出!',
+                                                  metric: 'Commit 02c033c · 39核/125特化 0 spills · Wiki差 4.9e-8',
+                                                  hypotheses: [
+                                                    H('通过滑窗单读 K=4 卷积(56/96 regs) + 2D cuBLASLt 分频投影(消 12 次拷贝与 0.89ms 退化核) + 原生分频预处理 + 64槽/1槽DC/Soft-RMSNorm 四合一融合 + 拆分低寄存器状态门与反向重算，能在零精度损下把 v5 吞吐拉回接近 v4', 'eng', '⚙️ 工程晋级（Agent 2 VERDICT: PASS）', '8818 真 train.py mb=32 实测 41.3k→48.2k tok/s (+16.73%, -0.91s/步, 显存 58.70→56.88 GiB)；8819 (1380MHz) 飙至 51.9k–52.5k (+17.8%–19.0%)；全 39 核 125 特化 0 溢出、0 atomic；v5 checkpoint-954 WikiText 差 4.91e-8、LAMBADA 0/5153 错判、v4-P1 0.0 比特等价、双方案 4 步 vs 2+2 续训 0.0 比特等价！')
+                                                  ],
+                                                  numbers: 'Commit 02c033c · 8818 mb=32: 48.2k (56.88G) / mb=44(exp_seg): 48.8k · 8819: 51.9k–52.5k · 0 spills · 0 atomics',
+                                                  docLabel: '打开 Exp 09 Phase-2 提速账本 (docs/exp-09-iris-1c-v5-025b.md)',
+                                                  docUrl: GEN6_DOC
+                                                }
+                                              ]
                                             }
                                           ]
                                         },

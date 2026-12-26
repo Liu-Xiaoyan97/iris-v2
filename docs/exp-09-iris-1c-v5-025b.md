@@ -2,8 +2,10 @@
 
 # Exp 09: Iris-1C-v5 纯原生五件套 0.25B 决战与全代际 OpenAI LAMBADA 三榜验收
 
-- **对应 Commit**：`a571f8f`（`feat(v5): implement Iris-1C-v5 (S2_12 & S2_15) with zero-spill SM80 Triton kernels and sync Pages`，2026-12-26 20:06）
-- **变更文件（共 6 个文件 `+2,795 / -219`；核心模型/训练代码 4 个文件 `+2,754 / -214`，0 处变量改名，0 处 `tl.atomic_*`，全部 18 个审验 Triton 核 `n_spills == 0`）**：
+- **对应 Commit**：
+  - 架构与首版内核：`a571f8f`（`feat(v5): implement Iris-1C-v5 (S2_12 & S2_15) with zero-spill SM80 Triton kernels and sync Pages`，2026-12-26 20:06；6 文件 `+2,795 / -219`）
+  - Phase-2 核融合提速：**`02c033c`**（`perf(v5): Phase-2 SM80 Triton kernel fusion for Iris-1C-v5 (+16.7%-19.0% tok/s, -1.82 GiB, 0 spills)`，2026-12-26 23:55；仅改 [`models/utils/causalKernelMixer.py`](../models/utils/causalKernelMixer.py) 单文件，原始 `+4,910 / -1,821`、`--patience` 较 `a9d4206` `+3,306 / -217`，**`39` 编译核 / `125` 特化 `max_spills = 0`**，0 处 `tl.atomic_*`，`state_dict` 零变更，`8818` 真实 `train.py` 34L `mb=32` 提速至 **`48.2k tok/s`**、`-1.82 GiB`，`8819` 同卡合成批背靠背基准达 **`51.9k–52.5k tok/s`**）
+- **核心变更文件（`a571f8f` 架构落地 6 文件 + `02c033c` Phase-2 单文件融合，0 处变量改名，0 处 `tl.atomic_*`）**：
   - [`models/modeling_iris.py`](../models/modeling_iris.py)（`+81 / -2`）
   - [`models/utils/causalKernelMixer.py`](../models/utils/causalKernelMixer.py)（`+2,642 / -211`）
   - [`training/core.py`](../training/core.py)（`+20 / -1`）
@@ -117,7 +119,7 @@
 
 ---
 
-## 三、Commit `a571f8f` 工程实现与 Agent 2 独立审验（`VERDICT: PASS`）
+## 三、Commit `a571f8f` 工程实现、Phase-2 核融合提速（`02c033c`）与 Agent 2 独立审验（`VERDICT: PASS`）
 
 ### 1. 五项 Opt-in 配置契约与精准源码锚点
 
@@ -131,7 +133,7 @@
 | `use_kernel_slot_bias` / `--kernel-slot-bias` | **True** | `False` | `CausalSplitProjection` 新增可学习槽中心偏置 `r_bias, w_bias (1,1,H,M)`（零初始化 [`#L482-L485`](../models/modeling_iris.py#L482-L485)） |
 | `use_h47_sparse_coupled_erase` / `--h47-sparse-coupled-erase` | **True** | `False` | `H0–3` 保原生 v4 稠密擦除，`H4–7` 升级为 `ReLU(M·w² - 1.5)` 稀疏擦除 + 擦写回补 `replenish_scale_h47`（常数 `-1.0` 初始化 [`#L494-L495`](../models/modeling_iris.py#L494-L495)，`erase_proj.bias = -0.1` 仍在零偏置循环后保留 [`#L519-L525`](../models/modeling_iris.py#L519-L525)） |
 
-- **接口与命名零破坏**：[`CausalSplitProjection`](../models/utils/causalKernelMixer.py#L5717) 的 [`forward()`](../models/utils/causalKernelMixer.py#L6165) 依然严格返回 3 张量 `(read_gate, write_gate, time_decay)`（`use_cache=True` 时返回 `(..., next_past)`）；内部由 [`Mixer.forward()`](../models/utils/causalKernelMixer.py#L6423) 调用 [`_project(..., return_aux=True)`](../models/utils/causalKernelMixer.py#L5932) 获取融合核辅助张量。
+- **接口与命名零破坏**：[`CausalSplitProjection`](../models/utils/causalKernelMixer.py#L8609) 的 [`forward()`](../models/utils/causalKernelMixer.py#L9102) 依然严格返回 3 张量 `(read_gate, write_gate, time_decay)`（`use_cache=True` 时返回 `(..., next_past)`）；内部由 [`Mixer.forward()`](../models/utils/causalKernelMixer.py#L9360) 在通用路径调用 [`_project(..., return_aux=True)`](../models/utils/causalKernelMixer.py#L8824)、在 CUDA SM80 `v5` 快路径自动路由至零转置 [`_project_band_fast()`](../models/utils/causalKernelMixer.py#L9057)（详见第 3.4 节）。
 - **优化器精确分组（[`training/core.py#L61-L79`](../training/core.py#L61-L79)）**：新增 `is_v5_adam` 路由，将低维偏置/缩放与按头状态门参数（`r_bias`, `w_bias`, `replenish_scale_h47`, `state_gate_w`, `state_energy_proj.weight`）路由至 `adamw`（`wd=0.0, lr_scale=1.0`），2D `dc_proj_short.weight` 路由至 `hidden_muon`（`wd=0.1, lr_scale=2.0`），3D `causalconv_k2.weight / read_conv_k2.weight` 路由至 `local_muon`（`wd=0.1, lr_scale=1.0`）。
 
 ### 2. 6 组全新零 Spill SM80 Triton 融合核家族（18 个审验核，0 溢出，0 原子操作）
@@ -140,13 +142,13 @@
 
 | 融合核家族（均位于 [`models/utils/causalKernelMixer.py`](../models/utils/causalKernelMixer.py)） | 前/反向 Triton 核精确行锚点 | Python 入口行锚点 | 核数 | `max_spills` | `max_regs` (fwd/bwd) | 核心工程收益 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| 1. `H4–7` 稀疏擦写联动前处理 | [`#L2213`](../models/utils/causalKernelMixer.py#L2213) / [`#L2311`](../models/utils/causalKernelMixer.py#L2311) | [`#L4713`](../models/utils/causalKernelMixer.py#L4713) | 2 | `0` | `32 / 128` | 单遍融合 `r/w_bias`、中心化 L2、`H0–3` 稠密擦除与 `H4–7` ReLU 稀疏擦写回补 |
-| 2. Soft-RMSNorm + 命中能量 | [`#L2537`](../models/utils/causalKernelMixer.py#L2537) / [`#L2574`](../models/utils/causalKernelMixer.py#L2574) | [`#L4882`](../models/utils/causalKernelMixer.py#L4882) | 2 | `0` | `28 / 48` | 单读 `states` 同时产出 `norm_states` 与每头 `log1p(sqrt(mean(s²)+1e-6))` |
-| 3. Sigmoid 门控相乘 | [`#L2630`](../models/utils/causalKernelMixer.py#L2630) / [`#L2646`](../models/utils/causalKernelMixer.py#L2646) | [`#L4943`](../models/utils/causalKernelMixer.py#L4943) | 2 | `0` | `29 / 32` | 融合 `sigmoid(og_logits) * norm_states`，省去中间 `og` 激活落盘 |
-| 4. 四路分频深度因果卷积 (`K4+K2`) | [`#L2666`](../models/utils/causalKernelMixer.py#L2666) / [`#L2743`](../models/utils/causalKernelMixer.py#L2743) | [`#L5063`](../models/utils/causalKernelMixer.py#L5063) | 2 | `0` | `215 / 128` | 单读 `u` 同步算出写/读 `K4` 与 `K2` 四路并直接以 AMP 精度输出 `(2,B,T,C)` |
-| 5. 原生布局短头 1 槽分块 DC 扫描 | [`#L2850`](../models/utils/causalKernelMixer.py#L2850), [`#L2902`](../models/utils/causalKernelMixer.py#L2902), [`#L2934`](../models/utils/causalKernelMixer.py#L2934) / [`#L2997`](../models/utils/causalKernelMixer.py#L2997), [`#L3041`](../models/utils/causalKernelMixer.py#L3041), [`#L3076`](../models/utils/causalKernelMixer.py#L3076) | [`#L5301`](../models/utils/causalKernelMixer.py#L5301) | 6 | `0` | `24..32` | `BT=64` 三阶段确定性分块扫描 + 严格 RBW 对消，**将 34L DC 显存增量从 `+4.28 GiB` 压降至 `+0.09 GiB`！** |
-| 6. 按头分组态投影（替代 `einsum`） | [`#L3179`](../models/utils/causalKernelMixer.py#L3179) / [`#L3228`](../models/utils/causalKernelMixer.py#L3228) | [`#L5450`](../models/utils/causalKernelMixer.py#L5450) | 2 | `0` | `40 / 218` | 原生 `(B,T,H,D)` 布局 Tensor Core 分组投影，FP32 累乘反传精度高于 PyTorch BF16 截断 |
-| 附：双卷积核（含 `K=2` 回归审验） | [`#L1517`](../models/utils/causalKernelMixer.py#L1517) / [`#L1579`](../models/utils/causalKernelMixer.py#L1579) | [`#L3929`](../models/utils/causalKernelMixer.py#L3929) | 2 | `0` | `80 / 80` | 共计 **18 个审验核全数 `0` spill** |
+| 1. `H4–7` 稀疏擦写联动前处理 | [`#L2213`](../models/utils/causalKernelMixer.py#L2213) / [`#L2311`](../models/utils/causalKernelMixer.py#L2311) | [`#L6163`](../models/utils/causalKernelMixer.py#L6163) | 2 | `0` | `32 / 128` | 单遍融合 `r/w_bias`、中心化 L2、`H0–3` 稠密擦除与 `H4–7` ReLU 稀疏擦写回补 |
+| 2. Soft-RMSNorm + 命中能量 | [`#L2537`](../models/utils/causalKernelMixer.py#L2537) / [`#L2574`](../models/utils/causalKernelMixer.py#L2574) | [`#L6332`](../models/utils/causalKernelMixer.py#L6332) | 2 | `0` | `28 / 48` | 单读 `states` 同时产出 `norm_states` 与每头 `log1p(sqrt(mean(s²)+1e-6))` |
+| 3. Sigmoid 门控相乘 | [`#L2630`](../models/utils/causalKernelMixer.py#L2630) / [`#L2646`](../models/utils/causalKernelMixer.py#L2646) | [`#L6393`](../models/utils/causalKernelMixer.py#L6393) | 2 | `0` | `29 / 32` | 融合 `sigmoid(og_logits) * norm_states`，省去中间 `og` 激活落盘 |
+| 4. 四路分频深度因果卷积 (`K4+K2`) | [`#L2666`](../models/utils/causalKernelMixer.py#L2666) / [`#L2743`](../models/utils/causalKernelMixer.py#L2743) | [`#L6590`](../models/utils/causalKernelMixer.py#L6590) | 2 | `0` | `215 / 128` | 单读 `u` 同步算出写/读 `K4` 与 `K2` 四路并直接以 AMP 精度输出 `(2,B,T,C)` |
+| 5. 原生布局短头 1 槽分块 DC 扫描 | [`#L2850`](../models/utils/causalKernelMixer.py#L2850), [`#L2902`](../models/utils/causalKernelMixer.py#L2902), [`#L2934`](../models/utils/causalKernelMixer.py#L2934) / [`#L2997`](../models/utils/causalKernelMixer.py#L2997), [`#L3041`](../models/utils/causalKernelMixer.py#L3041), [`#L3076`](../models/utils/causalKernelMixer.py#L3076) | [`#L6828`](../models/utils/causalKernelMixer.py#L6828) | 6 | `0` | `24..32` | `BT=64` 三阶段确定性分块扫描 + 严格 RBW 对消，**将 34L DC 显存增量从 `+4.28 GiB` 压降至 `+0.09 GiB`！** |
+| 6. 按头分组态投影（替代 `einsum`） | [`#L3179`](../models/utils/causalKernelMixer.py#L3179) / [`#L3228`](../models/utils/causalKernelMixer.py#L3228) | [`#L6989`](../models/utils/causalKernelMixer.py#L6989) | 2 | `0` | `40 / 218` | 原生 `(B,T,H,D)` 布局 Tensor Core 分组投影，FP32 累乘反传精度高于 PyTorch BF16 截断 |
+| 附：双卷积核（含 `K=2` 回归审验） | [`#L1517`](../models/utils/causalKernelMixer.py#L1517) / [`#L1579`](../models/utils/causalKernelMixer.py#L1579) | [`#L5379`](../models/utils/causalKernelMixer.py#L5379) | 2 | `0` | `80 / 80` | 共计 **18 个审验核全数 `0` spill** |
 
 ### 3. Agent 2 独立对抗审验（A800 `8818`，`VERDICT: PASS`）
 
@@ -161,9 +163,42 @@
 | **E. 老版 `v3/v4` 检查点位级向后兼容** | 真实 `v3-P1` & `v4-P1 checkpoint-954`（`strict=True`）+ RNG 校验 | 两者均 **`torch.equal=True`（`max_diff = 0.0`）**，5 个 v5 开关自动为 `False`；v3/v4 初始 RNG SHA-256 位级不变 | **PASS** |
 | **F. 真实 `train.py` 4 步 vs 2+2 续训与 34L 压测** | 真实 SlimPajama：Plan A (`435` 权重) & Plan B (`399` 权重) + `recompute=4` | Plan A & B 的 4 步直训与 2+2 断点续训 **`loss/grad/全部权重/优化器状态` 100% 位级 `0.0` 一致**；`recompute=4 vs 0` `0.0` 一致；`evaluate.py` 端到端加载零错 | **PASS** |
 
-### 4. 完整 954 步工程速度与显存账本（34L 实训）
+### 4. Phase-2 SM80 五大核融合提速（Commit `02c033c`）
 
-直接核自 `rank0.jsonl` 与 `result.json`（单卡 A800 80GB, `eff_batch=256, T=1024, rc=0`, `250,085,376` tokens）：
+针对首版 `a571f8f` 中 `bandsplit` 隐形 HBM 拷贝、非 split-K `bmm` 反传退化及两个高寄存器核（`215 / 218 regs`）造成的 `~1.1 s/step` 可消除开销，Commit **`02c033c`**（`perf(v5): Phase-2 SM80 Triton kernel fusion for Iris-1C-v5 (+16.7%-19.0% tok/s, -1.82 GiB, 0 spills)`，2026-12-26 23:55）在严守全部 4 条第一性原理、**零 `state_dict` 变更**的前提下，仅改动 **`1`** 个文件 [`models/utils/causalKernelMixer.py`](../models/utils/causalKernelMixer.py)（`git show --stat 02c033c` 原始 `+4,910 / -1,821`；`git diff --patience --stat a9d4206..02c033c` 为 `+3,306 / -217`），落地 **5 大 SM80 核融合支柱**（由 [`Mixer.forward()`](../models/utils/causalKernelMixer.py#L9360) 自动路由至 [`CausalSplitProjection._project_band_fast()`](../models/utils/causalKernelMixer.py#L9057)，Plan A 与 Plan B 统一加速）：
+
+| Phase-2 融合支柱（均位于 [`models/utils/causalKernelMixer.py`](../models/utils/causalKernelMixer.py)） | 核心 Triton 核 / Autograd 类精确行锚点 | `max_regs` / `spills` | 核心工程收益 |
+| :--- | :--- | :---: | :--- |
+| **1. 滑窗单读 `K=4` 四路因果卷积** | [`_quad_causal_conv1d_k4_fwd_kernel`](../models/utils/causalKernelMixer.py#L3418) / [`_quad_causal_conv1d_k4_bwd_kernel`](../models/utils/causalKernelMixer.py#L3506)（入口 [`_FusedQuadCausalConv1d`](../models/utils/causalKernelMixer.py#L6407) / [`_fused_quad_causal_conv1d`](../models/utils/causalKernelMixer.py#L6590)） | `56 / 96` (`0` spills) | 滑窗寄存器单读替代旧 `215 regs` 路径，**反向提速 `4.63×`** |
+| **2. 打包 2D cuBLASLt 分频投影** | [`_FusedBandsplitWHProj`](../models/utils/causalKernelMixer.py#L7009)、[`_FusedBandsplitRHProj`](../models/utils/causalKernelMixer.py#L7169)、[`_packed_tanh_fwd_kernel`](../models/utils/causalKernelMixer.py#L3665) / [`_packed_tanh_bwd_kernel`](../models/utils/causalKernelMixer.py#L3691)（辅以 [`_extract_bias_fwd_kernel`](../models/utils/causalKernelMixer.py#L3727) / [`_scatter_gamma_bwd_kernel`](../models/utils/causalKernelMixer.py#L3757)） | `18–24` (`0` spills) | 彻底消除 **`0.891 ms/L`** 非 split-K `bmm` 反向退化核与每层 **12 次**全量分频转置拷贝 |
+| **3. 原生零转置分频前处理** | [`_read_write_decay_prep_band_fwd_kernel`](../models/utils/causalKernelMixer.py#L3792)、[`_read_prep_band_bwd_kernel`](../models/utils/causalKernelMixer.py#L3946)、[`_write_decay_prep_band_bwd_kernel`](../models/utils/causalKernelMixer.py#L4017)（封装 [`_FusedReadWriteDecayPrepBand`](../models/utils/causalKernelMixer.py#L7350)） | `32 / 48 / 124` (`0` spills) | 直接消费分频紧凑布局完成 `r/w/decay/erase`（及短头 DC 系数）融合前/反传，Plan A 与 Plan B 统一复用 |
+| **4. 64 槽扫描 + 短头 1 槽 DC + Soft-RMSNorm + `log1p(rms)` 四合一融合** | [`_FusedScanShortDCRMSNormEnergy`](../models/utils/causalKernelMixer.py#L7804)（入口 [`_fused_scan_short_dc_rmsnorm_energy`](../models/utils/causalKernelMixer.py#L8111)），核组 [`_short_dc_chunk_reduce_fast_fwd_kernel`](../models/utils/causalKernelMixer.py#L4243)、[`_short_dc_apply_rmsnorm_energy_fwd_kernel`](../models/utils/causalKernelMixer.py#L4286)、[`_short_dc_rmsnorm_energy_bwd_p1_kernel`](../models/utils/causalKernelMixer.py#L4379)、[`_short_dc_bwd_grad_fast_kernel`](../models/utils/causalKernelMixer.py#L4521) | `39–64` (`0` spills) | 单遍衔接 64 槽扫描输出、短头 1 槽 DC 对消、Soft-RMSNorm 与命中能量，**省去 `64 MiB/L` `states_sub` HBM 往返** |
+| **5. 低寄存器拆分状态门反传 + 融合三元 SiLU + 反向重算双投影** | [`_grouped_head_proj_bwd_dx_kernel`](../models/utils/causalKernelMixer.py#L3301) / [`_grouped_head_proj_bwd_dw_kernel`](../models/utils/causalKernelMixer.py#L3356)、[`_FusedAdd3SiLU`](../models/utils/causalKernelMixer.py#L8187)（[`#L4609`](../models/utils/causalKernelMixer.py#L4609)/[`#L4631`](../models/utils/causalKernelMixer.py#L4631)）、[`_FusedHistoryOutProj`](../models/utils/causalKernelMixer.py#L8234)（[`#L4648`](../models/utils/causalKernelMixer.py#L4648)/[`#L4661`](../models/utils/causalKernelMixer.py#L4661)/[`#L4682`](../models/utils/causalKernelMixer.py#L4682)） | `64 / 72`（旧 `218`）、`32`、`29–32` (`0` spills) | 状态门反传降压 `3×`；三元加+SiLU 零碎片融合；`mixed.addmm_` 合并双出口并反向重算激活，**再省 `64 MiB/L` 显存** |
+
+#### Agent 2 独立审验（`76fc60a5`，`VERDICT: PASS`）与 A800 34L 端到端实测
+
+- **零溢出与位级确定性**：全栈 **`39` 个编译 Triton 核 / `125` 个特化**全部 **`max_spills = 0`**，全局 **`0` 处 `tl.atomic_*`**；34L BF16 AMP 重复前/反向位级确定（Plan A 与 Plan B 均 `loss_eq=True`、`all_grads_eq=True`）。
+- **34L E2E 提速与显存对比（`eff_batch=256, T=1024, rc=0`, Plan A `149,171,632` params；`8818` 为真实 `train.py` SlimPajama 独立复验，`8819` 为同卡合成批背靠背基准）**：
+
+| 评测节点与口径 | 版本 / `micro_batch` | 单步稳态耗时 | **稳态吞吐 (`tok/s`)** | **提速幅度** | 峰值分配显存 (`alloc`) | 峰值保留显存 (`resv`) |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **`8818` (`1245 MHz`, 真实 `train.py` 独立复验, steps 3–6)** | 基线 `a9d4206` (`mb=32`) | `6.349 s` | `41,291` | 基线 | `58.70 GiB` | `59.70 GiB` |
+| **`8818` (`1245 MHz`, 真实 `train.py` 独立复验, steps 3–6)** | **`02c033c` `mb=32`（生产默认）** | **`5.439 s`** (`-0.910 s`) | **`48,200`** | **`+16.73%`** | **`56.88 GiB` (`-1.82 GiB`)** | **`57.97 GiB`** |
+| **`8818` (`1245 MHz`, 真实 `train.py` 独立复验, steps 3–6)** | `02c033c` `mb=40` | `5.445 s` | `48,144` | `+16.60%` | `70.43 GiB` | `72.06 GiB` |
+| **`8818` (`1245 MHz`, 真实 `train.py` 独立复验, steps 3–6)** | `02c033c` `mb=44` (`expandable_segments:True`*) | **`5.376 s`** | **`48,760`** | **`+18.09%`** | `77.08 GiB` | `78.38 GiB` |
+| `8819` (`1380 MHz`, 合成批背靠背；同基准 `v4-P2 mb=40` 为 `54,169`) | `a9d4206` → `02c033c` `mb=32` | `5.947 → ` **`5.049 s`** | `44,078 → ` **`51,923`** | **`+17.8%`** | `58.32 → ` **`56.50 GiB`** | `58.00 GiB` |
+| `8819` (`1380 MHz`, 合成批背靠背；同基准 `v4-P2 mb=40` 为 `54,169`) | `02c033c` `mb=40` / `mb=44` | **`5.013`** / **`4.997 s`** | **`52,297`** / **`52,461`** | **`+18.6%`** / **`+19.0%`** | `70.04` / `76.84 GiB` | `72.14` / `77.09 GiB` |
+
+> *注：`mb=44` 需开启 `PYTORCH_ALLOC_CONF=expandable_segments:True`（默认分配器会在 step 2 `CountedMuon` 首次分配 `+1.24 GiB` 优化器状态后触发 OOM）；生产默认仍推荐 `mb=32`（`56.88 GiB` 充裕显存余量 + 已吃满绝大部分提速收益）。
+
+- **真实检查点与断点续训等价性验收（Agent 2 实测）**：
+  - **`v5 Plan A checkpoint-954`**：WikiText-2 **`96.3858957`**（diff `4.91e-8`）；OpenAI LAMBADA **`14.46%`**（`745/5153`，**`0/5153` 错判**，`word_ppl = 513.679636`，diff `6.37e-6`）；
+  - **`v4-P1 checkpoint-954`**：**`0.0` 位级精确等价**（`torch.equal=True`）；
+  - **真实 `train.py` 4 步直训 vs 2+2 步断点续训**：Plan A（**`1,227`** 权重）与 Plan B（**`1,125`** 权重）**`0.0` 位级精确等价**。
+
+### 5. 完整 954 步工程速度与显存账本（34L 实训）
+
+直接核自 `rank0.jsonl` 与 `result.json`（单卡 A800 80GB, `eff_batch=256, T=1024, rc=0`, `250,085,376` tokens；下表为 `a571f8f` 全程实训记录，Phase-2 `02c033c` 提速结果见第 3.4 节）：
 
 | 运行配置（34L / 8÷3C） | `micro_plan` | 总墙钟耗时（954 步） | 稳态吞吐 (`steps 2..954`) | 墙钟均速 (`wall tok/s`) | 单步稳态耗时 | 峰值分配显存 | 峰值保留显存 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -172,9 +207,9 @@
 | **`v5 Plan B (S2_15)` (`a571f8f` on `8819`)** | `[32]*8` | `98.7 min` (`5,924.7 s`) | `42,340 tok/s` | `42,290 tok/s` | `6.19 s` | **`58.80 GiB`** | **`59.80 GiB`** |
 | **`v5 Plan A (S2_12)` (`a571f8f` on `8818`)** | `[32]*8` | `102.4 min` (`6,142.6 s`) | `40,797 tok/s` | `40,789 tok/s` | `6.43 s` | **`58.71 GiB`** | **`59.70 GiB`** |
 
-> **透明耗时归因（为什么比 `v4-P2` 多出 `~1.1 s/step`，以及 Phase-2 优化空间）**：
+> **透明耗时归因与 Phase-2 闭环验证（为什么首版 `a571f8f` 比 `v4-P2` 多出 `~1.1 s/step`，以及 `02c033c` 如何追平）**：
 > - 注：`Plan A` 实训单步比 `Plan B` 慢 `0.23 s` 源于 `8818` 撞 300W TDP 墙后降频至 `1245 MHz`（`8819` 稳在 `1380 MHz / 297 W`）；同卡冷机实测下 `Plan A (mb=32)` 达 **`43,035 tok/s`**，反略快于 `Plan B (42,407 tok/s)`。并且由于 `mb=32` 的充裕余量，两方案峰值分配显存（`58.71 / 58.80 GiB`）较 `v4-P2 (68.55 GiB)` **反低近 `10 GiB`**，且仍比 `v3-P2` 快 `1.36×–1.42×`。
-> - `~1.1 s/step` 的增量由两部分构成：① **架构刚性开销（小头）**：状态感知门控需将 `v4` 单核 `_fused_soft_rmsnorm_outgate` 拆为「归一化输出 `norm_states + e_hit` → 分组态投影 → 门控相乘」，外加 4 头的 1 槽分块 DC 扫描；② **可消除的工程开销（大头，已列入 Phase-2 核融合计划）**：[`CausalSplitProjection._project()`](../models/utils/causalKernelMixer.py#L6008-L6036) 中 `bandsplit` 路径对 `read_gate / write_gate / time_decay` 执行了 `torch.bmm(...).transpose(0, 1).reshape(...)`，在前/反向触发 **6 次非连续全量 `(32, 1024, 512)` HBM 拷贝**（`34L × 8 mb = 1,632` 次/步），叠加 `decay_down(wh_pair)` 双倍投影与 2 个高寄存器核（`_quad_causal_conv1d_fwd` **`215 regs`**、`_grouped_head_proj_bwd` **`218 regs`**）压低 SM 占用率。Phase-2 定向消除这些拷贝与压低寄存器后，预计可将 34L 吞吐从 `41k–42k` 追回 **`47k–49k tok/s`**（零精度变动）。
+> - 首版 `~1.1 s/step` 的增量由两部分构成：① **架构刚性开销（小头）**：状态感知门控与 4 头 1 槽分块 DC 扫描；② **可消除的工程开销（大头，已由第 3.4 节 `02c033c` 完整闭环）**：旧版通用路径 [`CausalSplitProjection._project()`](../models/utils/causalKernelMixer.py#L8900-L8928) 中 `bandsplit` 对 `read_gate / write_gate / time_decay` 执行了 `torch.bmm(...).transpose(0, 1).reshape(...)`，在前/反向触发非连续全量拷贝并退化至 `0.891 ms/L` 非 split-K 反传核，叠加 2 个高寄存器核（`215 / 218 regs`）压低 SM 占用率。第 3.4 节 Commit `02c033c` 已彻底消除这些开销，在零精度损失下将 34L `mb=32` 吞吐拉升至 **`48,200 tok/s`（`8818` 真实 `train.py`）/ `51,923 tok/s`（`8819` 同卡合成批背靠背基准，已追近同基准 `v4-P2 mb=40` 的 `54,169 tok/s` 达 `95.9%`；`mb=44` 达 `52,461 tok/s` 即 `96.8%`）**且峰值显存进一步压低 `-1.82 GiB` 至 **`56.88 / 56.50 GiB`**。
 
 ---
 
@@ -279,5 +314,5 @@
 1. **`B20` — LAMBADA 均值 `word_ppl` vs 中位数 LL 的极端负长尾过度自信**：
    - 一个极具启发性的现象：`Plan A` 在 LAMBADA 上净赢 `v4-P2` **`+57` 题（`+1.11%`, `McNemar z = +3.49`）**、在 **`2,656 / 5,153`（`51.54%`）** 篇上胜出、中位数 `dLL = +0.0359`、且答对时明显更笃定（`right_nll: 1.3665 → 1.3175`），但算术平均 `word_ppl` 却是 **`513.68` vs `v4-P2` `511.11`**（`mean dLL = -0.0050`）。
    - 逐篇拆解一秒定位根因：唯一拉高均值的是 **`210` 条极端负长尾样本（`dLL < -2` 单项净贡献 `-0.1083`）**——状态感知输出门变锐利后，在少数误命中样本上出现**过度自信**（`wrong_nll` 由 `6.9870` 升至 `7.0738`，单篇最大 NLL 由 `48.17` 升至 `53.84`），被 `exp()` 放大了算术均值。这为 `v6` 指明了第一条靶向路线：**门控锐度校准 / 误命中软退避**。
-2. **`B21` — 深层 `L20 / L25` 长头 `H4–7` 擦除仍偏稀疏**：
-   - 尽管 `Plan A` 的 `H4–7 ReLU` 稀疏擦写联动成功救活了 `L00 (25.0%) / L10 (16.5%) / L17 (8.1%) / L30 (2.1%) / L33 (6.8%)`，但在深层核心记忆区 **`L20` 与 `L25`**，长头擦除激活率仍回落至 **`0.1% / 0.8%`**（`a_stdL = 0.0018 / 0.0108`），说明深层长记忆的擦除偏置/稀疏阈值仍有进一步抗塌缩优化空间；叠加 Phase-2 核融合提速（消除 `bandsplit` 6 次隐形拷贝 + 压低 `215 / 218 regs` 核），构成下一代 **`Iris-1C-v6`** 的核心攻关蓝图。
+2. **`B21` — 深层 `L20 / L25` 长头 `H4–7` 擦除仍偏稀疏**（注：原列为 `B21` 工程半部的 Phase-2 五大核融合提速已于 Commit `02c033c` 完整闭环，见第 3.4 节）：
+   - 尽管 `Plan A` 的 `H4–7 ReLU` 稀疏擦写联动成功救活了 `L00 (25.0%) / L10 (16.5%) / L17 (8.1%) / L30 (2.1%) / L33 (6.8%)`，但在深层核心记忆区 **`L20` 与 `L25`**，长头擦除激活率仍回落至 **`0.1% / 0.8%`**（`a_stdL = 0.0018 / 0.0108`），说明深层长记忆的擦除偏置/稀疏阈值仍有进一步抗塌缩优化空间，连同 `B20` 构成下一代 **`Iris-1C-v6`** 的核心架构攻关蓝图。
