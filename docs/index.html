@@ -1,0 +1,1659 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 6)</title>
+  <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 6), every promoted milestone and falsified hypothesis." />
+  <style>
+    :root {
+      --background: #f8fafc;
+      --foreground: #0f172a;
+      --card: #ffffff;
+      --content: #f1f5f9;
+      --border: #e2e8f0;
+      --muted-foreground: #64748b;
+      --primary: #0f172a;
+      --primary-foreground: #f8fafc;
+      --success: #059669;
+      --error: #dc2626;
+      --warning: #d97706;
+      --chart-1: #2563eb;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    html[data-theme="dark"] {
+      --background: #0b1120;
+      --foreground: #f1f5f9;
+      --card: #111827;
+      --content: #1e293b;
+      --border: #263349;
+      --muted-foreground: #94a3b8;
+      --primary: #38bdf8;
+      --primary-foreground: #082f49;
+      --success: #34d399;
+      --error: #f87171;
+      --warning: #fbbf24;
+      --chart-1: #60a5fa;
+      --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 16px 20px 28px;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.5;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    .container {
+      max-width: 1580px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+    }
+
+    /* Header */
+    .header {
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .title-block h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 750;
+      letter-spacing: -0.015em;
+    }
+
+    .title-block p {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--muted-foreground);
+    }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .nav-link, .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--foreground);
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .nav-link:hover, .btn:hover {
+      border-color: var(--primary);
+      opacity: 0.92;
+    }
+
+    .btn.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    /* KPI Banner */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+    }
+
+    .kpi-card {
+      background: var(--content);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      color: var(--muted-foreground);
+      font-weight: 600;
+    }
+
+    .kpi-val {
+      font-size: 15px;
+      font-weight: 750;
+    }
+
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--muted-foreground);
+    }
+
+    /* Filter & Legend Row */
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+    }
+
+    .filter-group, .legend-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-right: 6px;
+    }
+
+    .swatch {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 2px solid;
+    }
+
+    /* Main Grid */
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 410px;
+      gap: 14px;
+      align-items: start;
+    }
+
+    @media (max-width: 1180px) {
+      .main-grid {
+        grid-template-columns: 1fr;
+      }
+      .inspector {
+        position: static !important;
+      }
+    }
+
+    /* Tree Container */
+    .tree-panel {
+      padding: 12px;
+      min-width: 0;
+    }
+
+    .tree-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 4px 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+
+    .zoom-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .zoom-btn {
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--foreground);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .zoom-btn:hover { border-color: var(--primary); }
+
+    #svg-wrap {
+      width: 100%;
+      max-height: 780px;
+      overflow: auto;
+      cursor: grab;
+      border-radius: 8px;
+      background: color-mix(in srgb, var(--content) 45%, var(--card));
+    }
+
+    #svg-wrap.dragging { cursor: grabbing; }
+
+    #tree-svg {
+      display: block;
+      user-select: none;
+    }
+
+    .tree-node { cursor: pointer; transition: opacity 0.18s ease; }
+    .tree-node:hover rect.card-bg { stroke-width: 2.6px; filter: brightness(1.04); }
+    .tree-node.dimmed { opacity: 0.15; }
+    .tree-node.selected rect.card-bg { stroke-width: 3.2px; }
+    .tree-edge { fill: none; transition: opacity 0.18s ease, stroke-width 0.18s ease; }
+    .tree-edge.dimmed { opacity: 0.09; }
+    .tree-edge.ancestor-edge { stroke-width: 3.2px !important; opacity: 1 !important; }
+
+    /* Inspector */
+    .inspector {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      position: sticky;
+      top: 14px;
+    }
+
+    .insp-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 10px;
+      border-radius: 999px;
+      border: 1px solid;
+    }
+
+    .insp-gen {
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+
+    .insp-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+
+    .insp-metric {
+      margin-top: 4px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    .box {
+      background: var(--content);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+
+    .box-title {
+      font-weight: 700;
+      color: var(--muted-foreground);
+      margin-bottom: 6px;
+    }
+
+    .lineage {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .lineage-btn {
+      padding: 2px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--foreground);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+
+    .lineage-btn:hover { border-color: var(--primary); }
+
+    .hyp-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .hyp-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .hyp-card {
+      border-radius: 9px;
+      border: 1px solid;
+      padding: 11px 12px;
+      font-size: 12.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .hyp-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .hyp-row-label {
+      font-weight: 700;
+      color: var(--muted-foreground);
+    }
+
+    .cta-link {
+      display: block;
+      width: 100%;
+      text-align: center;
+      padding: 9px 12px;
+      border-radius: 9px;
+      background: var(--primary);
+      color: var(--primary-foreground);
+      font-size: 12.5px;
+      font-weight: 700;
+      text-decoration: none;
+      transition: opacity 0.15s ease;
+    }
+
+    .cta-link:hover { opacity: 0.9; }
+
+    .doc-url {
+      font-size: 11px;
+      color: var(--muted-foreground);
+      word-break: break-all;
+      margin-top: 4px;
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted-foreground);
+      padding: 6px 0 4px;
+    }
+
+    .footer a {
+      color: var(--foreground);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Header & Summary -->
+    <div class="panel header">
+      <div class="header-top">
+        <div class="title-block">
+          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 6 / v5</span> · 严格一块一假设）</h1>
+          <p>
+            100% 纯 Iris 原生纯对角多槽线性循环语言模型演进全记录 · 每个节点 = 1 项真实实验，点击任意节点在右侧逐条核查 <b>假设内容 / 状态 / 实测效果</b> 并直达 GitHub 实验文档
+          </p>
+        </div>
+        <div class="header-actions">
+          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
+          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/README.md" target="_blank" rel="noopener">实验总索引 (Exp 01–08) ↗</a>
+          <button id="theme-toggle" class="btn" type="button">切换深/浅色</button>
+        </div>
+      </div>
+
+      <!-- Key Metrics Strip -->
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <span class="kpi-label">0.25B 正式冠军 · Iris-1C-v4 P2 (34L)</span>
+          <span class="kpi-val mono" style="color: var(--success);">97.89 WikiText-2 PPL</span>
+          <span class="kpi-sub">领先同预算 RWKV-7 native (115.06) <b>-17.17 PPL</b> · 51.4k tok/s</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Gen 6 (v5) 57.7M 消融总冠 · S2_12 (Plan A)</span>
+          <span class="kpi-val mono" style="color: var(--success);">672.39 (-32.65 vs v4!)</span>
+          <span class="kpi-sub">Slim400 189.32 (-8.52 破 190) · 仅 +0.15M 参数</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Gen 6 (v5) 纯洁次席 · S2_15 (Plan B)</span>
+          <span class="kpi-val mono" style="color: var(--chart-1);">674.00 (-31.04 vs v4!)</span>
+          <span class="kpi-sub">4K 长程 d512/1024/2048 全场第一 · 仅 +0.13M 参数</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">推理状态显存 · 边缘侧常驻</span>
+          <span class="kpi-val mono">O(1) 恒定 ~4.5 MB (34L)</span>
+          <span class="kpi-sub">无 KV Cache 膨胀 · 严格先读后写 · 100% 纯对角无 Token-Shift</span>
+        </div>
+      </div>
+
+      <!-- Filters & Legend -->
+      <div class="controls-row">
+        <div class="filter-group">
+          <button id="btn-all" data-filter="all" class="btn active" type="button">全部实验项</button>
+          <button data-filter="promoted" class="btn" type="button">🏆 仅看晋级</button>
+          <button data-filter="eliminated" class="btn" type="button">❌ 仅看淘汰</button>
+          <button data-filter="partial" class="btn" type="button">🔬 拆件复用 / 工程 / 基线</button>
+        </div>
+        <div class="legend-group">
+          <span class="legend-item">
+            <span class="swatch" style="border-color: var(--success); background: color-mix(in srgb, var(--success) 18%, transparent);"></span>
+            <span><b>🏆 晋级</b>（假设证实）</span>
+          </span>
+          <span class="legend-item">
+            <span class="swatch" style="border-color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent);"></span>
+            <span><b>❌ 淘汰</b>（证伪 / 违背原则）</span>
+          </span>
+          <span class="legend-item">
+            <span class="swatch" style="border-color: var(--warning); background: color-mix(in srgb, var(--warning) 18%, transparent);"></span>
+            <span><b>🔬 拆件晋级</b>（机理复用）</span>
+          </span>
+          <span class="legend-item">
+            <span class="swatch" style="border-color: var(--chart-1); background: color-mix(in srgb, var(--chart-1) 16%, transparent);"></span>
+            <span><b>⚙️ 工程晋级 / 基准</b></span>
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Layout: Interactive SVG Tree + Right One-Hypothesis-Per-Card Inspector -->
+    <div class="main-grid">
+
+      <!-- Left: Scrollable, Drag-Pannable & Zoomable Genealogy Tree -->
+      <div class="panel tree-panel">
+        <div class="tree-toolbar">
+          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 6</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
+          <div class="zoom-controls">
+            <button id="zoom-out" class="zoom-btn" type="button">缩小 −</button>
+            <span id="zoom-label" class="mono">80%</span>
+            <button id="zoom-in" class="zoom-btn" type="button">放大 +</button>
+            <button id="zoom-reset" class="zoom-btn" type="button">重置</button>
+          </div>
+        </div>
+        <div id="svg-wrap">
+          <svg id="tree-svg"></svg>
+        </div>
+      </div>
+
+      <!-- Right: One-Hypothesis-Per-Card Detail Inspector -->
+      <div id="detail-panel" class="panel inspector">
+        <div class="insp-head">
+          <span id="d-status" class="pill"></span>
+          <span id="d-gen" class="insp-gen mono"></span>
+        </div>
+
+        <div>
+          <h2 id="d-title" class="insp-title"></h2>
+          <div id="d-metric" class="insp-metric mono"></div>
+        </div>
+
+        <!-- Lineage Breadcrumb -->
+        <div class="box">
+          <div class="box-title">血脉路径（从 Gen 0 追溯，可点击跳转）</div>
+          <div id="d-lineage" class="lineage mono"></div>
+        </div>
+
+        <!-- One Block = One Hypothesis Cards -->
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <div class="hyp-header">
+            <span style="font-weight:750;">本实验项检验的假设清单（一块一假设）</span>
+            <span id="d-hyp-count" class="mono" style="color:var(--muted-foreground);"></span>
+          </div>
+          <div id="d-hypotheses" class="hyp-list"></div>
+        </div>
+
+        <!-- Real Numbers Ledger -->
+        <div class="box">
+          <div class="box-title">📊 真实实验账本</div>
+          <div id="d-numbers" class="mono" style="line-height:1.6;"></div>
+        </div>
+
+        <!-- Direct GitHub Link -->
+        <div>
+          <a id="d-link" class="cta-link" href="#" target="_blank" rel="noopener">
+            跳转到 GitHub 实验详情文档 →
+          </a>
+          <div id="d-path" class="doc-url mono"></div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="footer">
+      Iris-v2 Research Archive · Hosted via GitHub Pages (<a href="https://github.com/Liu-Xiaoyan97/iris-v2" target="_blank" rel="noopener">Liu-Xiaoyan97/iris-v2</a>) · 自动随主分支同步更新
+    </div>
+  </div>
+
+  <script>
+    // Theme init (respects system preference + manual toggle)
+    (function initTheme() {
+      const saved = localStorage.getItem('iris-theme');
+      const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const theme = saved || (prefersDark ? 'dark' : 'light');
+      document.documentElement.setAttribute('data-theme', theme);
+      const btn = document.getElementById('theme-toggle');
+      const syncLabel = () => {
+        const cur = document.documentElement.getAttribute('data-theme');
+        btn.textContent = cur === 'dark' ? '☀️ 浅色模式' : '🌙 深色模式';
+      };
+      syncLabel();
+      btn.addEventListener('click', () => {
+        const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('iris-theme', next);
+        syncLabel();
+      });
+    })();
+
+    const DOC_BASE = 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/';
+    const GEN6_DOC = DOC_BASE + 'README.md';
+
+    const H = (content, status, statusLabel, effect) => ({ content, status, statusLabel, effect });
+
+    // Strictly ONE real experiment per node; each node holds structured 1-block-1-hypothesis cards
+    const TREE = {
+      id: 'gen0_sr',
+      gen: 'Gen 0 · 根节点',
+      name: 'Iris SR (decay-aligned)',
+      status: 'promoted',
+      tag: '🌱 起点晋级',
+      cardHyp: '假设：纯对角1槽+解耦双投影可稳定训练',
+      cardEff: '效果：0.25B Wiki 181.60（确立对齐基线）',
+      metric: '0.25B: 181.60 PPL · 21L · 147.23M',
+      hypotheses: [
+        H('纯对角线性扫描 + 内容/历史解耦投影（out_proj / history_proj）可稳定收敛', 'promoted', '🏆 晋级', '0.25B 稳定收敛至 WikiText 181.60，奠定 Iris 原生骨架'),
+        H('旧版原型无 ln0、FFN=5.31C 且 ctx 经卷积是否最优', 'eliminated', '❌ 证伪（暴露缺陷）', '法医审计揪出 6 项实现缺陷与 4-gram 直通捷径依赖，触发 Gen 1 重构')
+      ],
+      numbers: '21L · FFN=2720(有bias) · 无ln0 · 147.23M · seed 2027 Last20=4.2116 · Wiki=181.60',
+      docLabel: '打开 Exp 01 真实基线报告 (docs/exp-01-iris-v2-baseline.md)',
+      docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md',
+      children: [
+        {
+          id: 'gen0_sr_inc',
+          gen: 'Gen 0 · 旁支',
+          name: 'Iris SR (inclusive)',
+          status: 'eliminated',
+          tag: '❌ 淘汰',
+          cardHyp: '假设：先写后读 S_t 含当前词更好',
+          cardEff: '效果：180.19 (-1.41) 但违背先读后写铁律',
+          metric: '0.25B: 180.19 PPL · 21L · 147.23M',
+          hypotheses: [
+            H('允许历史分支直接读出写入后的 S_t（先写后读）能否提升 PPL', 'eliminated', '❌ 淘汰（违背原则）', '虽略降 -1.41 PPL（180.19 vs 181.60），但与内容直通分支重复计数当前词，违背严格先读后写第一性原理')
+          ],
+          numbers: '21L · 147.23M · seed 2027 Last20=4.2085 · Wiki=180.19',
+          docLabel: '打开 Exp 01 对照表 (docs/exp-01-iris-v2-baseline.md)',
+          docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md'
+        },
+        {
+          id: 'gen1_v2',
+          gen: 'Gen 1 · Exp 01',
+          name: 'Iris-v2 (26L · 1槽)',
+          status: 'promoted',
+          tag: '🏆 晋级',
+          cardHyp: '假设：修6坑+ln0+4C换26L+ctx绕卷积破捷径',
+          cardEff: '效果：162.68 (-18.92) · 新词反超RWKV-7!',
+          metric: '0.25B: 162.68 (-18.92) · 26L · 149.16M',
+          hypotheses: [
+            H('修复 6 项底层缺陷 + 开启 ln0 + 4C SwiGLU 换 26L + RWKV-7 初始化 + ctx 绕过卷积，能打破直通捷径并拉长记忆', 'promoted', '🏆 晋级', 'WikiText 狂降 -18.92 至 162.68（62 篇赢 61 篇），中层半衰期拉长 3.2×，首次新词 novel_all (6.084) 反超 RWKV-7 (6.120)'),
+            H('1 槽状态（全网 26.6k 维）能否撑起长程精确回想（Induction）', 'eliminated', '❌ 证伪（暴露 B1）', '生僻精确回想 ind_rare 落后 RWKV-7 9.3 倍（4.747 vs 2.515），独占总差距 77.4%')
+          ],
+          numbers: 'Commit e06890b · 26L · 16H×1槽 · 149.16M · 50.9k tok/s · Wiki=162.68 · Slim200=47.14',
+          docLabel: '打开 Exp 01 完整实验报告 (docs/exp-01-iris-v2-baseline.md)',
+          docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md',
+          children: [
+            {
+              id: 'gen2_rwkv2d',
+              gen: 'Gen 2 · 路线否决',
+              name: '路线 2：2D K-V 外积矩阵',
+              status: 'eliminated',
+              tag: '❌ 淘汰',
+              cardHyp: '假设：将1D状态升级为2D外积矩阵补回想',
+              cardEff: '效果：滑向RWKV路线，原则直接否决',
+              metric: '路线决策阶段淘汰（未走外积路线）',
+              hypotheses: [
+                H('将状态改为类似 RWKV-7/DeltaNet 的 2D 键值外积矩阵以弥补精确回想', 'eliminated', '❌ 淘汰（违背原生）', '完全倾向 RWKV 范式，违背 100% 纯 Iris 原生纯对角第一性原理，确立多槽路线 1C')
+              ],
+              numbers: '架构路线抉择 · 选定路线 1C（纯对角多槽）',
+              docLabel: '打开 Exp 01 第五节架构决策 (docs/exp-01-iris-v2-baseline.md)',
+              docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md'
+            },
+            {
+              id: 'gen2_1c',
+              gen: 'Gen 2 · Exp 02',
+              name: 'Iris-1C (64槽 Softmax)',
+              status: 'promoted',
+              tag: '🏆 路线晋级',
+              cardHyp: '假设：每头扩至64独立槽(Softmax+1-w)破B1',
+              cardEff: '效果：158.41 (-4.27) · 打通多槽但暴露B2–B5',
+              metric: '0.25B: 158.41 (-4.27) · 26L · 148.54M',
+              hypotheses: [
+                H('保持纯对角与三元组契约，将 1 槽扩成 8H×64 槽（容量 32×）可打开精确回想', 'promoted', '🏆 路线晋级', '端到端打通 64 槽，WikiText 降至 158.41 (-4.27)'),
+                H('全正 Softmax 路由 + (1-w) 覆写 + 共享卷积 + 硬 RMSNorm 可直接高效寻址', 'eliminated', '❌ 证伪（暴露 B2–B5）', '产生槽余弦 0.85 糊柜（秩仅 2.0/64）、(1-w) 腰斩长记 60%、空槽噪放 40×、MQAR 死锁 0.3%')
+              ],
+              numbers: 'Commit 52911d1 · 26L · 8H×64槽 · 148.54M · Wiki=158.41 · Slim=58.71',
+              docLabel: '打开 Exp 02 完整诊断报告 (docs/exp-02-iris-1c-multislot.md)',
+              docUrl: DOC_BASE + 'exp-02-iris-1c-multislot.md',
+              children: [
+                {
+                  id: 'gen3_1bw2',
+                  gen: 'Gen 3 · Exp 03 消融',
+                  name: '1-βw² 覆写项变体',
+                  status: 'eliminated',
+                  tag: '❌ 淘汰',
+                  cardHyp: '假设：球面L2下保留1-βw²可助覆写',
+                  cardEff: '效果：截断长记忆，弱于纯逐槽衰减',
+                  metric: 'Exp 03 控制消融淘汰',
+                  hypotheses: [
+                    H('在带符号球面 L2 寻址下加入 1-βw² 衰减耦合项能改善覆写', 'eliminated', '❌ 淘汰（假设证伪）', '在受控对比中仍截断长程记忆半衰期，整体弱于无耦合的纯逐槽衰减')
+                  ],
+                  numbers: 'Exp 03 机理消融 · 败于纯逐槽衰减',
+                  docLabel: '打开 Exp 03 消融与诊断 (docs/exp-03-iris-1c-v2-decoupled.md)',
+                  docUrl: DOC_BASE + 'exp-03-iris-1c-v2-decoupled.md'
+                },
+                {
+                  id: 'gen3_rglru',
+                  gen: 'Gen 3 · Exp 03 消融',
+                  name: 'RG-LRU 门控变体',
+                  status: 'eliminated',
+                  tag: '❌ 淘汰',
+                  cardHyp: '假设：用RG-LRU式输入缩放替代独立写入',
+                  cardEff: '效果：受控消融弱于纯多槽球面L2',
+                  metric: 'Exp 03 控制消融淘汰',
+                  hypotheses: [
+                    H('采用 RG-LRU 风格的输入/衰减耦合归一化能改善多槽回忆', 'eliminated', '❌ 淘汰（假设证伪）', '受控实验表现逊于 Iris-1C-v2 纯衰减 + 球面 L2 寻址')
+                  ],
+                  numbers: 'Exp 03 控制消融 · 已排除',
+                  docLabel: '打开 Exp 03 消融与诊断 (docs/exp-03-iris-1c-v2-decoupled.md)',
+                  docUrl: DOC_BASE + 'exp-03-iris-1c-v2-decoupled.md'
+                },
+                {
+                  id: 'gen3_1cv2',
+                  gen: 'Gen 3 · Exp 03',
+                  name: 'Iris-1C-v2 (双卷积+球面L2)',
+                  status: 'promoted',
+                  tag: '🏆 晋级',
+                  cardHyp: '假设：双卷积+带符号L2+纯衰减+SoftRMS治B2–B5',
+                  cardEff: '效果：125.12 (-33.29!) · 回想追平RWKV-7!',
+                  metric: '0.25B: 125.12 (-33.29!) · 26L · 148.59M',
+                  hypotheses: [
+                    H('解耦写/读卷积 + 带符号软单位球 L2 + 移除 (1-w) 改纯衰减 + Soft-RMSNorm(0.25) + Ww=Wr + 分块 gate_muon 可彻底解锁 64 槽', 'promoted', '🏆 晋级', '史上最大单代跃升：WikiText 狂降 -33.29 至 125.12，ind_exact (2.032) 正面追平 RWKV-7 (2.029)，中层秩升至 6.92'),
+                    H('软单位球隐式模长 + 标量 r_str 能否区分停用词与实词', 'eliminated', '❌ 证伪（暴露 B6–B8）', '写模长锁死 0.64 致停用词满写，深层 L25 塌缩为秩-1 直流墙，标量 r_str 反帮倒忙')
+                  ],
+                  numbers: 'Commit 15fec1c · 26L · 148.59M · Wiki=125.12 · Slim=46.87 · S_erank=6.92',
+                  docLabel: '打开 Exp 03 完整实验报告 (docs/exp-03-iris-1c-v2-decoupled.md)',
+                  docUrl: DOC_BASE + 'exp-03-iris-1c-v2-decoupled.md',
+                  children: [
+                    {
+                      id: 'gen3_chunk',
+                      gen: 'Gen 3.5 · Exp 04',
+                      name: 'Chunkwise Triton 分块扫描',
+                      status: 'eng',
+                      tag: '⚙️ 工程晋级',
+                      cardHyp: '假设：BT=64分块矩阵乘可打通1.75TB带宽墙',
+                      cardEff: '效果：A800提速1.23× · V100扫描1.87×',
+                      metric: 'Commit 8421146 · bit-exact 0.0',
+                      hypotheses: [
+                        H('用 BT=64/BS=16 全负指数 Chunkwise 分块矩阵乘替代串行 HBM 状态回放，能在零精度损下大幅提速', 'eng', '⚙️ 工程晋级', 'A800 提速 1.23× (43.5k tok/s, -1.52G)，V100 单层扫描提速 1.87×，双机 bit-exact 通关')
+                      ],
+                      numbers: 'Commit 8421146 · A800 43.5k tok/s · V100 扫描 1.87×',
+                      docLabel: '打开 Exp 04 分块内核报告 (docs/exp-04-chunkwise-triton-sm70-sm80.md)',
+                      docUrl: DOC_BASE + 'exp-04-chunkwise-triton-sm70-sm80.md'
+                    },
+                    {
+                      id: 'gen4_v3p1',
+                      gen: 'Gen 4 · Exp 05 方案1',
+                      name: 'Iris-1C-v3 P1 (26L/4C)',
+                      status: 'promoted',
+                      tag: '🥈 并行晋级',
+                      cardHyp: '假设：不加层深，纯升级Mixer v3即可超RWKV-7',
+                      cardEff: '效果：106.64 (-18.48) · 首超RWKV-7 -8.42!',
+                      metric: '0.25B: 106.64 · 26L · 147.84M',
+                      hypotheses: [
+                        H('保持 26L/4C 不变，仅引入零均值 L2 + 独立写强 β + out_gate(128) + decay_lora(64) + 写端 value_first(32) 即可正面反超 RWKV-7', 'promoted', '🥈 并行晋级', 'WikiText 狂降 -18.48 至 106.64，正面甩开 RWKV-7 (115.06) 达 -8.42 PPL，保留 26L 高速支线')
+                      ],
+                      numbers: 'Commit 6d91fd2 · 26L · 147.84M · Wiki=106.64 · Slim=41.16 · 35.3k tok/s',
+                      docLabel: '打开 Exp 05 双方案报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
+                      docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md'
+                    },
+                    {
+                      id: 'gen4_v3p2',
+                      gen: 'Gen 4 · Exp 05 方案2',
+                      name: 'Iris-1C-v3 P2 (34L/8÷3C)',
+                      status: 'promoted',
+                      tag: '🏆 晋级冠军',
+                      cardHyp: '假设：Mixer v3 + 34L深化进一步放大容量优势',
+                      cardEff: '效果：105.16 (-19.96) · 甩开RWKV-7 -9.90!',
+                      metric: '0.25B: 105.16 · 34L · 148.66M',
+                      hypotheses: [
+                        H('在 Mixer v3 基础上将 FFN 4C→8/3C 换取 26L→34L 深化，能进一步压缩生词与长程回想误差', 'promoted', '🏆 晋级冠军', 'WikiText 达 105.16（领先 RWKV-7 -9.90），β 自发学会 rare/stop=2.18×，深层 S_erank 飙至 9.61'),
+                        H('同头内均匀铺开 1..512 时间尺度 + 纯 Sigmoid 衰减是否无瓶颈', 'eliminated', '❌ 证伪（暴露 B11–B15）', 'Suite A–D 揭露单头 220× 槽能量悬崖（oct7 占 85.3%）、长程槽梯度压扁 70×、浅层 FFN 过剩')
+                      ],
+                      numbers: 'Commit 6d91fd2 · 34L · 148.66M · Wiki=105.16 · Slim=40.75 · 29.9k tok/s',
+                      docLabel: '打开 Exp 05 完整报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
+                      docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md',
+                      children: [
+                        {
+                          id: 'gen4_sram',
+                          gen: 'Gen 4.5 · Exp 06',
+                          name: '5核SRAM + 6融合核 + Batched Muon',
+                          status: 'eng',
+                          tag: '⚙️ 工程晋级',
+                          cardHyp: '假设：A/dA驻留片上SRAM+批量Muon可提速70%',
+                          cardEff: '效果：34L 52.1k (+74%) · 显存降11.3 GiB!',
+                          metric: 'Commit 5a6801c · 0 spills · 5.7e-6 误差',
+                          hypotheses: [
+                            H('将 16 核合并为 5 个零溢出片上 SRAM 核 + 6 个确定性融合 Triton 核 + Batched Muon，可实现零损大幅提速降显存', 'eng', '⚙️ 工程晋级', '26L 提至 60.9k (-9.7G)、34L 提至 52.1k (-11.3G)，优化器核数 -97.9%，老点复测 105.162057 完全一致')
+                          ],
+                          numbers: 'Commit 5a6801c · 26L 60.9k / 34L 52.1k · 0 spills · 0.0 续训误差',
+                          docLabel: '打开 Exp 06 全栈核融合报告 (docs/exp-06-a800-sram-fusion-batched-muon.md)',
+                          docUrl: DOC_BASE + 'exp-06-a800-sram-fusion-batched-muon.md'
+                        },
+                        {
+                          id: 'gen5_v6',
+                          gen: 'Gen 5 · Exp 07 S1',
+                          name: 'V6_merge_out_proj',
+                          status: 'eliminated',
+                          tag: '❌ 淘汰',
+                          cardHyp: '假设：合并out_proj与history_proj可省参数',
+                          cardEff: '效果：+90.6 PPL 惨败！铁证必须解耦',
+                          metric: '57.7M: +90.6 PPL',
+                          hypotheses: [
+                            H('将内容出口 out_proj 与历史出口 history_proj 合并为一个投影矩阵以节省 8.9M 参数', 'eliminated', '❌ 淘汰（严重证伪）', '直接惨败 +90.6 PPL！从反面铁证“内容与历史双投影解耦”是 Iris 不可动摇的核心原理')
+                          ],
+                          numbers: 'Exp 07 Stage 1 · +90.6 PPL vs v3',
+                          docLabel: '打开 Exp 07 消融全表 (docs/exp-07-iris-1c-v4-ablations-and-survey.md)',
+                          docUrl: DOC_BASE + 'exp-07-iris-1c-v4-ablations-and-survey.md'
+                        },
+                        {
+                          id: 'gen5_v3',
+                          gen: 'Gen 5 · Exp 07 S1',
+                          name: 'V3_raw_log_decay',
+                          status: 'eliminated',
+                          tag: '❌ 淘汰',
+                          cardHyp: '假设：改用原始对数衰减公式可解长程梯度压扁',
+                          cardEff: '效果：+0.7 PPL 退步（治标不治本）',
+                          metric: '57.7M: +0.7 PPL',
+                          hypotheses: [
+                            H('不改槽时间尺度分布，仅将 sigmoid 衰减替换为 raw log-decay 即可解除 B12 梯度压扁', 'eliminated', '❌ 淘汰（假设证伪）', '整体掉点 +0.7 PPL，证实必须靠显式纯对角擦除而非换激活函数')
+                          ],
+                          numbers: 'Exp 07 Stage 1 · +0.7 PPL vs v3',
+                          docLabel: '打开 Exp 07 消融全表 (docs/exp-07-iris-1c-v4-ablations-and-survey.md)',
+                          docUrl: DOC_BASE + 'exp-07-iris-1c-v4-ablations-and-survey.md'
+                        },
+                        {
+                          id: 'gen5_v5',
+                          gen: 'Gen 5 · Exp 07 S1',
+                          name: 'V5_slot_bias_4band_beta',
+                          status: 'eliminated',
+                          tag: '❌ 淘汰',
+                          cardHyp: '假设：静态槽偏置+4段β可消B14各向异性',
+                          cardEff: '效果：+1.9 PPL 且 w_bias 不降反升',
+                          metric: '57.7M: +1.9 PPL',
+                          hypotheses: [
+                            H('在 kernel_proj 加静态槽偏置并分段调制 β 即可消除跨 token 静态偏置 B14', 'eliminated', '❌ 淘汰（假设证伪）', '整体退步 +1.9 PPL 且 w_bias 不降反升，直接淘汰')
+                          ],
+                          numbers: 'Exp 07 Stage 1 · +1.9 PPL vs v3',
+                          docLabel: '打开 Exp 07 消融全表 (docs/exp-07-iris-1c-v4-ablations-and-survey.md)',
+                          docUrl: DOC_BASE + 'exp-07-iris-1c-v4-ablations-and-survey.md'
+                        },
+                        {
+                          id: 'gen5_v2',
+                          gen: 'Gen 5 · Exp 07 S1',
+                          name: 'V2_read_var_norm',
+                          status: 'eliminated',
+                          tag: '❌ 淘汰',
+                          cardHyp: '假设：读端方差归一化可平衡220×槽能量悬崖',
+                          cardEff: '效果：收益仅为0参V1的1/5，淘汰',
+                          metric: '57.7M: 弱于 V1 5 倍',
+                          hypotheses: [
+                            H('在读出端做后验方差归一化来压平单头内 220× 的槽能量悬崖 B11', 'eliminated', '❌ 淘汰（被 V1 碾压）', '收益仅为 0 参数 V1（按头分层窄带 -43.2 PPL）的 1/5，证实先验分层治本远胜后验归一化')
+                          ],
+                          numbers: 'Exp 07 Stage 1 · 远弱于 V1 (-43.2 PPL)',
+                          docLabel: '打开 Exp 07 消融全表 (docs/exp-07-iris-1c-v4-ablations-and-survey.md)',
+                          docUrl: DOC_BASE + 'exp-07-iris-1c-v4-ablations-and-survey.md'
+                        },
+                        {
+                          id: 'gen5_s23',
+                          gen: 'Gen 5 · Exp 07 S2',
+                          name: 'S2_3 (K=2 + RWKV shift)',
+                          status: 'eliminated',
+                          tag: '❌ 永久淘汰',
+                          cardHyp: '假设：借用RWKV 1-step token-shift能解K=4撕裂',
+                          cardEff: '效果：730.92 败于纯Iris S2_1 (728.98)',
+                          metric: '57.7M: 730.92 vs 728.98',
+                          hypotheses: [
+                            H('引入 RWKV 风格 1-step token-shift 配 K=2 卷积能否击败纯 Iris K=4', 'eliminated', '❌ 永久淘汰（证伪）', '实测 730.92 正面败给纯 Iris S2_1 (728.98)，性能与原生原则双淘汰，永久封杀 token-shift')
+                          ],
+                          numbers: 'Exp 07 Stage 2 · S2_3 730.92 vs S2_1 728.98',
+                          docLabel: '打开 Exp 07 Stage 2 对比 (docs/exp-07-iris-1c-v4-ablations-and-survey.md)',
+                          docUrl: DOC_BASE + 'exp-07-iris-1c-v4-ablations-and-survey.md'
+                        },
+                        {
+                          id: 'gen5_b1',
+                          gen: 'Gen 5 · Exp 07 Plan B',
+                          name: 'B1_content_gate',
+                          status: 'eliminated',
+                          tag: '❌ 淘汰',
+                          cardHyp: '假设：给内容分支out_proj加动态sigmoid门有益',
+                          cardEff: '效果：+1.99 PPL，门控锁死0.83±0.026',
+                          metric: '57.7M: +1.99 PPL',
+                          hypotheses: [
+                            H('给当前内容支路 out_proj(silu(ctx)) 增加动态 sigmoid 门控可抑制内容与历史冲突', 'eliminated', '❌ 淘汰（假设证伪）', '掉点 +1.99 PPL，且学出的门控锁死在 0.83±0.026 毫无选择性')
+                          ],
+                          numbers: 'Exp 07 Plan B · B1 (+1.99) vs B2 (706.27, -84.3 vs v3)',
+                          docLabel: '打开 Exp 07 Plan B 结论 (docs/exp-07-iris-1c-v4-ablations-and-survey.md)',
+                          docUrl: DOC_BASE + 'exp-07-iris-1c-v4-ablations-and-survey.md'
+                        },
+                        {
+                          id: 'gen5_v4p1',
+                          gen: 'Gen 5 · Exp 08 方案1',
+                          name: 'Iris-1C-v4 P1 (26L 渐变)',
+                          status: 'promoted',
+                          tag: '🥈 并行晋级',
+                          cardHyp: '假设：v4三件套在26L高速架构上也能破百',
+                          cardEff: '效果：99.13 (72m) · 寻针84%/81%反杀34L!',
+                          metric: '0.25B: 99.13 (-7.51) · 26L · 147.91M',
+                          hypotheses: [
+                            H('头分层 1..2048 + 融合纯对角槽擦除 + 等参渐变 FFN 在 26L/4C 上可同步打穿 100 PPL 并大幅提速', 'promoted', '🥈 并行晋级', '72.0 min (+64.2%) 跑出 99.13 / Slim 38.49，8-Key 寻针 (84%/81%/22%) 与真实覆写 (87.30%) 反杀 34L 与 RWKV-7')
+                          ],
+                          numbers: 'Commit b44a167 · 26L [1408..2688] · 147.91M · mb=44 · 58.0k tok/s · Slim=38.49',
+                          docLabel: '打开 Exp 08 破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
+                          docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md'
+                        },
+                        {
+                          id: 'gen5_v4p2',
+                          gen: 'Gen 5 · Exp 08 方案2',
+                          name: 'Iris-1C-v4 P2 (34L 渐变)',
+                          status: 'promoted',
+                          tag: '🏆 晋级冠军',
+                          cardHyp: '假设：v4三件套在34L深化上全面击穿百点',
+                          cardEff: '效果：97.89 (-17.17 vs RWKV!) · 提速+72%',
+                          metric: '0.25B: 97.89 (-7.27) · 34L · 148.76M',
+                          hypotheses: [
+                            H('按头窄带 1..2048 (V1) + 融合纯对角槽擦除 (S2_4) + 等参渐变 FFN & vg64/og96 (B2) 协同落地 0.25B，可闭环 B11/B12/B15', 'promoted', '🏆 晋级冠军', '81.1 min (+72.1%, 68.55G) 跑出 97.89 / Slim 38.17，甩开 RWKV-7 -17.17 PPL，全部常规桶全胜'),
+                            H('v4 破百后是否已无深层结构瓶颈', 'eliminated', '❌ 证伪（五层深挖）', '五层法医深挖揪出相干直流杂波 1.9–3.1×、out_gate 盲视 (corr≈0)、冲突旧值 3.1× 与 K=4 卷积撕裂')
+                          ],
+                          numbers: 'Commit b44a167 · 34L [896..1792] · 148.76M · mb=40 · 51.4k tok/s · Slim=38.17',
+                          docLabel: '打开 Exp 08 完整破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
+                          docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md',
+                          children: [
+                            {
+                              id: 'gen6_v50',
+                              gen: 'Gen 6 · 基线',
+                              name: 'V5_0_v4_base (12L基线)',
+                              status: 'eng',
+                              tag: '📏 对照基线',
+                              cardHyp: '基准：12L 57.7M 严格控变量 v4 对照',
+                              cardEff: '基线：Wiki 705.04 / Slim400 197.84',
+                              metric: '57.7M: 705.04 / 197.84 · 69.11M',
+                              hypotheses: [
+                                H('建立严格同种子、同数据序、同 Muon 的 12L v4 原生对照基线', 'eng', '📏 对照基线', 'Wiki=705.04 · Slim400=197.84 · ind_rare=6.663 · ow=72.77% · 106.7k tok/s')
+                              ],
+                              numbers: '12L · 69.11M · 106.7k tok/s · Wiki=705.04 · Slim400=197.84 · L6_er=69.2',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC
+                            },
+                            {
+                              id: 'gen6_v52',
+                              gen: 'Gen 6 · Stage 1',
+                              name: 'V5_2_bipolar_128slots',
+                              status: 'eliminated',
+                              tag: '❌ 淘汰',
+                              cardHyp: '假设：零参正负双极拆槽64→128破容量墙',
+                              cardEff: '效果：717.82 (+12.8) · 伤novel且速度腰斩',
+                              metric: '57.7M: 717.82 / 201.54 · 69.12M',
+                              hypotheses: [
+                                H('用零参居中双极拆槽 [ReLU(z), ReLU(-z)] 将槽数翻倍至 128，可在不增参下全面降低 PPL', 'eliminated', '❌ 淘汰（整包证伪）', '虽让 ind_rare 降 -0.052 (6.612) 且 L6 秩升至 75.6，但伤及短头 novel (+0.030) 且吞吐腰斩 (57.3k)，总分 +12.78 PPL')
+                              ],
+                              numbers: '69.12M · 57.3k tok/s · Wiki=717.82 · ind_rare=6.6117 · novel=7.5889',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC
+                            },
+                            {
+                              id: 'gen6_v55b',
+                              gen: 'Gen 6 · Stage 1',
+                              name: 'V5_5b_reallocate_taper45',
+                              status: 'eliminated',
+                              tag: '❌ 淘汰',
+                              cardHyp: '假设：砍死decay_lora=0换vg96+og128+taper0.45',
+                              cardEff: '效果：707.59 (+2.55) · 证伪不可砍decay=0',
+                              metric: '57.7M: 707.59 / 199.06 · 69.08M',
+                              hypotheses: [
+                                H('完训静态冻结 decay_lora 仅差 +0.005，训练期直接砍成 0 并把参数重投 vg96/og128/taper0.45 会更好更快', 'eliminated', '❌ 淘汰（假设证伪）', '吞吐略升至 108.3k，但 Wiki 退步 +2.55 (707.59)、Slim 退步 +1.22，证实 decay_lora 是训练期必需梯度脚手架')
+                              ],
+                              numbers: '69.08M · 108.3k tok/s · Wiki=707.59 · Slim400=199.06',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC
+                            },
+                            {
+                              id: 'gen6_v51',
+                              gen: 'Gen 6 · Stage 1',
+                              name: 'V5_1_zero_dc_readout',
+                              status: 'partial',
+                              tag: '🔬 拆件晋级',
+                              cardHyp: '假设：全8头1槽对消+Soft-LN+bias斩相干杂波',
+                              cardEff: '效果：总715.83(❌)，但novel_top100 -0.044→S2_4!',
+                              metric: '57.7M: 715.83 · novel_top100 4.239 (-0.044!)',
+                              hypotheses: [
+                                H('使用 Soft-LayerNorm + 全 8 头 1 槽直流对消可全面提升所有桶', 'eliminated', '❌ 整包淘汰', '误伤长头精确回忆 ind_rare (+0.178)，总分退步至 715.83'),
+                                H('1 槽先读后写直流对消在短中程语法头上能显著清除相干背景杂波', 'partial', '🔬 拆件晋级 → S2_4', '把 novel_top100 狂降 -0.0444、L6 有效秩 69.2→73.8，拆去 Soft-LN 与长头后直接催生 S2_4/S2_15 超级核弹')
+                              ],
+                              numbers: '69.17M · Wiki=715.83 · novel_top100=4.2394 (-0.044) · ind_rare=6.8410',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC
+                            },
+                            {
+                              id: 'gen6_v53a',
+                              gen: 'Gen 6 · Stage 1',
+                              name: 'V5_3a_no_decay_sparse_erase',
+                              status: 'partial',
+                              tag: '🔬 拆件晋级',
+                              cardHyp: '假设：砍decay=0 + 稀疏槽擦除 + 护H6/H7重置',
+                              cardEff: '效果：总711.38(❌)，但4K d2048 5.798全场第一!',
+                              metric: '57.7M: 711.38 · d2048 5.798 (#1)',
+                              hypotheses: [
+                                H('用稀疏槽擦除 + 边界重置完全替代 decay_lora=0 可减参提分', 'eliminated', '❌ 整包淘汰', '砍 decay=0 与短头稀疏化拖累 novel (+0.016)，总分 711.38'),
+                                H('稀疏槽擦除 ReLU(64w²-1.5) 减少 80% 无关槽泄血，能强力提升超长程与覆写', 'partial', '🔬 拆件晋级 → S2_7', '拿下 Stage 1 最强 4K d2048 (5.7977)、最强 ow_margin (2.652) 与更高 L6/L11 秩 (74.8/43.2)')
+                              ],
+                              numbers: '68.38M (-0.73M) · Wiki=711.38 · d2048=5.7977 · ow_margin=2.652',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC
+                            },
+                            {
+                              id: 'gen6_v53b',
+                              gen: 'Gen 6 · Stage 1',
+                              name: 'V5_3b_coupled_erase_write',
+                              status: 'partial',
+                              tag: '🔬 拆件晋级',
+                              cardHyp: '假设：softplus擦除+擦写联动治Stale/Sig=3.1×',
+                              cardEff: '效果：总723.34(❌)，但ow_acc 73.19%第一→S2_3',
+                              metric: '57.7M: 723.34 · ow_acc 73.19% (#1)',
+                              hypotheses: [
+                                H('把 ReLU 擦除换成平滑 softplus 可唤醒内容词擦除', 'eliminated', '❌ 证伪（无零死区泄血）', 'softplus 永不为零导致每步 ~0.20 背景泄血，总分崩至 723.34'),
+                                H('按擦除比例 (1-e^{-e}) 联动回补新值写入可解决冲突旧值压新值', 'partial', '🔬 拆件晋级 → S2_3/S3_1', '真实覆写冲上 Stage 1 第一 (73.19%)、L11 秩飙至 45.7；改回精确零死区 ReLU 后在 S2_12/S3_1 大爆发')
+                              ],
+                              numbers: '69.11M · Wiki=723.34 · ow_acc=73.19% (#1) · L11_er=45.7',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC
+                            },
+                            {
+                              id: 'gen6_v55a',
+                              gen: 'Gen 6 · Stage 1 二号冠',
+                              name: 'V5_5a_bandsplit_conv',
+                              status: 'promoted',
+                              tag: '🏆 晋级',
+                              cardHyp: '假设：纯Iris分频卷积(H0-3:K4/H4-7:K2)消撕裂',
+                              cardEff: '效果：702.07 (-2.97) · 全分桶零妥协全胜!',
+                              metric: '57.7M: 702.07 (-2.97) / 196.73 (-1.11)',
+                              hypotheses: [
+                                H('不借 RWKV token-shift，仅按头分频：短语法头 H0–3 用 K=4、长联想头 H4–7 用锐利 K=2，可同时提升新词与联想', 'promoted', '🏆 晋级（全胜）', '仅 +0.03M 参数，Wiki -2.97 (702.07)、Slim -1.11 (196.73)，novel/fuzzy/ind/ow/4K 全线同步变好')
+                              ],
+                              numbers: '69.14M (+0.03M) · Wiki=702.07 · Slim400=196.73 · ow=73.02%',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC
+                            },
+                            {
+                              id: 'gen6_v54',
+                              gen: 'Gen 6 · Stage 1 头号冠',
+                              name: 'V5_4_state_aware_outgate',
+                              status: 'promoted',
+                              tag: '🏆 头号晋级',
+                              cardHyp: '假设：喂命中能量+分组态特征进out_gate治盲门',
+                              cardEff: '效果：698.41 (-6.63!) / Slim -1.80 全横扫!',
+                              metric: '57.7M: 698.41 (-6.63!) / 196.04 (-1.80!)',
+                              hypotheses: [
+                                H('将每头原始命中能量 log(1+rms) 与按头分组态特征 8×(64→12) 喂入历史 out_gate(96)，让门控看见 Cache-HIT vs MISS', 'promoted', '🏆 头号晋级', '仅 +0.09M 参数，Wiki 狂降 -6.63 (698.41)、Slim 降 -1.80 (196.04)，全分桶/覆写/4K 零妥协横扫')
+                              ],
+                              numbers: '69.20M (+0.09M) · 96.9k tok/s · Wiki=698.41 · Slim400=196.04 · ow=73.05%',
+                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docUrl: GEN6_DOC,
+                              children: [
+                                {
+                                  id: 'gen6_s22',
+                                  gen: 'Gen 6 · Stage 2',
+                                  name: 'S2_2 (d16 + 跨头门512→96)',
+                                  status: 'eliminated',
+                                  tag: '❌ 淘汰',
+                                  cardHyp: '假设：decay降16换跨头稠密状态门512→96更强',
+                                  cardEff: '效果：705.27 (+6.86 vs V5_4) · 增益全丢!',
+                                  metric: '57.7M: 705.27 / 198.80 · 69.12M',
+                                  hypotheses: [
+                                    H('将 decay_lora 降秩 64→16 省出 0.59M，换取全跨头稠密 state_gate_down (512→96) 协调 8 头门控', 'eliminated', '❌ 淘汰（彻底证伪）', '直接吐回全部 -6.86 PPL 收益退回基线 705.27！双铁律锁死：decay 必保 64 + 状态门必保按头分组')
+                                  ],
+                                  numbers: '69.12M · Wiki=705.27 · Slim400=198.80',
+                                  docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                  docUrl: GEN6_DOC
+                                },
+                                {
+                                  id: 'gen6_s26',
+                                  gen: 'Gen 6 · Stage 2',
+                                  name: 'S2_6 (S2_2 + 分频卷积)',
+                                  status: 'eliminated',
+                                  tag: '❌ 淘汰',
+                                  cardHyp: '假设：S2_2叠加分频卷积可挽回d16损失',
+                                  cardEff: '效果：703.95 (远逊S2_1 695.17)',
+                                  metric: '57.7M: 703.95 / 198.03 · 69.15M',
+                                  hypotheses: [
+                                    H('在 d16 + 跨头门控上叠加 V5_5a 分频卷积能否追上分组门', 'eliminated', '❌ 淘汰（再次证伪）', '仅得 703.95，落后保留 decay=64 + 分组门的 S2_1 (695.17) 达 +8.78 PPL')
+                                  ],
+                                  numbers: '69.15M · Wiki=703.95 · Slim400=198.03',
+                                  docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                  docUrl: GEN6_DOC
+                                },
+                                {
+                                  id: 'gen6_s21',
+                                  gen: 'Gen 6 · Stage 2 底座',
+                                  name: 'S2_1 (V5_4 + V5_5a)',
+                                  status: 'promoted',
+                                  tag: '🏆 晋级底座',
+                                  cardHyp: '假设：V5_4分组状态门与V5_5a分频卷积正交叠加',
+                                  cardEff: '效果：695.17 (-9.87!) · 超线性协同!',
+                                  metric: '57.7M: 695.17 (-9.87) / 195.12 (-2.72)',
+                                  hypotheses: [
+                                    H('将 Stage 1 两位全胜冠军（V5_4 -6.63 与 V5_5a -2.97）叠加可实现线性以上正增益', 'promoted', '🏆 晋级底座', '实测狂降 -9.87 PPL（超过 -6.63 + -2.97 = -9.60 呈超线性协同！），仅 +0.11M 参数')
+                                  ],
+                                  numbers: '69.22M · Wiki=695.17 · Slim400=195.12 · novel=7.5522 · 4K d1024=5.641',
+                                  docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                  docUrl: GEN6_DOC,
+                                  children: [
+                                    {
+                                      id: 'gen6_s25',
+                                      gen: 'Gen 6 · Stage 2',
+                                      name: 'S2_5 (仅H4-7双极128槽)',
+                                      status: 'eliminated',
+                                      tag: '❌ 淘汰',
+                                      cardHyp: '假设：只对长头H4-7用双极128槽可避伤novel',
+                                      cardEff: '效果：706.07 (+10.9 vs S2_1) 且降速',
+                                      metric: '57.7M: 706.07 / 198.78 · 57.6k',
+                                      hypotheses: [
+                                        H('将 V5_2 的零参双极 128 槽限定在长头 H4–7，可兼得 ind_rare 与 novel', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 反而恶化至 706.07 (+10.90 vs S2_1) 且速度跌至 57.6k，正式淘汰双极拆槽路线')
+                                      ],
+                                      numbers: '69.23M · 57.6k tok/s · Wiki=706.07 · Slim400=198.78',
+                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docUrl: GEN6_DOC
+                                    },
+                                    {
+                                      id: 'gen6_s211',
+                                      gen: 'Gen 6 · Stage 2',
+                                      name: 'S2_11 (全8头1槽对消+bias)',
+                                      status: 'eliminated',
+                                      tag: '❌ 淘汰',
+                                      cardHyp: '假设：撤Soft-LN后全8头挂1槽会比短头更强',
+                                      cardEff: '效果：706.24 (+26.3 vs S2_4!) · 毁长头!',
+                                      metric: '57.7M: 706.24 · ind_rare 6.797 (+0.20)',
+                                      hypotheses: [
+                                        H('保留 Soft-RMSNorm 的前提下，把 1 槽对消从 H0–3 扩到全 8 头 H0–7 能继续压低 PPL', 'eliminated', '❌ 淘汰（重磅证伪）', 'Wiki 暴跌至 706.24（比 S2_4 差 +26.32），长头 H4–7 走 1 槽懒惰捷径致 ind_rare 崩坏 +0.200！')
+                                      ],
+                                      numbers: '69.28M · Wiki=706.24 · ind_rare=6.7966 · L6_er=62.2',
+                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docUrl: GEN6_DOC
+                                    },
+                                    {
+                                      id: 'gen6_s214',
+                                      gen: 'Gen 6 · Stage 2',
+                                      name: 'S2_14 (全8头1槽去bias)',
+                                      status: 'eliminated',
+                                      tag: '❌ 早停淘汰',
+                                      cardHyp: '假设：去掉r/w_bias后全8头1槽能否翻盘',
+                                      cardEff: '效果：110步5.748与S2_11一致掉队，早停',
+                                      metric: '110步 last10=5.7481 (vs S2_15 5.7336)',
+                                      hypotheses: [
+                                        H('去掉 r/w_bias 后全 8 头 1 槽能否摆脱 S2_11 的长头捷径崩坏', 'eliminated', '❌ 早停淘汰', '110 步 last10=5.7481 与 S2_11 (5.7480) 如出一辙，落后 S2_15 +0.015，立即止损腾卡')
+                                      ],
+                                      numbers: '69.27M · 110/220 步早停 (5.7481 vs S2_15 5.7336)',
+                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docUrl: GEN6_DOC
+                                    },
+                                    {
+                                      id: 'gen6_s23',
+                                      gen: 'Gen 6 · Stage 2',
+                                      name: 'S2_3 (全8头ReLU稀疏擦写)',
+                                      status: 'partial',
+                                      tag: '🔬 机制晋级',
+                                      cardHyp: '假设：改用精确零死区ReLU修复V5_3b泄血',
+                                      cardEff: '效果：696.10 · ind_rare 6.591 / ow 73.23%!',
+                                      metric: '57.7M: 696.10 (-8.94) · ow 73.23%',
+                                      hypotheses: [
+                                        H('把 V5_3b 的 softplus 改回精确零死区 ReLU 稀疏擦写联动，可消除泄血并保留覆写优势', 'partial', '🔬 机制晋级 → S2_8', '从 723.34 暴涨 -27.2 PPL 至 696.10，ind_rare 6.591 / ow 73.23% 破纪录；仅短头 novel 略增 +0.008 → 进化为只放长头的 S2_8')
+                                      ],
+                                      numbers: '69.22M · Wiki=696.10 · ind_rare=6.5911 · ow=73.23% (2.684) · L6_er=74.0',
+                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docUrl: GEN6_DOC
+                                    },
+                                    {
+                                      id: 'gen6_s27',
+                                      gen: 'Gen 6 · Stage 2',
+                                      name: 'S2_7 (H4-7稀疏擦+限幅重置)',
+                                      status: 'eliminated',
+                                      tag: '❌ 淘汰(逊S2_8)',
+                                      cardHyp: '假设：保留decay64+长头稀疏擦配边界重置',
+                                      cardEff: '效果：697.06 (逊于S2_8 695.69)',
+                                      metric: '57.7M: 697.06 / 195.13 · 69.24M',
+                                      hypotheses: [
+                                        H('保留 decay=64，仅对长头 H4–7 加 V5_3a 稀疏擦除 + 独立边界重置投影', 'eliminated', '❌ 淘汰（被 S2_8 取代）', '虽跑出 697.06 / L6 秩 76.2，但无擦写联动，被更简洁且更强的 S2_8 (695.69) 取代')
+                                      ],
+                                      numbers: '69.24M · Wiki=697.06 · Slim400=195.13 · ow=73.14%',
+                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docUrl: GEN6_DOC
+                                    },
+                                    {
+                                      id: 'gen6_s28',
+                                      gen: 'Gen 6 · Stage 2',
+                                      name: 'S2_8 (仅H4-7 ReLU稀疏擦写)',
+                                      status: 'promoted',
+                                      tag: '✅ 中继晋级',
+                                      cardHyp: '假设：仅长头H4-7做ReLU稀疏擦写保novel',
+                                      cardEff: '效果：695.69 / Slim 194.95 · 汇入S2_12/S3_1',
+                                      metric: '57.7M: 695.69 / 194.95 · ow 73.15%',
+                                      hypotheses: [
+                                        H('将 S2_3 的 ReLU 稀疏擦写联动限定在长头 H4–7，可兼顾短头与长头覆写', 'promoted', '✅ 中继晋级', 'Slim400 降至 194.95、4K d2048 降至 5.788、L6 秩升至 75.9，随后成功与短头 1 槽合体为 S2_12 / S3_1')
+                                      ],
+                                      numbers: '69.22M · Wiki=695.69 · Slim400=194.95 · ind_rare=6.599 · ow=73.15%',
+                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docUrl: GEN6_DOC,
+                                      children: [
+                                        {
+                                          id: 'gen6_s29',
+                                          gen: 'Gen 6 · Stage 2',
+                                          name: 'S2_9 (og128 / 8×16 扩门)',
+                                          status: 'eliminated',
+                                          tag: '❌ 淘汰',
+                                          cardHyp: '假设：把分组状态门从og96扩至og128更强',
+                                          cardEff: '效果：700.37 (+4.68 vs S2_8)',
+                                          metric: '57.7M: 700.37 / 196.51 · 69.64M',
+                                          hypotheses: [
+                                            H('把 V5_4 的分组状态门从 out_gate_rank=96 (8×12) 扩宽到 128 (8×16) 可再提分', 'eliminated', '❌ 淘汰（假设证伪）', '多花 +0.42M 参数反而退步 +4.68 PPL (700.37)，确认 og_rank=96 为甜点')
+                                          ],
+                                          numbers: '69.64M · Wiki=700.37 · Slim400=196.51 · ow=73.54%',
+                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docUrl: GEN6_DOC
+                                        },
+                                        {
+                                          id: 'gen6_s210',
+                                          gen: 'Gen 6 · Stage 2',
+                                          name: 'S2_10 (纯加 r/w_bias 拆解)',
+                                          status: 'eliminated',
+                                          tag: '❌ 淘汰(立功!)',
+                                          cardHyp: '假设：S2_4大涨是否来自r_bias/w_bias',
+                                          cardEff: '效果：698.45 (+2.76) · 一锤证伪偏置!',
+                                          metric: '57.7M: 698.45 (+2.76 vs S2_8)',
+                                          hypotheses: [
+                                            H('单独在 kernel_proj 加入可学习槽偏置 r_bias/w_bias 即可消除点积正漂移', 'eliminated', '❌ 淘汰（关键证伪）', '反而退步 +2.76 PPL (698.45 vs 695.69)，一锤证明 S2_4 暴涨全靠 1 槽扫描，直接催生删偏置暴涨 -5.92 的 S2_15！')
+                                          ],
+                                          numbers: '69.23M · Wiki=698.45 · Slim400=195.39 (+2.76 vs S2_8)',
+                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docUrl: GEN6_DOC
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      id: 'gen6_s24',
+                                      gen: 'Gen 6 · Stage 2 核弹',
+                                      name: 'S2_4 (S2_1+H0-3 1槽+bias)',
+                                      status: 'promoted',
+                                      tag: '🏆 核弹晋级',
+                                      cardHyp: '假设：撤Soft-LN，仅短头H0-3挂1槽斩相干杂波',
+                                      cardEff: '效果：679.92 (-25.12!) / Slim 192.05!',
+                                      metric: '57.7M: 679.92 (-25.12!) / 192.05 (-5.79!)',
+                                      hypotheses: [
+                                        H('撤掉 Soft-LayerNorm 保留 Soft-RMSNorm，把初代 1 槽先读后写扫描只挂在短中程头 H0–3 旁路，可斩首 2–3× 相干直流杂波', 'promoted', '🏆 核弹晋级', '仅 +0.15M 参数，一口比 S2_1 再砸 -15.25 PPL 至 679.92（比 v4 领先 -25.12 PPL！），全分桶/4K/L6秩全线刷新历史第一')
+                                      ],
+                                      numbers: '69.26M · Wiki=679.92 · Slim400=192.05 · novel=7.533 · ind_rare=6.597 · L6_er=77.8',
+                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docUrl: GEN6_DOC,
+                                      children: [
+                                        {
+                                          id: 'gen6_s212',
+                                          gen: 'Gen 6 · 全场总冠 (Plan A)',
+                                          name: 'S2_12 (S2_4 + H4-7 稀疏擦写)',
+                                          status: 'promoted',
+                                          tag: '👑 全场总冠',
+                                          cardHyp: '假设：短头1槽+长头ReLU稀疏擦写(+bias)正交叠冠',
+                                          cardEff: '效果：672.39 (-32.65!) / Slim 189.32 第1!',
+                                          metric: '57.7M: 672.39 (-32.65!) / 189.32 (-8.52!)',
+                                          hypotheses: [
+                                            H('在 S2_4 (短头 1 槽) 基础上叠加长头 H4–7 精确零死区 ReLU 稀疏擦写联动，并保留 r/w_bias 微调稀疏阈值', 'promoted', '👑 全场第一（晋级 0.25B Plan A）', '25 组实验全场最高：Wiki 672.39 (-32.65 vs v4!)、Slim400 189.32 (-8.52 破 190!)、ind_rare 6.528 (#1)、ow 73.70%、L6/L11 秩 80.9/43.0')
+                                          ],
+                                          numbers: '69.26M (+0.15M) · Wiki=672.39 · Slim400=189.32 · ind_rare=6.528 · ow=73.70% (2.709) · L6/L11=80.9/43.0',
+                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docUrl: GEN6_DOC
+                                        },
+                                        {
+                                          id: 'gen6_s215',
+                                          gen: 'Gen 6 · 纯洁晋级 (Plan B)',
+                                          name: 'S2_15 (去r/w_bias纯洁版)',
+                                          status: 'promoted',
+                                          tag: '🏆 纯洁晋级',
+                                          cardHyp: '假设：删掉S2_10证伪的r/w_bias可再释放增益',
+                                          cardEff: '效果：674.00 (-31.04!) · 揭秘1槽双向动态门!',
+                                          metric: '57.7M: 674.00 (-31.04!) / 190.38 (-7.46!)',
+                                          hypotheses: [
+                                            H('从 S2_4 中删掉被 S2_10 证伪的 r_bias/w_bias，可同时减参并再降 PPL', 'promoted', '🏆 纯洁晋级（晋级 0.25B Plan B）', '仅 +0.13M 参数直砸 674.00（比 S2_4 再降 -5.92 PPL！）、Slim400 190.38、4K d512/1024/2048 全部刷新历史第一'),
+                                            H('1 槽分支究竟只做减法还是双向切换（gamma_dc 遥测验证）', 'promoted', '🏆 机理证实', '实测 L6 gamma_mn=[-0.25,-0.67,+0.57,-0.30] / std=[0.57,0.35,0.16,0.47]——自发演化出直流对消与 1 槽融合双向动态门！')
+                                          ],
+                                          numbers: '69.24M (+0.13M) · Wiki=674.00 · Slim400=190.38 · 4K=5.160/5.596/5.763',
+                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docUrl: GEN6_DOC,
+                                          children: [
+                                            {
+                                              id: 'gen6_s31',
+                                              gen: 'Gen 6 · Stage 3',
+                                              name: 'S3_1 (S2_15 + H4-7 稀疏擦写)',
+                                              status: 'promoted',
+                                              tag: '🏆 覆写/Slim双冠',
+                                              cardHyp: '假设：纯洁S2_15+长头ReLU稀疏擦写更强',
+                                              cardEff: '效果：673.71 / Slim 189.66 / ow 73.75% (#1)!',
+                                              metric: '57.7M: 673.71 (-31.33!) / 189.66 · ow 73.75%',
+                                              hypotheses: [
+                                                H('在去偏置纯洁底座 S2_15 上叠加长头 H4–7 ReLU 稀疏擦写联动，可同时超越 S2_15 的总分与覆写', 'promoted', '🏆 晋级（Slim破190 + 覆写第一）', '仅 +0.13M 参数：Wiki 673.71 (-0.29 vs S2_15)、Slim 189.66 (-0.72)、ind_rare 6.530 (-0.034)、ow_acc 73.75% (2.719 全场历史第一！)、L6 秩 80.0')
+                                              ],
+                                              numbers: '69.24M · Wiki=673.71 · Slim400=189.66 · ind_rare=6.5297 · ow=73.75% (2.719) · L6_er=80.0',
+                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docUrl: GEN6_DOC
+                                            },
+                                            {
+                                              id: 'gen6_s32',
+                                              gen: 'Gen 6 · Stage 3 秩B1',
+                                              name: 'S3_2 (vg512 + tanh + 11L)',
+                                              status: 'eliminated',
+                                              tag: '❌ 淘汰',
+                                              cardHyp: '假设：v_first升满秩512留tanh、降1层对齐参数',
+                                              cardEff: '效果：692.14 (+18.14 vs S2_15!) · 层深太贵',
+                                              metric: '57.7M: 692.14 / 195.34 · 11L · 70.20M',
+                                              hypotheses: [
+                                                H('保持 512→r→tanh→512 结构与 FFN=1344 不变，将 value_gate 升至满秩 512 并降 1 层（12L→11L）以对齐参数量，能否超过 12L vg64', 'eliminated', '❌ 淘汰（假设证伪）', '虽多 0.96M 参数 (70.20M)，Wiki 仍大幅落后 +18.14 PPL (692.14 vs 674.00)、Slim 落后 +4.96 (195.34)，证实牺牲层深换满秩 value_gate 血亏！')
+                                              ],
+                                              numbers: '11L · 70.20M · 75.5k tok/s · Wiki=692.14 · Slim400=195.34 · L6_er=53.1',
+                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docUrl: GEN6_DOC
+                                            },
+                                            {
+                                              id: 'gen6_s34',
+                                              gen: 'Gen 6 · Stage 3 秩A',
+                                              name: 'S3_4 (vg128 + tanh + 12L)',
+                                              status: 'eliminated',
+                                              tag: '❌ 淘汰',
+                                              cardHyp: '假设：保12层，vg从64升128(FFN1312等参)',
+                                              cardEff: '效果：678.82 (+4.82 vs S2_15) · 砍FFN划不来',
+                                              metric: '57.7M: 678.82 / 190.02 · 12L · 69.38M',
+                                              hypotheses: [
+                                                H('保留全部 12 层深度与两层 tanh，将 value_gate 从 rank=64 升至 128（微调 FFN 1344→1312 等参）能否超越 S2_15', 'eliminated', '❌ 淘汰（Wiki 掉 +4.82）', 'Slim400 略优 -0.36 (190.02) 且 4K d1024=5.578 优秀，但砍 32 维 FFN 伤了 novel，Wiki 退步 +4.82 至 678.82，锁死 vg_rank=64！')
+                                              ],
+                                              numbers: '12L · 69.38M · inter=1312 · Wiki=678.82 · Slim400=190.02 · ow=73.47% · 4K d1024=5.578',
+                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docUrl: GEN6_DOC
+                                            },
+                                            {
+                                              id: 'gen6_s33',
+                                              gen: 'Gen 6 · Stage 3 秩B2',
+                                              name: 'S3_3 (vg512 + tanh + 12L)',
+                                              status: 'eliminated',
+                                              tag: '❌ 终审淘汰',
+                                              cardHyp: '假设：不降层12L满秩512+tanh测纯秩上限',
+                                              cardEff: '效果：多5M仍676.45 (+2.45输vg64!) · 封盘!',
+                                              metric: '57.7M: 676.45 / 191.00 · 12L · 74.29M (+5M)',
+                                              hypotheses: [
+                                                H('不降层、不砍 FFN（额外白给 +5.05M 参数至 74.29M），将 value_gate 升满秩 512 + tanh 能否超越 69.24M 的 vg64', 'eliminated', '❌ 终审淘汰（彻底证伪）', '即使白给 +5.05M 参数，Wiki (676.45 vs 674.00, +2.45) 与 Slim400 (191.00 vs 190.38, +0.62) 仍双输 vg64！证明 rank=64 的信息瓶颈本身起抗过拟合正则作用，正式锁定 vg_rank=64！')
+                                              ],
+                                              numbers: '12L · 74.29M (+5.05M) · Wiki=676.45 · Slim400=191.00 · 4K d2048=5.733',
+                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docUrl: GEN6_DOC
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    };
+
+    const NODE_W = 286;
+    const NODE_H = 92;
+    const COL_GAP = 54;
+    const ROW_GAP = 14;
+
+    const allNodes = [];
+    function assignParent(node, parent = null, depth = 0) {
+      node._depth = depth;
+      node._parent = parent;
+      allNodes.push(node);
+      if (node.children) node.children.forEach(c => assignParent(c, node, depth + 1));
+    }
+    assignParent(TREE);
+    document.getElementById('btn-all').textContent = `全部实验项 (${allNodes.length})`;
+
+    let leafCursor = 0;
+    function layoutY(node) {
+      if (!node.children || node.children.length === 0) {
+        node._y = 24 + leafCursor * (NODE_H + ROW_GAP);
+        leafCursor += 1;
+      } else {
+        node.children.forEach(layoutY);
+        node._y = (node.children[0]._y + node.children[node.children.length - 1]._y) / 2;
+      }
+      node._x = 24 + node._depth * (NODE_W + COL_GAP);
+    }
+    layoutY(TREE);
+
+    const maxDepth = Math.max(...allNodes.map(n => n._depth));
+    const svgW = 48 + (maxDepth + 1) * NODE_W + maxDepth * COL_GAP;
+    const svgH = 48 + leafCursor * (NODE_H + ROW_GAP);
+
+    const svg = document.getElementById('tree-svg');
+    svg.setAttribute('viewBox', `0 0 ${svgW} ${svgH}`);
+
+    function statusColor(st) {
+      if (st === 'promoted') return 'var(--success)';
+      if (st === 'eliminated') return 'var(--error)';
+      if (st === 'partial') return 'var(--warning)';
+      return 'var(--chart-1)';
+    }
+
+    function createSVG(tag, attrs = {}) {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      return el;
+    }
+
+    function clipText(str, maxChars) {
+      return str.length > maxChars ? str.slice(0, maxChars - 1) + '…' : str;
+    }
+
+    // Edges
+    const edgesGroup = createSVG('g');
+    const edgeEls = [];
+    allNodes.forEach(n => {
+      if (!n._parent) return;
+      const p = n._parent;
+      const x1 = p._x + NODE_W;
+      const y1 = p._y + NODE_H / 2;
+      const x2 = n._x;
+      const y2 = n._y + NODE_H / 2;
+      const mx = (x1 + x2) / 2;
+      const isMain = n.status === 'promoted' && p.status === 'promoted';
+      const path = createSVG('path', {
+        d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`,
+        class: 'tree-edge',
+        stroke: statusColor(n.status),
+        'stroke-width': isMain ? '2.6' : '1.5',
+        'stroke-dasharray': n.status === 'eliminated' ? '5,4' : (n.status === 'running' ? '4,3' : 'none'),
+        opacity: isMain ? '0.92' : '0.58',
+        'data-child': n.id,
+        'data-parent': p.id
+      });
+      edgesGroup.appendChild(path);
+      edgeEls.push(path);
+    });
+    svg.appendChild(edgesGroup);
+
+    // Nodes: Row 1 = Name + Status Badge | Row 2 = Hypothesis Content | Row 3 = Measured Effect
+    const nodesGroup = createSVG('g');
+    const nodeEls = {};
+    allNodes.forEach(n => {
+      const col = statusColor(n.status);
+      const g = createSVG('g', {
+        class: 'tree-node',
+        transform: `translate(${n._x}, ${n._y})`,
+        'data-id': n.id,
+        'data-status': n.status
+      });
+
+      g.appendChild(createSVG('rect', {
+        class: 'card-bg',
+        x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 9,
+        fill: `color-mix(in srgb, ${col} ${n.status === 'promoted' ? '11%' : '8%'}, var(--card))`,
+        stroke: col,
+        'stroke-width': n.status === 'promoted' ? '2' : '1.5',
+        'stroke-dasharray': n.status === 'eliminated' ? '5,3' : 'none'
+      }));
+      g.appendChild(createSVG('rect', { x: 0, y: 0, width: 5, height: NODE_H, rx: 2, fill: col }));
+
+      const tName = createSVG('text', { x: 13, y: 21, fill: 'var(--foreground)', 'font-size': '12.5', 'font-weight': '700' });
+      tName.textContent = clipText(n.name, 19);
+      g.appendChild(tName);
+
+      const tTag = createSVG('text', { x: NODE_W - 10, y: 21, 'text-anchor': 'end', fill: col, 'font-size': '12', 'font-weight': '700' });
+      tTag.textContent = n.tag;
+      g.appendChild(tTag);
+
+      g.appendChild(createSVG('line', { x1: 12, y1: 29, x2: NODE_W - 10, y2: 29, stroke: 'var(--border)', 'stroke-width': '1' }));
+
+      const tHyp = createSVG('text', { x: 13, y: 50, fill: 'var(--foreground)', 'font-size': '12' });
+      tHyp.textContent = clipText(n.cardHyp, 23);
+      g.appendChild(tHyp);
+
+      const tEff = createSVG('text', { x: 13, y: 74, fill: col, 'font-size': '12', 'font-weight': '600' });
+      tEff.textContent = clipText(n.cardEff, 24);
+      g.appendChild(tEff);
+
+      g.addEventListener('click', (e) => {
+        if (didDrag) return;
+        e.stopPropagation();
+        selectNode(n.id, false);
+      });
+      nodesGroup.appendChild(g);
+      nodeEls[n.id] = g;
+    });
+    svg.appendChild(nodesGroup);
+
+    const byId = Object.fromEntries(allNodes.map(n => [n.id, n]));
+    const wrap = document.getElementById('svg-wrap');
+
+    function getAncestorIds(id) {
+      const set = new Set();
+      let cur = byId[id];
+      while (cur) { set.add(cur.id); cur = cur._parent; }
+      return set;
+    }
+
+    function selectNode(id, centerView = false) {
+      const n = byId[id];
+      if (!n) return;
+      const col = statusColor(n.status);
+
+      const stEl = document.getElementById('d-status');
+      stEl.textContent = n.tag;
+      stEl.style.borderColor = col;
+      stEl.style.color = col;
+      stEl.style.background = `color-mix(in srgb, ${col} 14%, transparent)`;
+
+      document.getElementById('d-gen').textContent = n.gen;
+      document.getElementById('d-title').textContent = n.name;
+      document.getElementById('d-metric').textContent = n.metric;
+      document.getElementById('d-metric').style.color = col;
+      document.getElementById('d-numbers').textContent = n.numbers;
+
+      // Render one dedicated card per hypothesis
+      const hWrap = document.getElementById('d-hypotheses');
+      hWrap.innerHTML = '';
+      document.getElementById('d-hyp-count').textContent = `共 ${n.hypotheses.length} 条假设`;
+
+      n.hypotheses.forEach((h, idx) => {
+        const hc = statusColor(h.status);
+        const card = document.createElement('div');
+        card.className = 'hyp-card';
+        card.style.borderColor = hc;
+        card.style.background = `color-mix(in srgb, ${hc} 8%, var(--content))`;
+
+        card.innerHTML = `
+          <div class="hyp-card-head">
+            <span class="mono" style="font-weight:700; color:var(--muted-foreground);">假设 #${idx + 1}</span>
+            <span class="pill" style="border-color:${hc}; color:${hc}; background: color-mix(in srgb, ${hc} 14%, transparent);"></span>
+          </div>
+          <div>
+            <span class="hyp-row-label">假设内容：</span>
+            <span class="hyp-content"></span>
+          </div>
+          <div>
+            <span class="hyp-row-label">实测效果：</span>
+            <span class="hyp-effect" style="font-weight:600; color:${hc};"></span>
+          </div>
+        `;
+        card.querySelector('.pill').textContent = h.statusLabel;
+        card.querySelector('.hyp-content').textContent = h.content;
+        card.querySelector('.hyp-effect').textContent = h.effect;
+        hWrap.appendChild(card);
+      });
+
+      const link = document.getElementById('d-link');
+      link.href = n.docUrl;
+      link.textContent = n.docLabel + ' ↗';
+      document.getElementById('d-path').textContent = n.docUrl;
+
+      // Lineage Breadcrumb
+      const chain = [];
+      let cur = n;
+      while (cur) { chain.unshift(cur); cur = cur._parent; }
+      const linEl = document.getElementById('d-lineage');
+      linEl.innerHTML = '';
+      chain.forEach((c, idx) => {
+        const sp = document.createElement('button');
+        sp.type = 'button';
+        sp.className = 'lineage-btn';
+        sp.textContent = c.name.split(' ')[0];
+        sp.onclick = () => selectNode(c.id, true);
+        linEl.appendChild(sp);
+        if (idx < chain.length - 1) {
+          const ar = document.createElement('span');
+          ar.textContent = '→';
+          ar.style.color = 'var(--muted-foreground)';
+          linEl.appendChild(ar);
+        }
+      });
+
+      const anc = getAncestorIds(id);
+      Object.entries(nodeEls).forEach(([nid, el]) => el.classList.toggle('selected', nid === id));
+      edgeEls.forEach(e => {
+        const onPath = anc.has(e.getAttribute('data-child')) && anc.has(e.getAttribute('data-parent'));
+        e.classList.toggle('ancestor-edge', onPath);
+      });
+
+      if (centerView) {
+        const targetX = (n._x + NODE_W / 2) * zoom - wrap.clientWidth / 2;
+        const targetY = (n._y + NODE_H / 2) * zoom - wrap.clientHeight / 2;
+        wrap.scrollTo({ left: Math.max(0, targetX), top: Math.max(0, targetY), behavior: 'smooth' });
+      }
+    }
+
+    // Filter controls
+    document.querySelectorAll('[data-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-filter]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const f = btn.dataset.filter;
+        const keep = new Set();
+        allNodes.forEach(n => {
+          const match =
+            f === 'all' ||
+            (f === 'promoted' && n.status === 'promoted') ||
+            (f === 'eliminated' && n.status === 'eliminated') ||
+            (f === 'partial' && (n.status === 'partial' || n.status === 'eng' || n.status === 'running'));
+          if (match) keep.add(n.id);
+        });
+        Object.entries(nodeEls).forEach(([nid, el]) => el.classList.toggle('dimmed', !keep.has(nid)));
+        edgeEls.forEach(e => e.classList.toggle('dimmed', f !== 'all' && !keep.has(e.getAttribute('data-child'))));
+      });
+    });
+
+    // Zoom controls
+    let zoom = 0.80;
+    function applyZoom() {
+      svg.setAttribute('width', Math.round(svgW * zoom));
+      svg.setAttribute('height', Math.round(svgH * zoom));
+      document.getElementById('zoom-label').textContent = Math.round(zoom * 100) + '%';
+    }
+    document.getElementById('zoom-in').onclick = () => { zoom = Math.min(1.5, zoom + 0.12); applyZoom(); };
+    document.getElementById('zoom-out').onclick = () => { zoom = Math.max(0.45, zoom - 0.12); applyZoom(); };
+    document.getElementById('zoom-reset').onclick = () => { zoom = 0.80; applyZoom(); };
+    applyZoom();
+
+    // Drag-to-pan on tree canvas
+    let isDown = false, didDrag = false, startX = 0, startY = 0, origL = 0, origT = 0;
+    wrap.addEventListener('mousedown', (e) => {
+      isDown = true; didDrag = false;
+      startX = e.clientX; startY = e.clientY;
+      origL = wrap.scrollLeft; origT = wrap.scrollTop;
+      wrap.classList.add('dragging');
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isDown) return;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) didDrag = true;
+      wrap.scrollLeft = origL - dx;
+      wrap.scrollTop = origT - dy;
+    });
+    window.addEventListener('mouseup', () => {
+      if (!isDown) return;
+      isDown = false;
+      wrap.classList.remove('dragging');
+      setTimeout(() => { didDrag = false; }, 0);
+    });
+
+    // Default focus on overall champion S2_12
+    selectNode('gen6_s212', false);
+    wrap.scrollLeft = wrap.scrollWidth;
+    wrap.scrollTop = wrap.scrollHeight;
+  </script>
+</body>
+</html>
