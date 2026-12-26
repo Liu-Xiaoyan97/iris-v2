@@ -445,7 +445,7 @@
         </div>
         <div class="header-actions">
           <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
-          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/README.md" target="_blank" rel="noopener">实验总索引 (Exp 01–08) ↗</a>
+          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/README.md" target="_blank" rel="noopener">实验总索引 (Exp 01–09) ↗</a>
           <button id="theme-toggle" class="btn" type="button">切换深/浅色</button>
         </div>
       </div>
@@ -453,19 +453,19 @@
       <!-- Key Metrics Strip -->
       <div class="kpi-strip">
         <div class="kpi-card">
-          <span class="kpi-label">0.25B 正式冠军 · Iris-1C-v4 P2 (34L)</span>
-          <span class="kpi-val mono" style="color: var(--success);">97.89 WikiText-2 PPL</span>
-          <span class="kpi-sub">领先同预算 RWKV-7 native (115.06) <b>-17.17 PPL</b> · 51.4k tok/s</span>
+          <span class="kpi-label">👑 0.25B 正式冠军 · Iris-1C-v5 (Plan A · S2_12)</span>
+          <span class="kpi-val mono" style="color: var(--success);">96.39 WikiText-2 PPL</span>
+          <span class="kpi-sub">领先同预算 RWKV-7 native (115.06) <b>-18.67 PPL</b> · 较 v4-P2 再降 -1.50</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">Gen 6 (v5) 0.25B 决战 · Plan A (S2_12)</span>
-          <span class="kpi-val mono" style="color: var(--success);">672.39 (-32.65 vs v4!)</span>
-          <span class="kpi-sub">34L 149.17M · <b>8818 A800 0.25B 训练中</b> · 仅 +0.15M</span>
+          <span class="kpi-label">🏆 OpenAI LAMBADA 历史第一 · Iris-1C-v5</span>
+          <span class="kpi-val mono" style="color: var(--success);">14.46% Acc / 513.7 PPL</span>
+          <span class="kpi-sub">领先 RWKV-7 (10.44%) <b>+4.02% (z=+9.95)</b> · 8-Key 寻针 84%/62%/41%</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">Gen 6 (v5) 0.25B 决战 · Plan B (S2_15)</span>
-          <span class="kpi-val mono" style="color: var(--chart-1);">674.00 (-31.04 vs v4!)</span>
-          <span class="kpi-sub">34L 149.14M · <b>8819 A800 0.25B 训练中</b> · 4K 全场第 1</span>
+          <span class="kpi-label">📊 SlimPajama Full Val (2000w) 击穿 38</span>
+          <span class="kpi-val mono" style="color: var(--chart-1);">37.81 (v5) · 37.67 (Plan B)</span>
+          <span class="kpi-sub">均大幅领先 v4-P2 (38.17) · Plan A 真实覆写 87.24% 反超 RWKV-7</span>
         </div>
         <div class="kpi-card">
           <span class="kpi-label">推理状态显存 · 边缘侧常驻</span>
@@ -593,7 +593,7 @@
     })();
 
     const DOC_BASE = 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/';
-    const GEN6_DOC = DOC_BASE + 'README.md';
+    const GEN6_DOC = DOC_BASE + 'exp-09-iris-1c-v5-025b.md';
 
     const H = (content, status, statusLabel, effect) => ({ content, status, statusLabel, effect });
 
@@ -644,7 +644,7 @@
             H('修复 6 项底层缺陷 + 开启 ln0 + 4C SwiGLU 换 26L + RWKV-7 初始化 + ctx 绕过卷积，能打破直通捷径并拉长记忆', 'promoted', '🏆 晋级', 'WikiText 狂降 -18.92 至 162.68（62 篇赢 61 篇），中层半衰期拉长 3.2×，首次新词 novel_all (6.084) 反超 RWKV-7 (6.120)'),
             H('1 槽状态（全网 26.6k 维）能否撑起长程精确回想（Induction）', 'eliminated', '❌ 证伪（暴露 B1）', '生僻精确回想 ind_rare 落后 RWKV-7 9.3 倍（4.747 vs 2.515），独占总差距 77.4%')
           ],
-          numbers: 'Commit e06890b · 26L · 16H×1槽 · 149.16M · 50.9k tok/s · Wiki=162.68 · Slim200=47.14',
+          numbers: 'Commit e06890b · 26L · 16H×1槽 · 149.16M · 50.9k tok/s · Wiki=162.68 · LAMBADA=1.80%/5706.8',
           docLabel: '打开 Exp 01 完整实验报告 (docs/exp-01-iris-v2-baseline.md)',
           docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md',
           children: [
@@ -677,7 +677,7 @@
                 H('保持纯对角与三元组契约，将 1 槽扩成 8H×64 槽（容量 32×）可打开精确回想', 'promoted', '🏆 路线晋级', '端到端打通 64 槽，WikiText 降至 158.41 (-4.27)'),
                 H('全正 Softmax 路由 + (1-w) 覆写 + 共享卷积 + 硬 RMSNorm 可直接高效寻址', 'eliminated', '❌ 证伪（暴露 B2–B5）', '产生槽余弦 0.85 糊柜（秩仅 2.0/64）、(1-w) 腰斩长记 60%、空槽噪放 40×、MQAR 死锁 0.3%')
               ],
-              numbers: 'Commit 52911d1 · 26L · 8H×64槽 · 148.54M · Wiki=158.41 · Slim=58.71',
+              numbers: 'Commit 52911d1 · 26L · 8H×64槽 · 148.54M · Wiki=158.41 · Slim=58.71 · LAMBADA=3.12%/3955.2',
               docLabel: '打开 Exp 02 完整诊断报告 (docs/exp-02-iris-1c-multislot.md)',
               docUrl: DOC_BASE + 'exp-02-iris-1c-multislot.md',
               children: [
@@ -726,7 +726,7 @@
                     H('解耦写/读卷积 + 带符号软单位球 L2 + 移除 (1-w) 改纯衰减 + Soft-RMSNorm(0.25) + Ww=Wr + 分块 gate_muon 可彻底解锁 64 槽', 'promoted', '🏆 晋级', '史上最大单代跃升：WikiText 狂降 -33.29 至 125.12，ind_exact (2.032) 正面追平 RWKV-7 (2.029)，中层秩升至 6.92'),
                     H('软单位球隐式模长 + 标量 r_str 能否区分停用词与实词', 'eliminated', '❌ 证伪（暴露 B6–B8）', '写模长锁死 0.64 致停用词满写，深层 L25 塌缩为秩-1 直流墙，标量 r_str 反帮倒忙')
                   ],
-                  numbers: 'Commit 15fec1c · 26L · 148.59M · Wiki=125.12 · Slim=46.87 · S_erank=6.92',
+                  numbers: 'Commit 15fec1c · 26L · 148.59M · Wiki=125.12 · Slim=46.87 · LAMBADA=5.71%/2159.9 · S_erank=6.92',
                   docLabel: '打开 Exp 03 完整实验报告 (docs/exp-03-iris-1c-v2-decoupled.md)',
                   docUrl: DOC_BASE + 'exp-03-iris-1c-v2-decoupled.md',
                   children: [
@@ -758,7 +758,7 @@
                       hypotheses: [
                         H('保持 26L/4C 不变，仅引入零均值 L2 + 独立写强 β + out_gate(128) + decay_lora(64) + 写端 value_first(32) 即可正面反超 RWKV-7', 'promoted', '🥈 并行晋级', 'WikiText 狂降 -18.48 至 106.64，正面甩开 RWKV-7 (115.06) 达 -8.42 PPL，保留 26L 高速支线')
                       ],
-                      numbers: 'Commit 6d91fd2 · 26L · 147.84M · Wiki=106.64 · Slim=41.16 · 35.3k tok/s',
+                      numbers: 'Commit 6d91fd2 · 26L · 147.84M · Wiki=106.64 · Slim=41.16 · LAMBADA=11.72%/691.1 · 35.3k tok/s',
                       docLabel: '打开 Exp 05 双方案报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
                       docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md'
                     },
@@ -775,7 +775,7 @@
                         H('在 Mixer v3 基础上将 FFN 4C→8/3C 换取 26L→34L 深化，能进一步压缩生词与长程回想误差', 'promoted', '🏆 晋级冠军', 'WikiText 达 105.16（领先 RWKV-7 -9.90），β 自发学会 rare/stop=2.18×，深层 S_erank 飙至 9.61'),
                         H('同头内均匀铺开 1..512 时间尺度 + 纯 Sigmoid 衰减是否无瓶颈', 'eliminated', '❌ 证伪（暴露 B11–B15）', 'Suite A–D 揭露单头 220× 槽能量悬崖（oct7 占 85.3%）、长程槽梯度压扁 70×、浅层 FFN 过剩')
                       ],
-                      numbers: 'Commit 6d91fd2 · 34L · 148.66M · Wiki=105.16 · Slim=40.75 · 29.9k tok/s',
+                      numbers: 'Commit 6d91fd2 · 34L · 148.66M · Wiki=105.16 · Slim=40.75 · LAMBADA=12.81%/618.8 · 29.9k tok/s',
                       docLabel: '打开 Exp 05 完整报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
                       docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md',
                       children: [
@@ -903,7 +903,7 @@
                           hypotheses: [
                             H('头分层 1..2048 + 融合纯对角槽擦除 + 等参渐变 FFN 在 26L/4C 上可同步打穿 100 PPL 并大幅提速', 'promoted', '🥈 并行晋级', '72.0 min (+64.2%) 跑出 99.13 / Slim 38.49，8-Key 寻针 (84%/81%/22%) 与真实覆写 (87.30%) 反杀 34L 与 RWKV-7')
                           ],
-                          numbers: 'Commit b44a167 · 26L [1408..2688] · 147.91M · mb=44 · 58.0k tok/s · Slim=38.49',
+                          numbers: 'Commit b44a167 · 26L [1408..2688] · 147.91M · mb=44 · 58.0k tok/s · Slim=38.49 · LAMBADA=12.79%/572.6',
                           docLabel: '打开 Exp 08 破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
                           docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md'
                         },
@@ -920,7 +920,7 @@
                             H('按头窄带 1..2048 (V1) + 融合纯对角槽擦除 (S2_4) + 等参渐变 FFN & vg64/og96 (B2) 协同落地 0.25B，可闭环 B11/B12/B15', 'promoted', '🏆 晋级冠军', '81.1 min (+72.1%, 68.55G) 跑出 97.89 / Slim 38.17，甩开 RWKV-7 -17.17 PPL，全部常规桶全胜'),
                             H('v4 破百后是否已无深层结构瓶颈', 'eliminated', '❌ 证伪（五层深挖）', '五层法医深挖揪出相干直流杂波 1.9–3.1×、out_gate 盲视 (corr≈0)、冲突旧值 3.1× 与 K=4 卷积撕裂')
                           ],
-                          numbers: 'Commit b44a167 · 34L [896..1792] · 148.76M · mb=40 · 51.4k tok/s · Slim=38.17',
+                          numbers: 'Commit b44a167 · 34L [896..1792] · 148.76M · mb=40 · 51.4k tok/s · Slim=38.17 · LAMBADA=13.35%/511.1',
                           docLabel: '打开 Exp 08 完整破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
                           docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md',
                           children: [
@@ -937,7 +937,7 @@
                                 H('建立严格同种子、同数据序、同 Muon 的 12L v4 原生对照基线', 'eng', '📏 对照基线', 'Wiki=705.04 · Slim400=197.84 · ind_rare=6.663 · ow=72.77% · 106.7k tok/s')
                               ],
                               numbers: '12L · 69.11M · 106.7k tok/s · Wiki=705.04 · Slim400=197.84 · L6_er=69.2',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC
                             },
                             {
@@ -953,7 +953,7 @@
                                 H('用零参居中双极拆槽 [ReLU(z), ReLU(-z)] 将槽数翻倍至 128，可在不增参下全面降低 PPL', 'eliminated', '❌ 淘汰（整包证伪）', '虽让 ind_rare 降 -0.052 (6.612) 且 L6 秩升至 75.6，但伤及短头 novel (+0.030) 且吞吐腰斩 (57.3k)，总分 +12.78 PPL')
                               ],
                               numbers: '69.12M · 57.3k tok/s · Wiki=717.82 · ind_rare=6.6117 · novel=7.5889',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC
                             },
                             {
@@ -969,7 +969,7 @@
                                 H('完训静态冻结 decay_lora 仅差 +0.005，训练期直接砍成 0 并把参数重投 vg96/og128/taper0.45 会更好更快', 'eliminated', '❌ 淘汰（假设证伪）', '吞吐略升至 108.3k，但 Wiki 退步 +2.55 (707.59)、Slim 退步 +1.22，证实 decay_lora 是训练期必需梯度脚手架')
                               ],
                               numbers: '69.08M · 108.3k tok/s · Wiki=707.59 · Slim400=199.06',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC
                             },
                             {
@@ -986,7 +986,7 @@
                                 H('1 槽先读后写直流对消在短中程语法头上能显著清除相干背景杂波', 'partial', '🔬 拆件晋级 → S2_4', '把 novel_top100 狂降 -0.0444、L6 有效秩 69.2→73.8，拆去 Soft-LN 与长头后直接催生 S2_4/S2_15 超级核弹')
                               ],
                               numbers: '69.17M · Wiki=715.83 · novel_top100=4.2394 (-0.044) · ind_rare=6.8410',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC
                             },
                             {
@@ -1003,7 +1003,7 @@
                                 H('稀疏槽擦除 ReLU(64w²-1.5) 减少 80% 无关槽泄血，能强力提升超长程与覆写', 'partial', '🔬 拆件晋级 → S2_7', '拿下 Stage 1 最强 4K d2048 (5.7977)、最强 ow_margin (2.652) 与更高 L6/L11 秩 (74.8/43.2)')
                               ],
                               numbers: '68.38M (-0.73M) · Wiki=711.38 · d2048=5.7977 · ow_margin=2.652',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC
                             },
                             {
@@ -1020,7 +1020,7 @@
                                 H('按擦除比例 (1-e^{-e}) 联动回补新值写入可解决冲突旧值压新值', 'partial', '🔬 拆件晋级 → S2_3/S3_1', '真实覆写冲上 Stage 1 第一 (73.19%)、L11 秩飙至 45.7；改回精确零死区 ReLU 后在 S2_12/S3_1 大爆发')
                               ],
                               numbers: '69.11M · Wiki=723.34 · ow_acc=73.19% (#1) · L11_er=45.7',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC
                             },
                             {
@@ -1036,7 +1036,7 @@
                                 H('不借 RWKV token-shift，仅按头分频：短语法头 H0–3 用 K=4、长联想头 H4–7 用锐利 K=2，可同时提升新词与联想', 'promoted', '🏆 晋级（全胜）', '仅 +0.03M 参数，Wiki -2.97 (702.07)、Slim -1.11 (196.73)，novel/fuzzy/ind/ow/4K 全线同步变好')
                               ],
                               numbers: '69.14M (+0.03M) · Wiki=702.07 · Slim400=196.73 · ow=73.02%',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC
                             },
                             {
@@ -1052,7 +1052,7 @@
                                 H('将每头原始命中能量 log(1+rms) 与按头分组态特征 8×(64→12) 喂入历史 out_gate(96)，让门控看见 Cache-HIT vs MISS', 'promoted', '🏆 头号晋级', '仅 +0.09M 参数，Wiki 狂降 -6.63 (698.41)、Slim 降 -1.80 (196.04)，全分桶/覆写/4K 零妥协横扫')
                               ],
                               numbers: '69.20M (+0.09M) · 96.9k tok/s · Wiki=698.41 · Slim400=196.04 · ow=73.05%',
-                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                               docUrl: GEN6_DOC,
                               children: [
                                 {
@@ -1068,7 +1068,7 @@
                                     H('将 decay_lora 降秩 64→16 省出 0.59M，换取全跨头稠密 state_gate_down (512→96) 协调 8 头门控', 'eliminated', '❌ 淘汰（彻底证伪）', '直接吐回全部 -6.86 PPL 收益退回基线 705.27！双铁律锁死：decay 必保 64 + 状态门必保按头分组')
                                   ],
                                   numbers: '69.12M · Wiki=705.27 · Slim400=198.80',
-                                  docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                  docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                   docUrl: GEN6_DOC
                                 },
                                 {
@@ -1084,7 +1084,7 @@
                                     H('在 d16 + 跨头门控上叠加 V5_5a 分频卷积能否追上分组门', 'eliminated', '❌ 淘汰（再次证伪）', '仅得 703.95，落后保留 decay=64 + 分组门的 S2_1 (695.17) 达 +8.78 PPL')
                                   ],
                                   numbers: '69.15M · Wiki=703.95 · Slim400=198.03',
-                                  docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                  docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                   docUrl: GEN6_DOC
                                 },
                                 {
@@ -1100,7 +1100,7 @@
                                     H('将 Stage 1 两位全胜冠军（V5_4 -6.63 与 V5_5a -2.97）叠加可实现线性以上正增益', 'promoted', '🏆 晋级底座', '实测狂降 -9.87 PPL（超过 -6.63 + -2.97 = -9.60 呈超线性协同！），仅 +0.11M 参数')
                                   ],
                                   numbers: '69.22M · Wiki=695.17 · Slim400=195.12 · novel=7.5522 · 4K d1024=5.641',
-                                  docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                  docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                   docUrl: GEN6_DOC,
                                   children: [
                                     {
@@ -1116,7 +1116,7 @@
                                         H('将 V5_2 的零参双极 128 槽限定在长头 H4–7，可兼得 ind_rare 与 novel', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 反而恶化至 706.07 (+10.90 vs S2_1) 且速度跌至 57.6k，正式淘汰双极拆槽路线')
                                       ],
                                       numbers: '69.23M · 57.6k tok/s · Wiki=706.07 · Slim400=198.78',
-                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                       docUrl: GEN6_DOC
                                     },
                                     {
@@ -1132,7 +1132,7 @@
                                         H('保留 Soft-RMSNorm 的前提下，把 1 槽对消从 H0–3 扩到全 8 头 H0–7 能继续压低 PPL', 'eliminated', '❌ 淘汰（重磅证伪）', 'Wiki 暴跌至 706.24（比 S2_4 差 +26.32），长头 H4–7 走 1 槽懒惰捷径致 ind_rare 崩坏 +0.200！')
                                       ],
                                       numbers: '69.28M · Wiki=706.24 · ind_rare=6.7966 · L6_er=62.2',
-                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                       docUrl: GEN6_DOC
                                     },
                                     {
@@ -1148,7 +1148,7 @@
                                         H('去掉 r/w_bias 后全 8 头 1 槽能否摆脱 S2_11 的长头捷径崩坏', 'eliminated', '❌ 早停淘汰', '110 步 last10=5.7481 与 S2_11 (5.7480) 如出一辙，落后 S2_15 +0.015，立即止损腾卡')
                                       ],
                                       numbers: '69.27M · 110/220 步早停 (5.7481 vs S2_15 5.7336)',
-                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                       docUrl: GEN6_DOC
                                     },
                                     {
@@ -1164,7 +1164,7 @@
                                         H('把 V5_3b 的 softplus 改回精确零死区 ReLU 稀疏擦写联动，可消除泄血并保留覆写优势', 'partial', '🔬 机制晋级 → S2_8', '从 723.34 暴涨 -27.2 PPL 至 696.10，ind_rare 6.591 / ow 73.23% 破纪录；仅短头 novel 略增 +0.008 → 进化为只放长头的 S2_8')
                                       ],
                                       numbers: '69.22M · Wiki=696.10 · ind_rare=6.5911 · ow=73.23% (2.684) · L6_er=74.0',
-                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                       docUrl: GEN6_DOC
                                     },
                                     {
@@ -1180,7 +1180,7 @@
                                         H('保留 decay=64，仅对长头 H4–7 加 V5_3a 稀疏擦除 + 独立边界重置投影', 'eliminated', '❌ 淘汰（被 S2_8 取代）', '虽跑出 697.06 / L6 秩 76.2，但无擦写联动，被更简洁且更强的 S2_8 (695.69) 取代')
                                       ],
                                       numbers: '69.24M · Wiki=697.06 · Slim400=195.13 · ow=73.14%',
-                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                       docUrl: GEN6_DOC
                                     },
                                     {
@@ -1196,7 +1196,7 @@
                                         H('将 S2_3 的 ReLU 稀疏擦写联动限定在长头 H4–7，可兼顾短头与长头覆写', 'promoted', '✅ 中继晋级', 'Slim400 降至 194.95、4K d2048 降至 5.788、L6 秩升至 75.9，随后成功与短头 1 槽合体为 S2_12 / S3_1')
                                       ],
                                       numbers: '69.22M · Wiki=695.69 · Slim400=194.95 · ind_rare=6.599 · ow=73.15%',
-                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                       docUrl: GEN6_DOC,
                                       children: [
                                         {
@@ -1212,7 +1212,7 @@
                                             H('把 V5_4 的分组状态门从 out_gate_rank=96 (8×12) 扩宽到 128 (8×16) 可再提分', 'eliminated', '❌ 淘汰（假设证伪）', '多花 +0.42M 参数反而退步 +4.68 PPL (700.37)，确认 og_rank=96 为甜点')
                                           ],
                                           numbers: '69.64M · Wiki=700.37 · Slim400=196.51 · ow=73.54%',
-                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                           docUrl: GEN6_DOC
                                         },
                                         {
@@ -1228,7 +1228,7 @@
                                             H('单独在 kernel_proj 加入可学习槽偏置 r_bias/w_bias 即可消除点积正漂移', 'eliminated', '❌ 淘汰（关键证伪）', '反而退步 +2.76 PPL (698.45 vs 695.69)，一锤证明 S2_4 暴涨全靠 1 槽扫描，直接催生删偏置暴涨 -5.92 的 S2_15！')
                                           ],
                                           numbers: '69.23M · Wiki=698.45 · Slim400=195.39 (+2.76 vs S2_8)',
-                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                           docUrl: GEN6_DOC
                                         }
                                       ]
@@ -1246,7 +1246,7 @@
                                         H('撤掉 Soft-LayerNorm 保留 Soft-RMSNorm，把初代 1 槽先读后写扫描只挂在短中程头 H0–3 旁路，可斩首 2–3× 相干直流杂波', 'promoted', '🏆 核弹晋级', '仅 +0.15M 参数，一口比 S2_1 再砸 -15.25 PPL 至 679.92（比 v4 领先 -25.12 PPL！），全分桶/4K/L6秩全线刷新历史第一')
                                       ],
                                       numbers: '69.26M · Wiki=679.92 · Slim400=192.05 · novel=7.533 · ind_rare=6.597 · L6_er=77.8',
-                                      docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                      docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                       docUrl: GEN6_DOC,
                                       children: [
                                         {
@@ -1262,24 +1262,25 @@
                                             H('在 S2_4 (短头 1 槽) 基础上叠加长头 H4–7 精确零死区 ReLU 稀疏擦写联动，并保留 r/w_bias 微调稀疏阈值', 'promoted', '👑 全场第一（晋级 0.25B Plan A）', '25 组实验全场最高：Wiki 672.39 (-32.65 vs v4!)、Slim400 189.32 (-8.52 破 190!)、ind_rare 6.528 (#1)、ow 73.70%、L6/L11 秩 80.9/43.0')
                                           ],
                                           numbers: '69.26M (+0.15M) · Wiki=672.39 · Slim400=189.32 · ind_rare=6.528 · ow=73.70% (2.709) · L6/L11=80.9/43.0',
-                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                           docUrl: GEN6_DOC,
                                           children: [
                                             {
                                               id: 'gen6_v5a_025b',
-                                              gen: 'Gen 6 · 0.25B 正式决战 (8818)',
-                                              name: 'Iris-1C-v5 Plan A (34L)',
-                                              status: 'running',
-                                              tag: '🚀 0.25B 训练中',
-                                              cardHyp: '假设：S2_12 五件套放至34L/0.25B大幅击穿97.89',
-                                              cardEff: '状态：8818 A800 954步训练中 (149.17M)',
-                                              metric: '0.25B: 8818 训练中 · 34L · 149.17M · mb=32',
+                                              gen: 'Gen 6 · Exp 09 正式定稿',
+                                              name: 'Iris-1C-v5 (Plan A · S2_12)',
+                                              status: 'promoted',
+                                              tag: '👑 正式定稿 v5',
+                                              cardHyp: '假设：S2_12 五件套放至34L/0.25B全面刷新三榜',
+                                              cardEff: '效果：Wiki 96.39 / LAMBADA 14.46% / 寻针84%!',
+                                              metric: '0.25B: Wiki 96.39 · Slim 37.81 · LAMBADA 14.46% (513.7)',
                                               hypotheses: [
-                                                H('将 S2_12 全套机制（分频卷积 + 状态感知门 + H0–3 1槽扫描 + H4–7 稀疏擦写联动 + 槽偏置）合入官方零溢出 Triton 核并全量训练 0.25B，验证其能否在 34L 规模下大幅刷新 97.89 纪录', 'running', '🚀 0.25B 正式训练中', 'Agent 1 实现 + Agent 2 独立审验 VERDICT: PASS（18 核 0 溢出、0 atomic_add、双机续训 0.0 比特等价），8818 实跑 34L mb=32 recompute=0')
+                                                H('将 S2_12 纯原生五件套（分频卷积 + 状态感知门 + H0–3 1槽直流扫描 + H4–7 ReLU稀疏擦写联动 + r/w槽偏置）以 18 核 0 溢出 SM80 Triton 融合落地 34L/0.25B，验证其能否全面超越 v4-P2 与 Plan B', 'promoted', '👑 正式定稿 Iris-1C-v5', '三榜决战完胜定稿：WikiText-2 96.39 (-1.50 vs v4-P2, -18.67 vs RWKV-7)、Slim Full Val 37.81 (-0.35)、OpenAI LAMBADA 14.46% (+1.11% vs v4-P2 z=+3.49, +1.01% vs Plan B z=+3.29, +4.02% vs RWKV-7 z=+9.95)、8-Key 寻针 84%/62%/41% (3.4× vs v4-P2)、真实覆写 87.24% 反超 RWKV-7，Wiki 全部 8 个互斥桶零退步全胜！'),
+                                                H('v5 是否还存在深层残余瓶颈（LAMBADA 尾部与深层稀疏度体检）', 'eliminated', '🔬 暴露 B20/B21（指路 v6）', '配对检验显示 Plan A 在 LAMBADA 赢下 51.5% 篇数与中位数 +0.0359，但极少数错题过度自信（wrong_nll 6.987→7.074）致均值 PPL 513.7 略平于 v4-P2 511.1 (B20)；且深层 L20/L25 H4–7 擦除激活偏低 0.1%/0.8% (B21)')
                                               ],
-                                              numbers: '34L tapered [896..1792] · 149.17M · mb=32 · recompute=0 · seed=2027 · 8818 A800',
-                                              docLabel: '查看代码实现 (models/utils/causalKernelMixer.py)',
-                                              docUrl: 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/models/utils/causalKernelMixer.py'
+                                              numbers: 'Commit a571f8f · 34L · 149.17M · mb=32 (58.7G, 40.8k) · Wiki=96.39 · Slim=37.81 · LAMBADA=14.46%/513.7 · OW=87.24% · Needle 84/62/41%',
+                                              docLabel: '打开 Exp 09 完整决战报告 (docs/exp-09-iris-1c-v5-025b.md)',
+                                              docUrl: GEN6_DOC
                                             }
                                           ]
                                         },
@@ -1297,24 +1298,24 @@
                                             H('1 槽分支究竟只做减法还是双向切换（gamma_dc 遥测验证）', 'promoted', '🏆 机理证实', '实测 L6 gamma_mn=[-0.25,-0.67,+0.57,-0.30] / std=[0.57,0.35,0.16,0.47]——自发演化出直流对消与 1 槽融合双向动态门！')
                                           ],
                                           numbers: '69.24M (+0.13M) · Wiki=674.00 · Slim400=190.38 · 4K=5.160/5.596/5.763',
-                                          docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                          docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                           docUrl: GEN6_DOC,
                                           children: [
                                             {
                                               id: 'gen6_v5b_025b',
-                                              gen: 'Gen 6 · 0.25B 正式决战 (8819)',
-                                              name: 'Iris-1C-v5 Plan B (34L)',
-                                              status: 'running',
-                                              tag: '🚀 0.25B 训练中',
-                                              cardHyp: '假设：纯洁三件套S2_15在34L/0.25B泛化更强',
-                                              cardEff: '状态：8819 A800 954步训练中 (149.14M)',
-                                              metric: '0.25B: 8819 训练中 · 34L · 149.14M · mb=32',
+                                              gen: 'Gen 6 · Exp 09 决战亚军',
+                                              name: 'v5 Plan B (S2_15 · 34L)',
+                                              status: 'eliminated',
+                                              tag: '🥈 决战落选',
+                                              cardHyp: '假设：极简纯洁三件套S2_15在0.25B泛化反超',
+                                              cardEff: '效果：Slim 37.67第1，但LAMBADA 549(+38)落败!',
+                                              metric: '0.25B: Wiki 96.58 · Slim 37.67 · LAMBADA 13.45% (549.0)',
                                               hypotheses: [
-                                                H('将极简纯洁三件套 S2_15（分频卷积 + 状态感知门 + H0–3 1槽扫描，无偏置/无 H4–7 稀疏擦写）放至 34L/0.25B 与 Plan A 正面决战，检验极简结构在 4× 预算下是否泛化反超', 'running', '🚀 0.25B 正式训练中', 'Agent 1 实现 + Agent 2 独立审验 VERDICT: PASS（18 核 0 溢出、0 atomic_add、续训 0.0 比特等价），8819 实跑 34L mb=32 recompute=0')
+                                                H('不加 H4–7 稀疏擦写与槽偏置，仅靠极简三件套 S2_15（分频卷积 + 状态感知门 + H0–3 1槽）能否在 34L/0.25B 反超 Plan A', 'eliminated', '❌ 决战落选（长程回想退步）', '虽在 SlimPajama (37.67, 赢 A 1144/2000 窗) 与 4K 位置 NLL 夺冠，但无 H4–7 稀疏擦写致长头擦除在 L05/L20/L30 塌缩至 0.0–0.1%，引起 LAMBADA PPL 暴退至 549.0 (+37.9 vs v4-P2, 败于 Plan A z=-3.29)、真实覆写退至 87.01%、寻针落后 18%–13%，正式落选！')
                                               ],
-                                              numbers: '34L tapered [896..1792] · 149.14M · mb=32 · recompute=0 · seed=2027 · 8819 A800',
-                                              docLabel: '查看代码实现 (models/utils/causalKernelMixer.py)',
-                                              docUrl: 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/models/utils/causalKernelMixer.py'
+                                              numbers: 'Commit a571f8f · 34L · 149.14M · mb=32 (58.8G, 42.3k) · Wiki=96.58 · Slim=37.67 · LAMBADA=13.45%/549.0 · OW=87.01%',
+                                              docLabel: '打开 Exp 09 双方案对决分析 (docs/exp-09-iris-1c-v5-025b.md)',
+                                              docUrl: GEN6_DOC
                                             },
                                             {
                                               id: 'gen6_s31',
@@ -1329,7 +1330,7 @@
                                                 H('在去偏置纯洁底座 S2_15 上叠加长头 H4–7 ReLU 稀疏擦写联动，可同时超越 S2_15 的总分与覆写', 'promoted', '🏆 晋级（Slim破190 + 覆写第一）', '仅 +0.13M 参数：Wiki 673.71 (-0.29 vs S2_15)、Slim 189.66 (-0.72)、ind_rare 6.530 (-0.034)、ow_acc 73.75% (2.719 全场历史第一！)、L6 秩 80.0')
                                               ],
                                               numbers: '69.24M · Wiki=673.71 · Slim400=189.66 · ind_rare=6.5297 · ow=73.75% (2.719) · L6_er=80.0',
-                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC
                                             },
                                             {
@@ -1345,7 +1346,7 @@
                                                 H('保持 512→r→tanh→512 结构与 FFN=1344 不变，将 value_gate 升至满秩 512 并降 1 层（12L→11L）以对齐参数量，能否超过 12L vg64', 'eliminated', '❌ 淘汰（假设证伪）', '虽多 0.96M 参数 (70.20M)，Wiki 仍大幅落后 +18.14 PPL (692.14 vs 674.00)、Slim 落后 +4.96 (195.34)，证实牺牲层深换满秩 value_gate 血亏！')
                                               ],
                                               numbers: '11L · 70.20M · 75.5k tok/s · Wiki=692.14 · Slim400=195.34 · L6_er=53.1',
-                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC
                                             },
                                             {
@@ -1361,7 +1362,7 @@
                                                 H('保留全部 12 层深度与两层 tanh，将 value_gate 从 rank=64 升至 128（微调 FFN 1344→1312 等参）能否超越 S2_15', 'eliminated', '❌ 淘汰（Wiki 掉 +4.82）', 'Slim400 略优 -0.36 (190.02) 且 4K d1024=5.578 优秀，但砍 32 维 FFN 伤了 novel，Wiki 退步 +4.82 至 678.82，锁死 vg_rank=64！')
                                               ],
                                               numbers: '12L · 69.38M · inter=1312 · Wiki=678.82 · Slim400=190.02 · ow=73.47% · 4K d1024=5.578',
-                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC
                                             },
                                             {
@@ -1377,7 +1378,7 @@
                                                 H('不降层、不砍 FFN（额外白给 +5.05M 参数至 74.29M），将 value_gate 升满秩 512 + tanh 能否超越 69.24M 的 vg64', 'eliminated', '❌ 终审淘汰（彻底证伪）', '即使白给 +5.05M 参数，Wiki (676.45 vs 674.00, +2.45) 与 Slim400 (191.00 vs 190.38, +0.62) 仍双输 vg64！证明 rank=64 的信息瓶颈本身起抗过拟合正则作用，正式锁定 vg_rank=64！')
                                               ],
                                               numbers: '12L · 74.29M (+5.05M) · Wiki=676.45 · Slim400=191.00 · 4K d2048=5.733',
-                                              docLabel: '查看实验索引 (docs/README.md · Exp 09 待 0.25B 决战归档)',
+                                              docLabel: '打开 Exp 09 完整实验报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC
                                             }
                                           ]
@@ -1684,8 +1685,8 @@
       setTimeout(() => { didDrag = false; }, 0);
     });
 
-    // Default focus on overall champion S2_12
-    selectNode('gen6_s212', false);
+    // Default focus on crowned official 0.25B Iris-1C-v5 champion (Plan A S2_12)
+    selectNode('gen6_v5a_025b', false);
     wrap.scrollLeft = wrap.scrollWidth;
     wrap.scrollTop = wrap.scrollHeight;
   </script>

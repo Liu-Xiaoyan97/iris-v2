@@ -1,4 +1,4 @@
-[← 返回总索引](README.md) | 上一篇：[← Exp 07: Iris-1C-v4 纯原生消融与 12 篇架构调研](exp-07-iris-1c-v4-ablations-and-survey.md)
+[← 返回总索引](README.md) | 上一篇：[← Exp 07: Iris-1C-v4 纯原生消融与 12 篇架构调研](exp-07-iris-1c-v4-ablations-and-survey.md) | 下一篇：[Exp 09: Iris-1C-v5 纯原生五件套 0.25B 决战 →](exp-09-iris-1c-v5-025b.md)
 
 # Exp 08: Iris-1C-v4 双方案 0.25B 正式突破（双双打穿 100 PPL！）
 
