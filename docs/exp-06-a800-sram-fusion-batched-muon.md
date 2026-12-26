@@ -28,7 +28,7 @@
 2. **基于实测的 5 核调优取舍（拒绝盲目过度融合）**：
    - 原计划将 `dqkv` 与 `da` 硬合并为 1 个反向核，实测寄存器飙至 `240–255`（occupancy 跌至 `12.5%`，耗时 `4.63 ms`）；拆出轻量的 `_chunk_bwd_da_kernel`（`0.423 ms`）后，总反向耗时从 `4.63 ms` 骤降至 **`2.25 ms`（提速 `2.06×`，34L 每步省 ~650 ms）**；
    - **SM80 编译寄存器审计（Triton 3.6.0）**：全部 17 个 Triton 核均实现 **`0` register spills**（5 个 Chunkwise 核分别用 `168/48, 125/80, 128, 128, 106` regs；其余 12 个融合核全部 `24–80` regs）。
-3. **SM80 `tf32` / `ieee` 自动精度路由（[`_resolve_chunk_dot_precision`](../models/utils/causalKernelMixer.py#L2204)）**：
+3. **SM80 `tf32` / `ieee` 自动精度路由（[`_resolve_chunk_dot_precision`](../models/utils/causalKernelMixer.py#L2420)）**：
    - 默认 `"auto"`：在 CUDA `autocast`（BF16 AMP 训练）中于 SM >= 8.0 自动走 **`tf32` Tensor Core**（156 TFLOPS，10-bit 尾数 + FP32 累加，`g / exp2 / H / da` 全程 FP32/FP64）；在非 autocast（FP32 评测）或 SM < 8.0 自动回退严格 **`ieee`**。
 
 ### 模块二：6 个确定性融合 Triton 核（每层 ~37 个 PyTorch 核 → 6 个核）
@@ -37,11 +37,11 @@
 
 | 融合核 / Autograd 类 | 代码位置 | 替代逻辑与收益 |
 | :--- | :--- | :--- |
-| `_fused_dual_causal_conv1d` | [`causalKernelMixer.py#L2621`](../models/utils/causalKernelMixer.py#L2621) | 原生 `(B, T, C)` 读写，零 `F.pad`/3×`transpose`，支持 `use_cache=True`（**实测快 `5.61×`**） |
-| `_fused_centered_l2_beta` | [`causalKernelMixer.py#L2721`](../models/utils/causalKernelMixer.py#L2721) | 融合 FP32 去均值 + L2 归一 + `sigmoid(beta)` 相乘（含 `||c|| <= 1e-5` 精确截断导数），激活显存砍 6× |
-| `_fused_read_decay_prep` | [`causalKernelMixer.py#L2854`](../models/utils/causalKernelMixer.py#L2854) | 融合读路由去均值 L2 归一 + `sigmoid(td + retention_prior)` + 确定性 `d_prior` 归约 |
-| `_fused_value_residual` | [`causalKernelMixer.py#L2915`](../models/utils/causalKernelMixer.py#L2915) | 融合 `sigmoid(vg)` + `ctx + (vf - ctx) * vg` → FP32 `write_val` |
-| `_fused_soft_rmsnorm_outgate` | [`causalKernelMixer.py#L3016`](../models/utils/causalKernelMixer.py#L3016) | 融合大 `eps=0.25` Soft-RMSNorm + `sigmoid(og)` 乘出 BF16 喂 `history_proj` |
+| `_fused_dual_causal_conv1d` | [`causalKernelMixer.py#L2837`](../models/utils/causalKernelMixer.py#L2837) | 原生 `(B, T, C)` 读写，零 `F.pad`/3×`transpose`，支持 `use_cache=True`（**实测快 `5.61×`**） |
+| `_fused_centered_l2_beta` | [`causalKernelMixer.py#L2937`](../models/utils/causalKernelMixer.py#L2937) | 融合 FP32 去均值 + L2 归一 + `sigmoid(beta)` 相乘（含 `||c|| <= 1e-5` 精确截断导数），激活显存砍 6× |
+| `_fused_read_decay_prep` | [`causalKernelMixer.py#L3070`](../models/utils/causalKernelMixer.py#L3070) | 融合读路由去均值 L2 归一 + `sigmoid(td + retention_prior)` + 确定性 `d_prior` 归约 |
+| `_fused_value_residual` | [`causalKernelMixer.py#L3298`](../models/utils/causalKernelMixer.py#L3298) | 融合 `sigmoid(vg)` + `ctx + (vf - ctx) * vg` → FP32 `write_val` |
+| `_fused_soft_rmsnorm_outgate` | [`causalKernelMixer.py#L3399`](../models/utils/causalKernelMixer.py#L3399) | 融合大 `eps=0.25` Soft-RMSNorm + `sigmoid(og)` 乘出 BF16 喂 `history_proj` |
 | `_fused_silu_mul` (`DenseSwiGLU`) | [`denseSwiGLU.py#L87`](../models/utils/denseSwiGLU.py#L87) | 融合 `F.silu(gate) * up` 前反向，34L 再省 ~1.5 GiB 激活显存 |
 
 ### 模块三：Batched Muon + 高矩阵转置修正 + Foreach AdamW（[`training/muon.py`](../training/muon.py)）

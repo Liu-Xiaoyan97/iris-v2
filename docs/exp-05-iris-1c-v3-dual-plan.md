@@ -23,7 +23,7 @@
    - 新增低秩逐通道输出门 `out_gate_rank = 128`（`sigmoid(out_gate_up(F.silu(out_gate_down(u))))`）置于 `Soft-RMSNorm(states)` 之后，取代帮倒忙的标量 `r_str`。
 4. **仅写入端跨层 `value_first` 残差（`value_gate_rank = 32`，治 B8）**：
    - L1+ 层将第 0 层的 `ctx_0` 经低秩门控混入**记忆写值 `write_val`**，**不碰内容直通分支 `out_proj(F.silu(ctx))`**；第 0 层零冗余参数、推理 `use_cache=True` 零额外缓存（`ctx_0` 纯逐 token 即时重算）；
-   - 新增共享 [`IrisForCausalLM.forward_hidden()`](../models/modeling_iris.py#L412) 并切入 [`evaluate.py`](../evaluate.py#L22)（防止评测漏传 `value_first`）；[`train.py`](../train.py#L167) 的 `enable_recompute()` 同步穿透 `x` 与 `value_first` 双路梯度。
+   - 新增共享 [`IrisForCausalLM.forward_hidden()`](../models/modeling_iris.py#L483) 并切入 [`evaluate.py`](../evaluate.py#L22)（防止评测漏传 `value_first`）；[`train.py`](../train.py#L182) 的 `enable_recompute()` 同步穿透 `x` 与 `value_first` 双路梯度。
 
 - **Agent 2 双配置真机验收（`8819` A800，VERDICT: PASS）**：
   - 方案 1（`147,839,824` 参数，652 张量）与方案 2（`148,655,504` 参数，852 张量）全部通过：FP32 路由均值 `<= 6.05e-9`、3 步 100% 非零梯度、`value_first` 内容支路绝对隔离（`out_proj_diff = 0.0`）、因果误差 `0.0`、增量缓存 `<= 1.11e-6`、BF16 AMP 重算 `0/6/全层` 误差 `0.0`、方案 2 4 步 vs `checkpoint-2` 续训 853 模型张量 + 852 优化器张量全部 **`bit_exact = True`**。

@@ -1,4 +1,4 @@
-[← 返回总索引](README.md) | 上一篇：[← Exp 06: A800 SRAM 核融合与 Batched Muon](exp-06-a800-sram-fusion-batched-muon.md)
+[← 返回总索引](README.md) | 上一篇：[← Exp 06: A800 SRAM 核融合与 Batched Muon](exp-06-a800-sram-fusion-batched-muon.md) | 下一篇：[Exp 08: Iris-1C-v4 0.25B 双方案破百 →](exp-08-iris-1c-v4-025b-breakthrough.md)
 
 # Exp 07: Iris-1C-v4 纯原生靶向消融（Stage 1 & Stage 2）与 12 篇架构文献调研
 
