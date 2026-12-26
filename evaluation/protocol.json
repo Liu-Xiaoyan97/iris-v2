@@ -22,5 +22,19 @@
     "targets_per_window": 1023,
     "context": 1024,
     "total_targets": 2046000
+  },
+  "lambada": {
+    "samples_sha256": "4aa8d02cd17c719165fc8a7887fddd641f43fcafa4b1c806ca8abc31fabdb226",
+    "tokenizer_sha256": "1fe93b6152957cf9cfd6d89002467f789ce8b3f3e000b3a2edf27c808ddd0b9e",
+    "arrays": {
+      "x": "98cb236eaa266efc71419ccef33a701d4f9224c2971f7623c51ae74dcfb8dc68",
+      "y": "6f68f9e6c8ec5fa8bc54d77d8b18d453cdcd23579eb9a1c6f27b250b74b4538a",
+      "ctx_len": "cf68a66e3d003b25087c49c6849e424878a36f2d931d53edff7c222c59bc8d3a",
+      "tgt_len": "f82a3378a2ae7c6975eb270e37f970994eb1c3d4f25269c9000203d5511e4c66"
+    },
+    "examples": 5153,
+    "targets": 6573,
+    "max_seq_len": 225,
+    "prefix": 50256
   }
 }
