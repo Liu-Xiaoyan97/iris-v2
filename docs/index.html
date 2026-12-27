@@ -470,7 +470,7 @@
         <div class="kpi-card">
           <span class="kpi-label">推理状态显存 · 边缘侧常驻</span>
           <span class="kpi-val mono">O(1) 恒定 ~4.5 MB (34L)</span>
-          <span class="kpi-sub">无 KV Cache 膨胀 · 严格先读后写 · Phase-2 零溢出核 <b>48.2k–51.9k tok/s</b></span>
+          <span class="kpi-sub">无 KV Cache 膨胀 · 严格先读后写 · Phase-3 零溢出核 <b>59.0k–61.7k tok/s</b> (45.4G@mb32)</span>
         </div>
       </div>
 
@@ -1296,7 +1296,25 @@
                                                   ],
                                                   numbers: 'Commit 02c033c · 8818 mb=32: 48.2k (56.88G) / mb=44(exp_seg): 48.8k · 8819: 51.9k–52.5k · 0 spills · 0 atomics',
                                                   docLabel: '打开 Exp 09 Phase-2 提速账本 (docs/exp-09-iris-1c-v5-025b.md)',
-                                                  docUrl: GEN6_DOC
+                                                  docUrl: GEN6_DOC,
+                                                  children: [
+                                                    {
+                                                      id: 'gen6_v5_opt_p3',
+                                                      gen: 'Gen 6.6 · Phase-3 提速 (S5)',
+                                                      name: 'v5 Phase-3 SM80 整图外围融合',
+                                                      status: 'eng',
+                                                      tag: '⚙️ 工程晋级',
+                                                      cardHyp: '假设：在线CE+50304对齐+残差LN+Packed SwiGLU再掀25%提速',
+                                                      cardEff: '效果：59.0k–61.7k (+22.4~27.9%!) · 显存-11.44G · 0溢出!',
+                                                      metric: 'Commit cfb8590 · 53核/201特化 0 spills · Wiki差 3.3e-7',
+                                                      hypotheses: [
+                                                        H('基于五层诊断 B24（64槽扫描仅占8.33%，外围 copy_/CE/LayerNorm/SwiGLU/V=50257 Turing 对齐才是真瓶颈），通过在线 Softmax FP32 Triton CE + 词表 50257→50304 Ampere ldg8 对齐消宿主同步 + 68 对残差-LayerNorm 融合 + 零拷贝 Packed Gate+Up SwiGLU + Mixer u 投影一次转换与 int64 stride 加固，能在零精度损下大幅突破 60k tok/s 并大降显存', 'eng', '⚙️ 工程晋级（Agent 2 VERDICT: PASS）', '8818 真 train.py (34L Plan A, rc=0, 关 expandable_segments) 实测：mb=32 从 48.2k→59.0k tok/s (+22.36%, -0.99s/步, 显存 56.88→45.44 GiB 狂降 -11.44 GiB!)；mb=52 飙至 61.7k tok/s (+27.94%, 72.12 GiB)；全 53 核 201 特化 0 溢出、0 atomic；v5 ckpt-954 Wiki 差 3.34e-7、Slim 差 8.82e-8、LAMBADA 0/5153 错判；双方案 4 步 vs 2+2 续训(含 rc=4) 0.0 比特等价！')
+                                                      ],
+                                                      numbers: 'Commit cfb8590 · 8818 mb=32: 59.0k (45.44G, -11.44G) / mb=52: 61.7k (72.12G) · 53核/201特化 0 spills · 0 atomics',
+                                                      docLabel: '查看 Phase-3 提速提交 (cfb8590)',
+                                                      docUrl: GEN6_DOC
+                                                    }
+                                                  ]
                                                 }
                                               ]
                                             }

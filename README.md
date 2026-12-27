@@ -3,7 +3,7 @@
 [![Live Genealogy Showcase](https://img.shields.io/badge/GitHub%20Pages-Iris%20Genealogy%20Tree-10b981?style=for-the-badge)](https://liu-xiaoyan97.github.io/iris-v2/)
 [![Docs](https://img.shields.io/badge/Experiment%20Archive-Exp%2001%20~%2009-3b82f6?style=for-the-badge)](docs/README.md)
 
-**Iris-v2** is a 100% Iris-native pure-diagonal multi-slot linear recurrent language model architecture engineered from first principles — with official **`Iris-1C-v5` (Plan A · `S2_12`, 34L, `149.17M`)** achieving **`96.39` WikiText-2 word-PPL**, **`37.81` SlimPajama Full Val token-PPL**, and **`14.46%` OpenAI LAMBADA accuracy** on `0.25B` SlimPajama tokens (**`-18.67` WikiText PPL & `+4.02%` LAMBADA acc / `-259` LAMBADA PPL ahead of matched RWKV-7 native**) with constant $O(1)$ inference state (`~4.5 MB` across all 34 layers) and Phase-2 zero-spill SM80 Triton SRAM kernels (`48.2k–51.9k tok/s` at `mb=32`, `recompute=0`, `56.9 GiB` peak on a single A800).
+**Iris-v2** is a 100% Iris-native pure-diagonal multi-slot linear recurrent language model architecture engineered from first principles — with official **`Iris-1C-v5` (Plan A · `S2_12`, 34L, `149.17M`)** achieving **`96.39` WikiText-2 word-PPL**, **`37.81` SlimPajama Full Val token-PPL**, and **`14.46%` OpenAI LAMBADA accuracy** on `0.25B` SlimPajama tokens (**`-18.67` WikiText PPL & `+4.02%` LAMBADA acc / `-259` LAMBADA PPL ahead of matched RWKV-7 native**) with constant $O(1)$ inference state (`~4.5 MB` across all 34 layers) and Phase-3 zero-spill SM80 Triton kernels (`59.0k–61.7k tok/s`, `45.4 GiB` peak at `mb=32`, `recompute=0` on a single A800).
 
 > **🌐 Interactive Project Showcase (GitHub Pages)**:
 > Open **[https://liu-xiaoyan97.github.io/iris-v2/](https://liu-xiaoyan97.github.io/iris-v2/)** to explore the complete interactive **Iris Experiment Genealogy Tree (Gen 0 → Gen 6)** — every promoted milestone, every falsified hypothesis, and direct links to every experiment report.
@@ -33,7 +33,7 @@
 | **Iris-1C-v4 P1** (`b44a167`) | 26L tapered, head-stratified + fused erase (`58.0k tok/s`) | `147.91M` | `38.49` | `99.13` | `12.79%` / `572.6` | `-15.93` / `+2.35%` | [Exp 08](docs/exp-08-iris-1c-v4-025b-breakthrough.md) |
 | **Iris-1C-v4 P2** (`b44a167`) | 34L tapered, head-stratified + fused erase (`51.4k tok/s`) | `148.76M` | `38.17` | `97.89` | `13.35%` / **`511.1`** | `-17.17` / `+2.91%` | [Exp 08](docs/exp-08-iris-1c-v4-025b-breakthrough.md) |
 | Iris-1C-v5 Plan B (`S2_15`) | 34L tapered, bandsplit + state-aware gate + H0–3 1-slot DC (runner-up) | `149.14M` | **`37.67`** | `96.58` | `13.45%` / `549.0` | `-18.48` / `+3.01%` | [Exp 09](docs/exp-09-iris-1c-v5-025b.md) |
-| **👑 Iris-1C-v5 (`Plan A · S2_12`, `a571f8f` / `02c033c`)** | **34L tapered, v5 full suite (`48.2k–51.9k tok/s` Phase-2 fused, `0` spills)** | **`149.17M`** | **`37.81`** | **`96.39`** | **`14.46%`** / `513.7` | **`-18.67` / `+4.02%`** | [Exp 09](docs/exp-09-iris-1c-v5-025b.md) |
+| **👑 Iris-1C-v5 (`Plan A · S2_12`, `a571f8f` / `cfb8590`)** | **34L tapered, v5 full suite (`59.0k–61.7k tok/s` Phase-3 fused, `45.4G` @ `mb=32`, `0` spills)** | **`149.17M`** | **`37.81`** | **`96.39`** | **`14.46%`** / `513.7` | **`-18.67` / `+4.02%`** | [Exp 09](docs/exp-09-iris-1c-v5-025b.md) |
 
 ---
 
