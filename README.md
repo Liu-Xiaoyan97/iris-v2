@@ -48,4 +48,4 @@
 - **Model & Zero-Spill SM80 Triton Kernels (`cfb8590` + `6e26fe5`)**: [`models/modeling_iris.py`](models/modeling_iris.py), [`models/utils/causalKernelMixer.py`](models/utils/causalKernelMixer.py), [`models/utils/denseSwiGLU.py`](models/utils/denseSwiGLU.py)
 - **Training, Batched Muon & FP32 Evaluation (`--wiki-samples`, `--slim`, `--lambada`)**: [`train.py`](train.py), [`evaluate.py`](evaluate.py), [`evaluation/protocol.json`](evaluation/protocol.json), [`training/muon.py`](training/muon.py), [`training/core.py`](training/core.py)
 
-- 交接文档:[docs/HANDOFF-v6-tuning-and-scaling.md](docs/HANDOFF-v6-tuning-and-scaling.md)(v6 超参调优与 1B/3B 扩展)
+- 交接文档:[docs/HANDOFF-v6-tuning-and-scaling.md](docs/HANDOFF-v6-tuning-and-scaling.md)(v6 超参调优与 1B/3B tokens 放大)
