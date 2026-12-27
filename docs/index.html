@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 6)</title>
-  <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 6), every promoted milestone and falsified hypothesis." />
+  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 7 / v6)</title>
+  <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 7 / Iris-1C-v6), every promoted milestone and falsified hypothesis." />
   <style>
     :root {
       --background: #f8fafc;
@@ -18,6 +18,7 @@
       --success: #059669;
       --error: #dc2626;
       --warning: #d97706;
+      --running: #ea580c;
       --chart-1: #2563eb;
       --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
     }
@@ -34,6 +35,7 @@
       --success: #34d399;
       --error: #f87171;
       --warning: #fbbf24;
+      --running: #fb923c;
       --chart-1: #60a5fa;
       --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
     }
@@ -438,14 +440,15 @@
     <div class="panel header">
       <div class="header-top">
         <div class="title-block">
-          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 6 / v5</span> · 严格一块一假设）</h1>
+          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 7 / v6</span> · 严格一块一假设）</h1>
           <p>
-            100% 纯 Iris 原生纯对角多槽线性循环语言模型演进全记录 · 每个节点 = 1 项真实实验，点击任意节点在右侧逐条核查 <b>假设内容 / 状态 / 实测效果</b> 并直达 GitHub 实验文档
+            100% 纯 Iris 原生纯对角多槽线性循环语言模型演进全记录 · 每个节点 = 1 项真实实验，点击任意节点在右侧逐条核查 <b>假设内容 / 状态 / 实测效果</b> 并直达 GitHub 实验文档 / 提交
           </p>
         </div>
         <div class="header-actions">
           <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
           <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/README.md" target="_blank" rel="noopener">实验总索引 (Exp 01–09) ↗</a>
+          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/commit/6e26fe5" target="_blank" rel="noopener">Gen 7 / v6 提交 (6e26fe5) ↗</a>
           <button id="theme-toggle" class="btn" type="button">切换深/浅色</button>
         </div>
       </div>
@@ -454,23 +457,23 @@
       <div class="kpi-strip">
         <div class="kpi-card">
           <span class="kpi-label">👑 0.25B 正式冠军 · Iris-1C-v5 (Plan A · S2_12)</span>
-          <span class="kpi-val mono" style="color: var(--success);">96.39 WikiText-2 PPL</span>
-          <span class="kpi-sub">领先同预算 RWKV-7 native (115.06) <b>-18.67 PPL</b> · 较 v4-P2 再降 -1.50</span>
+          <span class="kpi-val mono" style="color: var(--success);">96.39 Wiki · 14.46% LAMBADA</span>
+          <span class="kpi-sub">领先同预算 RWKV-7 (115.06 / 10.44%) <b>-18.67 PPL / +4.02% (z=+9.95)</b> · Slim <b>37.81</b> (Plan B 37.67)</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">🏆 OpenAI LAMBADA 历史第一 · Iris-1C-v5</span>
-          <span class="kpi-val mono" style="color: var(--success);">14.46% Acc / 513.7 PPL</span>
-          <span class="kpi-sub">领先 RWKV-7 (10.44%) <b>+4.02% (z=+9.95)</b> · 8-Key 寻针 84%/62%/41%</span>
+          <span class="kpi-label">🧠 OpenSLM Int Index (no-AM) · 10 模型统一评测</span>
+          <span class="kpi-val mono" style="color: var(--chart-1);">6.71 (v5-B) · 6.18 (v5-A)</span>
+          <span class="kpi-sub">领先 RWKV-7 Native (5.94) <b>+0.77 / +0.24</b> · v5-B 4项: HS 27.14% / ARC-E 33.00% / ARC-C 22.53% / PIQA 56.80%</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">📊 SlimPajama Full Val (2000w) 击穿 38</span>
-          <span class="kpi-val mono" style="color: var(--chart-1);">37.81 (v5) · 37.67 (Plan B)</span>
-          <span class="kpi-sub">均大幅领先 v4-P2 (38.17) · Plan A 真实覆写 87.24% 反超 RWKV-7</span>
+          <span class="kpi-label">🚀 Gen 7 突破 · Iris-1C-v6 (12L 严格 1x LR · S3_9)</span>
+          <span class="kpi-val mono" style="color: var(--success);">428.23 PPL (-240.60 · 1.56×)</span>
+          <span class="kpi-sub">668.83 → <b>428.23</b> · Slim400 125.83 · LAMBADA 40,476 (2.46×) · OW 78.94% · Commit <b>6e26fe5</b></span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">推理状态显存 · 边缘侧常驻</span>
-          <span class="kpi-val mono">O(1) 恒定 ~4.5 MB (34L)</span>
-          <span class="kpi-sub">无 KV Cache 膨胀 · 严格先读后写 · Phase-3 零溢出核 <b>59.0k–61.7k tok/s</b> (45.4G@mb32)</span>
+          <span class="kpi-label">🔥 0.25B 双卡实时对决 · Iris-1C-v6 (34L · mb=32)</span>
+          <span class="kpi-val mono" style="color: var(--running);">v6-init965: EMA 5.163 (-0.119)</span>
+          <span class="kpi-sub">step 139 领先 v5 <b>-0.119 nats</b> · init100@143 EMA 5.254 (-0.031) · <b>57.9k–60.6k tok/s</b> · 46.4G · O(1) ~4.5 MB</span>
         </div>
       </div>
 
@@ -480,7 +483,7 @@
           <button id="btn-all" data-filter="all" class="btn active" type="button">全部实验项</button>
           <button data-filter="promoted" class="btn" type="button">🏆 仅看晋级</button>
           <button data-filter="eliminated" class="btn" type="button">❌ 仅看淘汰</button>
-          <button data-filter="partial" class="btn" type="button">🔬 拆件复用 / 工程 / 基线</button>
+          <button data-filter="partial" class="btn" type="button">🔬 拆件 / 工程 / 基线 / 🔥进行中</button>
         </div>
         <div class="legend-group">
           <span class="legend-item">
@@ -499,6 +502,10 @@
             <span class="swatch" style="border-color: var(--chart-1); background: color-mix(in srgb, var(--chart-1) 16%, transparent);"></span>
             <span><b>⚙️ 工程晋级 / 基准</b></span>
           </span>
+          <span class="legend-item">
+            <span class="swatch" style="border-color: var(--running); background: color-mix(in srgb, var(--running) 20%, transparent);"></span>
+            <span><b>🔥 进行中</b>（0.25B 实时跑测）</span>
+          </span>
         </div>
       </div>
     </div>
@@ -509,7 +516,7 @@
       <!-- Left: Scrollable, Drag-Pannable & Zoomable Genealogy Tree -->
       <div class="panel tree-panel">
         <div class="tree-toolbar">
-          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 6</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
+          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 7 / v6</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
           <div class="zoom-controls">
             <button id="zoom-out" class="zoom-btn" type="button">缩小 −</button>
             <span id="zoom-label" class="mono">80%</span>
@@ -594,6 +601,7 @@
 
     const DOC_BASE = 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/';
     const GEN6_DOC = DOC_BASE + 'exp-09-iris-1c-v5-025b.md';
+    const GEN7_DOC = 'https://github.com/Liu-Xiaoyan97/iris-v2/commit/6e26fe5';
 
     const H = (content, status, statusLabel, effect) => ({ content, status, statusLabel, effect });
 
@@ -615,6 +623,22 @@
       docLabel: '打开 Exp 01 真实基线报告 (docs/exp-01-iris-v2-baseline.md)',
       docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md',
       children: [
+        {
+          id: 'baseline_rwkv7',
+          gen: '外部对照 · 0.25B',
+          name: 'RWKV-7 native (36L 2D矩阵)',
+          status: 'eng',
+          tag: '📏 外部对照',
+          cardHyp: '对照：36L 2D矩阵态(149.95M)基线',
+          cardEff: '基准：115.06 · IntIdx 5.94',
+          metric: '0.25B: Wiki 115.06 · LAMBADA 10.44% · IntIdx(norm) 5.94',
+          hypotheses: [
+            H('在完全同数据序、同 0.25B 预算与 seed 2027 下，建立 36L 2D Householder 矩阵状态 RWKV-7 native 作为全世代统一外部标尺', 'eng', '📏 外部强敌基线', 'WikiText 115.06、OpenAI LAMBADA 10.44% (772.73 PPL)、统一 lm_eval 4 项 OpenSLM IntIdx(norm)=5.94 (HS 26.73% / ARC-E 32.37% / ARC-C 21.33% / PIQA 56.53%)；WikiText 与 LAMBADA（及 IntIdx(acc)）自 Iris-1C-v3 起已被反超，OpenSLM IntIdx(norm) 亦已被 Iris-1C-v4/v5 全面反超')
+          ],
+          numbers: '36L · 149.95M · 36.7k tok/s · 51.77G · Last20=3.8647 · Wiki=115.06 · LAMBADA=10.44%/772.73 · lm_eval(0-shot,bf16): IntIdx(norm)=5.94 (acc 5.21) | HS 26.73% / ARC-E 32.37% / ARC-C 21.33% / PIQA 56.53%',
+          docLabel: '打开 Exp 01 外部对照基线 (docs/exp-01-iris-v2-baseline.md)',
+          docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md'
+        },
         {
           id: 'gen0_sr_inc',
           gen: 'Gen 0 · 旁支',
@@ -639,12 +663,12 @@
           tag: '🏆 晋级',
           cardHyp: '假设：修6坑+ln0+4C换26L+ctx绕卷积破捷径',
           cardEff: '效果：162.68 (-18.92) · 新词反超RWKV-7!',
-          metric: '0.25B: 162.68 (-18.92) · 26L · 149.16M',
+          metric: '0.25B: 162.68 (-18.92) · IntIdx(norm) 5.25 · 26L · 149.16M',
           hypotheses: [
             H('修复 6 项底层缺陷 + 开启 ln0 + 4C SwiGLU 换 26L + RWKV-7 初始化 + ctx 绕过卷积，能打破直通捷径并拉长记忆', 'promoted', '🏆 晋级', 'WikiText 狂降 -18.92 至 162.68（62 篇赢 61 篇），中层半衰期拉长 3.2×，首次新词 novel_all (6.084) 反超 RWKV-7 (6.120)'),
             H('1 槽状态（全网 26.6k 维）能否撑起长程精确回想（Induction）', 'eliminated', '❌ 证伪（暴露 B1）', '生僻精确回想 ind_rare 落后 RWKV-7 9.3 倍（4.747 vs 2.515），独占总差距 77.4%')
           ],
-          numbers: 'Commit e06890b · 26L · 16H×1槽 · 149.16M · 50.9k tok/s · Wiki=162.68 · LAMBADA=1.80%/5706.8',
+          numbers: 'Commit e06890b · 26L · 16H×1槽 · 149.16M · 50.9k tok/s · Wiki=162.68 · LAMBADA=1.80%/5706.8 · lm_eval(0-shot,bf16): IntIdx(norm)=5.25 (acc 5.44) | HS 25.90% / ARC-E 32.20% / ARC-C 21.50% / PIQA 56.04%',
           docLabel: '打开 Exp 01 完整实验报告 (docs/exp-01-iris-v2-baseline.md)',
           docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md',
           children: [
@@ -672,12 +696,12 @@
               tag: '🏆 路线晋级',
               cardHyp: '假设：每头扩至64独立槽(Softmax+1-w)破B1',
               cardEff: '效果：158.41 (-4.27) · 打通多槽但暴露B2–B5',
-              metric: '0.25B: 158.41 (-4.27) · 26L · 148.54M',
+              metric: '0.25B: 158.41 (-4.27) · IntIdx(norm) 5.09 · 26L · 148.54M',
               hypotheses: [
                 H('保持纯对角与三元组契约，将 1 槽扩成 8H×64 槽（容量 32×）可打开精确回想', 'promoted', '🏆 路线晋级', '端到端打通 64 槽，WikiText 降至 158.41 (-4.27)'),
                 H('全正 Softmax 路由 + (1-w) 覆写 + 共享卷积 + 硬 RMSNorm 可直接高效寻址', 'eliminated', '❌ 证伪（暴露 B2–B5）', '产生槽余弦 0.85 糊柜（秩仅 2.0/64）、(1-w) 腰斩长记 60%、空槽噪放 40×、MQAR 死锁 0.3%')
               ],
-              numbers: 'Commit 52911d1 · 26L · 8H×64槽 · 148.54M · Wiki=158.41 · Slim=58.71 · LAMBADA=3.12%/3955.2',
+              numbers: 'Commit 52911d1 · 26L · 8H×64槽 · 148.54M · Wiki=158.41 · Slim=58.71 · LAMBADA=3.12%/3955.2 · lm_eval(0-shot,bf16): IntIdx(norm)=5.09 (acc 5.08) | HS 26.50% / ARC-E 31.90% / ARC-C 21.84% / PIQA 55.39%',
               docLabel: '打开 Exp 02 完整诊断报告 (docs/exp-02-iris-1c-multislot.md)',
               docUrl: DOC_BASE + 'exp-02-iris-1c-multislot.md',
               children: [
@@ -721,12 +745,12 @@
                   tag: '🏆 晋级',
                   cardHyp: '假设：双卷积+带符号L2+纯衰减+SoftRMS治B2–B5',
                   cardEff: '效果：125.12 (-33.29!) · 回想追平RWKV-7!',
-                  metric: '0.25B: 125.12 (-33.29!) · 26L · 148.59M',
+                  metric: '0.25B: 125.12 (-33.29!) · IntIdx(norm) 5.85 · 26L · 148.59M',
                   hypotheses: [
                     H('解耦写/读卷积 + 带符号软单位球 L2 + 移除 (1-w) 改纯衰减 + Soft-RMSNorm(0.25) + Ww=Wr + 分块 gate_muon 可彻底解锁 64 槽', 'promoted', '🏆 晋级', '史上最大单代跃升：WikiText 狂降 -33.29 至 125.12，ind_exact (2.032) 正面追平 RWKV-7 (2.029)，中层秩升至 6.92'),
                     H('软单位球隐式模长 + 标量 r_str 能否区分停用词与实词', 'eliminated', '❌ 证伪（暴露 B6–B8）', '写模长锁死 0.64 致停用词满写，深层 L25 塌缩为秩-1 直流墙，标量 r_str 反帮倒忙')
                   ],
-                  numbers: 'Commit 15fec1c · 26L · 148.59M · Wiki=125.12 · Slim=46.87 · LAMBADA=5.71%/2159.9 · S_erank=6.92',
+                  numbers: 'Commit 15fec1c · 26L · 148.59M · Wiki=125.12 · Slim=46.87 · LAMBADA=5.71%/2159.9 · S_erank=6.92 · lm_eval(0-shot,bf16): IntIdx(norm)=5.85 (acc 6.19) | HS 26.97% / ARC-E 32.15% / ARC-C 20.82% / PIQA 56.47%',
                   docLabel: '打开 Exp 03 完整实验报告 (docs/exp-03-iris-1c-v2-decoupled.md)',
                   docUrl: DOC_BASE + 'exp-03-iris-1c-v2-decoupled.md',
                   children: [
@@ -754,11 +778,11 @@
                       tag: '🥈 并行晋级',
                       cardHyp: '假设：不加层深，纯升级Mixer v3即可超RWKV-7',
                       cardEff: '效果：106.64 (-18.48) · 首超RWKV-7 -8.42!',
-                      metric: '0.25B: 106.64 · 26L · 147.84M',
+                      metric: '0.25B: 106.64 · IntIdx(norm) 5.87 · 26L · 147.84M',
                       hypotheses: [
                         H('保持 26L/4C 不变，仅引入零均值 L2 + 独立写强 β + out_gate(128) + decay_lora(64) + 写端 value_first(32) 即可正面反超 RWKV-7', 'promoted', '🥈 并行晋级', 'WikiText 狂降 -18.48 至 106.64，正面甩开 RWKV-7 (115.06) 达 -8.42 PPL，保留 26L 高速支线')
                       ],
-                      numbers: 'Commit 6d91fd2 · 26L · 147.84M · Wiki=106.64 · Slim=41.16 · LAMBADA=11.72%/691.1 · 35.3k tok/s',
+                      numbers: 'Commit 6d91fd2 · 26L · 147.84M · Wiki=106.64 · Slim=41.16 · LAMBADA=11.72%/691.1 · 35.3k tok/s · lm_eval(0-shot,bf16): IntIdx(norm)=5.87 (acc 6.22) | HS 27.13% / ARC-E 32.37% / ARC-C 21.84% / PIQA 55.98%',
                       docLabel: '打开 Exp 05 双方案报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
                       docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md'
                     },
@@ -770,12 +794,12 @@
                       tag: '🏆 晋级冠军',
                       cardHyp: '假设：Mixer v3 + 34L深化进一步放大容量优势',
                       cardEff: '效果：105.16 (-19.96) · 甩开RWKV-7 -9.90!',
-                      metric: '0.25B: 105.16 · 34L · 148.66M',
+                      metric: '0.25B: 105.16 · IntIdx(norm) 5.84 · 34L · 148.66M',
                       hypotheses: [
                         H('在 Mixer v3 基础上将 FFN 4C→8/3C 换取 26L→34L 深化，能进一步压缩生词与长程回想误差', 'promoted', '🏆 晋级冠军', 'WikiText 达 105.16（领先 RWKV-7 -9.90），β 自发学会 rare/stop=2.18×，深层 S_erank 飙至 9.61'),
                         H('同头内均匀铺开 1..512 时间尺度 + 纯 Sigmoid 衰减是否无瓶颈', 'eliminated', '❌ 证伪（暴露 B11–B15）', 'Suite A–D 揭露单头 220× 槽能量悬崖（oct7 占 85.3%）、长程槽梯度压扁 70×、浅层 FFN 过剩')
                       ],
-                      numbers: 'Commit 6d91fd2 · 34L · 148.66M · Wiki=105.16 · Slim=40.75 · LAMBADA=12.81%/618.8 · 29.9k tok/s',
+                      numbers: 'Commit 6d91fd2 · 34L · 148.66M · Wiki=105.16 · Slim=40.75 · LAMBADA=12.81%/618.8 · 29.9k tok/s · lm_eval(0-shot,bf16): IntIdx(norm)=5.84 (acc 5.86) | HS 27.03% / ARC-E 31.99% / ARC-C 21.16% / PIQA 56.37%',
                       docLabel: '打开 Exp 05 完整报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
                       docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md',
                       children: [
@@ -899,11 +923,11 @@
                           tag: '🥈 并行晋级',
                           cardHyp: '假设：v4三件套在26L高速架构上也能破百',
                           cardEff: '效果：99.13 (72m) · 寻针84%/81%反杀34L!',
-                          metric: '0.25B: 99.13 (-7.51) · 26L · 147.91M',
+                          metric: '0.25B: 99.13 (-7.51) · IntIdx(norm) 6.34 · 26L · 147.91M',
                           hypotheses: [
                             H('头分层 1..2048 + 融合纯对角槽擦除 + 等参渐变 FFN 在 26L/4C 上可同步打穿 100 PPL 并大幅提速', 'promoted', '🥈 并行晋级', '72.0 min (+64.2%) 跑出 99.13 / Slim 38.49，8-Key 寻针 (84%/81%/22%) 与真实覆写 (87.30%) 反杀 34L 与 RWKV-7')
                           ],
-                          numbers: 'Commit b44a167 · 26L [1408..2688] · 147.91M · mb=44 · 58.0k tok/s · Slim=38.49 · LAMBADA=12.79%/572.6',
+                          numbers: 'Commit b44a167 · 26L [1408..2688] · 147.91M · mb=44 · 58.0k tok/s · Slim=38.49 · LAMBADA=12.79%/572.6 · lm_eval(0-shot,bf16): IntIdx(norm)=6.34 (acc 5.98) | HS 26.81% / ARC-E 32.66% / ARC-C 21.84% / PIQA 56.80%',
                           docLabel: '打开 Exp 08 破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
                           docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md'
                         },
@@ -915,12 +939,12 @@
                           tag: '🏆 晋级冠军',
                           cardHyp: '假设：v4三件套在34L深化上全面击穿百点',
                           cardEff: '效果：97.89 (-17.17 vs RWKV!) · 提速+72%',
-                          metric: '0.25B: 97.89 (-7.27) · 34L · 148.76M',
+                          metric: '0.25B: 97.89 (-7.27) · IntIdx(norm) 6.66 · 34L · 148.76M',
                           hypotheses: [
                             H('按头窄带 1..2048 (V1) + 融合纯对角槽擦除 (S2_4) + 等参渐变 FFN & vg64/og96 (B2) 协同落地 0.25B，可闭环 B11/B12/B15', 'promoted', '🏆 晋级冠军', '81.1 min (+72.1%, 68.55G) 跑出 97.89 / Slim 38.17，甩开 RWKV-7 -17.17 PPL，全部常规桶全胜'),
                             H('v4 破百后是否已无深层结构瓶颈', 'eliminated', '❌ 证伪（五层深挖）', '五层法医深挖揪出相干直流杂波 1.9–3.1×、out_gate 盲视 (corr≈0)、冲突旧值 3.1× 与 K=4 卷积撕裂')
                           ],
-                          numbers: 'Commit b44a167 · 34L [896..1792] · 148.76M · mb=40 · 51.4k tok/s · Slim=38.17 · LAMBADA=13.35%/511.1',
+                          numbers: 'Commit b44a167 · 34L [896..1792] · 148.76M · mb=40 · 51.4k tok/s · Slim=38.17 · LAMBADA=13.35%/511.1 · lm_eval(0-shot,bf16): IntIdx(norm)=6.66 (acc 6.07) | HS 26.82% / ARC-E 32.07% / ARC-C 21.76% / PIQA 57.51%',
                           docLabel: '打开 Exp 08 完整破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
                           docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md',
                           children: [
@@ -1273,12 +1297,12 @@
                                               tag: '👑 正式定稿 v5',
                                               cardHyp: '假设：S2_12 五件套放至34L/0.25B全面刷新三榜',
                                               cardEff: '效果：Wiki 96.39 / LAMBADA 14.46% / 寻针84%!',
-                                              metric: '0.25B: Wiki 96.39 · Slim 37.81 · LAMBADA 14.46% (513.7)',
+                                              metric: '0.25B: Wiki 96.39 · Slim 37.81 · LAMBADA 14.46% · IntIdx(norm) 6.18',
                                               hypotheses: [
                                                 H('将 S2_12 纯原生五件套（分频卷积 + 状态感知门 + H0–3 1槽直流扫描 + H4–7 ReLU稀疏擦写联动 + r/w槽偏置）以 18 核 0 溢出 SM80 Triton 融合落地 34L/0.25B，验证其能否全面超越 v4-P2 与 Plan B', 'promoted', '👑 正式定稿 Iris-1C-v5', '三榜决战完胜定稿：WikiText-2 96.39 (-1.50 vs v4-P2, -18.67 vs RWKV-7)、Slim Full Val 37.81 (-0.35)、OpenAI LAMBADA 14.46% (+1.11% vs v4-P2 z=+3.49, +1.01% vs Plan B z=+3.29, +4.02% vs RWKV-7 z=+9.95)、8-Key 寻针 84%/62%/41% (3.4× vs v4-P2)、真实覆写 87.24% 反超 RWKV-7，Wiki 全部 8 个互斥桶零退步全胜！'),
                                                 H('v5 是否还存在深层残余瓶颈（LAMBADA 尾部与深层稀疏度体检）', 'eliminated', '🔬 暴露 B20/B21（指路 v6）', '配对检验显示 Plan A 在 LAMBADA 赢下 51.5% 篇数与中位数 +0.0359，但极少数错题过度自信（wrong_nll 6.987→7.074）致均值 PPL 513.7 略平于 v4-P2 511.1 (B20)；且深层 L20/L25 H4–7 擦除激活偏低 0.1%/0.8% (B21)')
                                               ],
-                                              numbers: 'Commit a571f8f · 34L · 149.17M · mb=32 (58.7G, 40.8k) · Wiki=96.39 · Slim=37.81 · LAMBADA=14.46%/513.7 · OW=87.24% · Needle 84/62/41%',
+                                              numbers: 'Commit a571f8f · 34L · 149.17M · mb=32 (58.7G, 40.8k) · Wiki=96.39 · Slim=37.81 · LAMBADA=14.46%/513.7 · OW=87.24% · Needle 84/62/41% · lm_eval(0-shot,bf16): IntIdx(norm)=6.18 (acc 6.05) | HS 27.08% / ARC-E 32.62% / ARC-C 22.44% / PIQA 56.20%',
                                               docLabel: '打开 Exp 09 完整决战报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC,
                                               children: [
@@ -1312,7 +1336,456 @@
                                                       ],
                                                       numbers: 'Commit cfb8590 · 8818 mb=32: 59.0k (45.44G, -11.44G) / mb=52: 61.7k (72.12G) · 53核/201特化 0 spills · 0 atomics',
                                                       docLabel: '查看 Phase-3 提速提交 (cfb8590)',
-                                                      docUrl: GEN6_DOC
+                                                      docUrl: GEN6_DOC,
+                                                      children: [
+                                                        {
+                                                          id: 'gen7_v60',
+                                                          gen: 'Gen 7 · Stage 1 基线',
+                                                          name: 'V6_0 (12L v5 基线)',
+                                                          status: 'eng',
+                                                          tag: '📏 对照基线',
+                                                          cardHyp: '基准：12L/57.7M v5 Plan A',
+                                                          cardEff: '基线：668.83 · Slim 188.6',
+                                                          metric: '57.7M: Wiki 668.83 · Slim400 188.57 · LAMBADA 99,522',
+                                                          hypotheses: [
+                                                            H('建立严格同种子 (2027)、同数据序、同 1x LR CountedMuon 的 12L Iris-1C-v5 Plan A 对照基线', 'eng', '📏 对照基线', 'Wiki=668.83 · Slim400=188.57 · LAMBADA=99,522.2 · ind_rare=6.5101 · OW=73.98% (2.726) · 4K d1024=6.2240 · Needle d~1010=12.5% · 105.0k tok/s')
+                                                          ],
+                                                          numbers: '12L · 69.26M · 105.0k tok/s · 26.16G · Last20=5.2170 · Wiki=668.83 · Slim400=188.57 · LAMBADA=99,522.2 · ind_rare=6.5101 · OW=73.98% (2.726) · 4K=6.2240 · Needle=12.5%/12.5%',
+                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                          docUrl: GEN7_DOC
+                                                        },
+                                                        {
+                                                          id: 'gen7_v61',
+                                                          gen: 'Gen 7 · Stage 1',
+                                                          name: 'V6_1 (小门控切 AdamW)',
+                                                          status: 'eliminated',
+                                                          tag: '❌ 淘汰',
+                                                          cardHyp: '假设：小门控矩阵切AdamW避扭曲',
+                                                          cardEff: '效果：698.50 (+29.67!)惨败',
+                                                          metric: '57.7M: 698.50 (+29.67!) / Slim 195.92',
+                                                          hypotheses: [
+                                                            H('将 erase_proj / write_strength_proj / dc_proj_short 等极窄小门控矩阵从 Muon 切给 AdamW 能否避免低秩正交化损伤', 'eliminated', '❌ 淘汰（严重证伪）', 'Wiki 暴退 +29.67 至 698.50、Slim 退 +7.35 至 195.92、OW 跌至 73.48%（连卷积一起切 AdamW 的 V6_2 亦退 +28.08 至 696.91），铁证小门控矩阵必须留给 Muon！')
+                                                          ],
+                                                          numbers: '12L · 69.26M · 105.3k tok/s · Wiki=698.50 (+29.67) · Slim400=195.92 · LAMBADA=108,636.7 · ind_rare=6.5814 · OW=73.48% · 4K=6.2797',
+                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                          docUrl: GEN7_DOC
+                                                        },
+                                                        {
+                                                          id: 'gen7_v66',
+                                                          gen: 'Gen 7 · Stage 1',
+                                                          name: 'V6_6 (弃 H2-3 DC 改稀疏)',
+                                                          status: 'eliminated',
+                                                          tag: '❌ 淘汰',
+                                                          cardHyp: '假设：弃H2-3 DC改6头稀疏擦写',
+                                                          cardEff: '效果：671.98 (+3.15)保DC',
+                                                          metric: '57.7M: 671.98 (+3.15) / Slim 190.07',
+                                                          hypotheses: [
+                                                            H('撤掉中短头 H2–3 的 1 槽直流扫描（仅 H0–1 留 DC）并将 H2–3 并入 H4–7 稀疏擦写组（6 头稀疏）能否释放容量', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 退步 +3.15 至 671.98、Slim 退 +1.50 至 190.07、LAMBADA 退至 102,928.9，证实 H0–3 四头短中程 DC 不可删减')
+                                                          ],
+                                                          numbers: '12L · 69.24M · 69.0k tok/s · Wiki=671.98 (+3.15) · Slim400=190.07 · LAMBADA=102,928.9 · ind_rare=6.5211 · OW=74.10% · 4K=6.2311',
+                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                          docUrl: GEN7_DOC
+                                                        },
+                                                        {
+                                                          id: 'gen7_v64',
+                                                          gen: 'Gen 7 · Stage 1',
+                                                          name: 'V6_4 (拆头局部态门+SNR)',
+                                                          status: 'eliminated',
+                                                          tag: '❌ 淘汰',
+                                                          cardHyp: '假设：拆跨头态门改局部门+SNR',
+                                                          cardEff: '效果：673.44 (+4.61)慢28%',
+                                                          metric: '57.7M: 673.44 (+4.61) / Slim 189.70',
+                                                          hypotheses: [
+                                                            H('拆分跨头 out_gate_up 混合，改用每头独立 3 维命中尖峰特征 (raw/spike/ratio) + 头局部态门能否解锁 Cache-HIT 辨识', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 退步 +4.61 至 673.44、LAMBADA 退至 104,380.9、吞吐骤降至 76.1k tok/s，反证 v5 的跨头 out_gate_up 信息汇聚有益')
+                                                          ],
+                                                          numbers: '12L · 69.33M · 76.1k tok/s · Wiki=673.44 (+4.61) · Slim400=189.70 · LAMBADA=104,380.9 · ind_rare=6.5242 · OW=73.90% · 4K=6.2377',
+                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                          docUrl: GEN7_DOC
+                                                        },
+                                                        {
+                                                          id: 'gen7_v65',
+                                                          gen: 'Gen 7 · Stage 1',
+                                                          name: 'V6_5 (S2a 置后 RMSNorm DC)',
+                                                          status: 'eliminated',
+                                                          tag: '❌ 伤长程',
+                                                          cardHyp: '假设：64槽/1槽各自RMSNorm后加',
+                                                          cardEff: '效果：653.1 但LAM退至106k',
+                                                          metric: '57.7M: Wiki 653.09 (-15.74) · LAMBADA 106,016 (+6.5k)',
+                                                          hypotheses: [
+                                                            H('把 1 槽 DC 分支移到 Soft-RMSNorm 之后独立归一化再叠加，能否避开增益互挤', 'eliminated', '❌ 淘汰（严重伤长程回想）', '虽压低局部 Wiki -15.74 (653.09)，但严重损伤长程回想与尾巴：LAMBADA 暴退 +6,493 至 106,015.5、ind_rare 恶化 +0.066 (6.5757)、slim_d9 恶化 +0.054，后续在 S2_7 复测亦败给原版 v5 DC')
+                                                          ],
+                                                          numbers: '12L · 69.26M · 84.3k tok/s · Wiki=653.09 (-15.74) · Slim400=185.35 · LAMBADA=106,015.5 · ind_rare=6.5757 · OW=73.91% · 4K=6.2222',
+                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                          docUrl: GEN7_DOC
+                                                        },
+                                                        {
+                                                          id: 'gen7_v67',
+                                                          gen: 'Gen 7 · Stage 1 二号冠',
+                                                          name: 'V6_7 (S3b u_t 感知擦写)',
+                                                          status: 'promoted',
+                                                          tag: '🏆 晋级',
+                                                          cardHyp: '假设：erase/beta改看u_t冲突',
+                                                          cardEff: '效果：662.70 (-6.13)零参胜',
+                                                          metric: '57.7M: 662.70 (-6.13) / Slim 186.96 (-1.61)',
+                                                          hypotheses: [
+                                                            H('零新增参数（CA-WE / S3b）：将 erase_proj 与 write_strength_proj 的输入从卷积隐态改为当前层归一化内容 u_t，使其直接感知前层预测冲突与实词惊喜度', 'promoted', '🏆 晋级（零参全胜）', '零额外参数：Wiki 降 -6.13 至 662.70、Slim 降 -1.61 至 186.96、ind_rare/ind_exact/4K d1024 (6.2102) 全线优于基线，汇入最终 Gen 7 三件套！')
+                                                          ],
+                                                          numbers: '12L · 69.26M (+0 params) · 96.0k tok/s · Wiki=662.70 (-6.13) · Slim400=186.96 · LAMBADA=99,530.9 · ind_rare=6.5028 · OW=73.94% · 4K=6.2102',
+                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                          docUrl: GEN7_DOC
+                                                        },
+                                                        {
+                                                          id: 'gen7_v68',
+                                                          gen: 'Gen 7 · Stage 1 头号冠',
+                                                          name: 'V6_8 (taper0.5+残差标量)',
+                                                          status: 'promoted',
+                                                          tag: '🏆 头号晋级',
+                                                          cardHyp: '假设：taper=0.50+逐层残差标量',
+                                                          cardEff: '效果：641.42 (-27.41!)全胜',
+                                                          metric: '57.7M: 641.42 (-27.41!) / Slim 182.15 (-6.42)',
+                                                          hypotheses: [
+                                                            H('将等参渐变 FFN 斜率从 1/3 加陡至 taper=0.50，并在每层引入 2 个可学习残差缩放标量 (res_mixer, res_ffn)，缓解浅层冗余与深层残差幅值失衡', 'promoted', '🏆 头号晋级（全场横扫）', '零增参零降速 (104.8k tok/s)：Wiki 暴降 -27.41 至 641.42、Slim 降 -6.42 至 182.15、LAMBADA 降 -5,806 至 93,715.8、ind_rare 降 -0.112、OW 涨 +0.46% 至 74.44%、Needle d~1010 翻倍 12.5%→25.0%！')
+                                                          ],
+                                                          numbers: '12L · 69.26M (+24 scalars) · 104.8k tok/s · Wiki=641.42 (-27.41) · Slim400=182.15 · LAMBADA=93,715.8 · ind_rare=6.3981 · OW=74.44% · 4K=6.1807 · Needle d~1010=25.0%',
+                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                          docUrl: GEN7_DOC,
+                                                          children: [
+                                                            {
+                                                              id: 'gen7_s21',
+                                                              gen: 'Gen 7 · Stage 2 拆解',
+                                                              name: 'S2_1 (单用 taper=0.50)',
+                                                              status: 'partial',
+                                                              tag: '🔬 拆解验证',
+                                                              cardHyp: '拆解：单测FFN taper=0.50',
+                                                              cardEff: '效果：660.64 (-8.19)针25%',
+                                                              metric: '57.7M: 660.64 (-8.19) / Slim 186.52 · 107.1k',
+                                                              hypotheses: [
+                                                                H('固定标准残差，仅将 FFN taper 从 1/3 提至 0.50，量化深重 FFN 分配的独立收益', 'partial', '🔬 拆解证实（独立有效）', '吞吐反升至 107.1k tok/s，单独贡献 -8.19 PPL (660.64)、Slim -2.05 (186.52) 并把长距 Needle d~1010 翻倍至 25.0%')
+                                                              ],
+                                                              numbers: '12L · 69.26M · 107.1k tok/s · Wiki=660.64 (-8.19) · Slim400=186.52 · LAMBADA=99,515.8 · ind_rare=6.4781 · OW=73.84% · 4K=6.2215 · Needle d~1010=25.0%',
+                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                              docUrl: GEN7_DOC
+                                                            },
+                                                            {
+                                                              id: 'gen7_s22',
+                                                              gen: 'Gen 7 · Stage 2 拆解',
+                                                              name: 'S2_2 (单用 res_scale)',
+                                                              status: 'partial',
+                                                              tag: '🔬 拆解验证',
+                                                              cardHyp: '拆解：单测2残差标量净贡献',
+                                                              cardEff: '效果：645.63 (-23.20!)主因',
+                                                              metric: '57.7M: 645.63 (-23.20!) / Slim 183.06',
+                                                              hypotheses: [
+                                                                H('保持 v5 原版 FFN taper=1/3，仅加 24 个可学习标量 (res_mixer, res_ffn)，验证 V6_8 暴涨的核心驱动力', 'partial', '🔬 拆解证实（贡献 85%）', '24 个标量单枪匹马砸降 -23.20 PPL (645.63)、LAMBADA 降至 93,796.4、OW 飙至 74.51%，学得缩放值一致上冲至 ~1.15，揭示深层残差幅值严重受阻！')
+                                                              ],
+                                                              numbers: '12L · 69.26M (+24 scalars) · 105.1k tok/s · Wiki=645.63 (-23.20) · Slim400=183.06 · LAMBADA=93,796.4 · OW=74.51% · 4K=6.1792 · res_mixer/ffn≈1.15',
+                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                              docUrl: GEN7_DOC
+                                                            },
+                                                            {
+                                                              id: 'gen7_s23',
+                                                              gen: 'Gen 7 · Stage 2',
+                                                              name: 'S2_3 (512维向量 res_scale)',
+                                                              status: 'eliminated',
+                                                              tag: '❌ 淘汰',
+                                                              cardHyp: '假设：标量升512维向量解耦缩放',
+                                                              cardEff: '效果：645.36 (+3.94输V6_8)',
+                                                              metric: '57.7M: 645.36 (+3.94 vs V6_8) · 91.0k',
+                                                              hypotheses: [
+                                                                H('将 res_hist / res_out / res_ffn 从单标量扩为 512 维逐通道向量 (+18.4k 参) 能否提供更精细的残差调节', 'eliminated', '❌ 淘汰（证伪向量化）', '反而比 24 个纯标量的 V6_8 (641.42) 退步 +3.94 PPL (645.36)、LAMBADA 退 +3,252 (96,967.6) 且降速 -13%，因高维分散梯度导致幅值仅挪至 1.05–1.10，铁证全局纯标量远胜向量！')
+                                                              ],
+                                                              numbers: '12L · 69.28M · 91.0k tok/s · Wiki=645.36 (+3.94 vs V6_8) · Slim400=182.94 · LAMBADA=96,967.6 · OW=74.24% · 4K=6.1893',
+                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                              docUrl: GEN7_DOC
+                                                            },
+                                                            {
+                                                              id: 'gen7_s29',
+                                                              gen: 'Gen 7 · Stage 2 否决',
+                                                              name: 'S2_9 (key_ema 去偏 · 否决)',
+                                                              status: 'eliminated',
+                                                              tag: '❌ 原则否决',
+                                                              cardHyp: '假设：H4-7键因果EMA去偏',
+                                                              cardEff: '效果：V6_3慢42%·原则否决',
+                                                              metric: 'V6_3: 666.95 @ 60.5k · S2_9 原则否决不晋级',
+                                                              hypotheses: [
+                                                                H('在长头 H4–7 引入因果 key EMA 去偏状态（Stage 1 V6_3 仅降 -1.88 至 666.95 且速度腰斩至 60.5k，Stage 2 拟以 S2_9 key_ema=0.3 组合）', 'eliminated', '❌ 原则否决（永久淘汰）', '违背 100% 纯 Iris 原生架构与零额外隐态极简原则，且 Stage 1 实测吞吐暴跌 -42.4% (105.0k→60.5k)、显存暴涨 +10.86 GiB，直接一票否决！')
+                                                              ],
+                                                              numbers: 'Stage 1 V6_3 实测: 60.5k tok/s · 37.02G · Wiki=666.95 (-1.88) · OW=73.76% · Stage 2 S2_9 (key_ema=0.3) 原则否决淘汰',
+                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                              docUrl: GEN7_DOC
+                                                            },
+                                                            {
+                                                              id: 'gen7_s212',
+                                                              gen: 'Gen 7 · Stage 2 晋级',
+                                                              name: 'S2_12 (3解耦标量+S3b)',
+                                                              status: 'promoted',
+                                                              tag: '🏆 晋级',
+                                                              cardHyp: '假设：hist/out/ffn三标量+S3b',
+                                                              cardEff: '效果：590.39 (-78.44!)晋级',
+                                                              metric: '57.7M: 590.39 (-78.44!) / Slim 169.15 · 121.2k',
+                                                              hypotheses: [
+                                                                H('紧扣 Iris 内容/历史双投影解耦原理，将残差标量拆为 res_hist / res_out / res_ffn 三路独立标量（LR5）并叠加 S3b + taper=0.50 + 原版 v5 DC', 'promoted', '🏆 晋级（击穿 600 PPL）', 'Wiki 狂砸 -78.44 至 590.39、Slim 降至 169.15、LAMBADA 降至 75,785.3、OW 升至 75.31%！遥测显示模型自发放大历史与 FFN (res_hist 1.63–1.79 / res_ffn 1.61–1.70) 而克制直通内容 (res_out 1.10–1.39)！')
+                                                              ],
+                                                              numbers: '12L · 69.26M (+36 scalars) · 121.2k tok/s · 21.53G · Wiki=590.39 (-78.44) · Slim400=169.15 · LAMBADA=75,785.3 · ind_rare=6.1897 · OW=75.31% · 4K=6.0650',
+                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                              docUrl: GEN7_DOC,
+                                                              children: [
+                                                                {
+                                                                  id: 'gen7_s214',
+                                                                  gen: 'Gen 7 · Stage 2 消融',
+                                                                  name: 'S2_14 (2耦合标量对比)',
+                                                                  status: 'eliminated',
+                                                                  tag: '❌ 淘汰',
+                                                                  cardHyp: '假设：不拆hist/out仅2标量',
+                                                                  cardEff: '效果：594.57 (+4.18)须解耦',
+                                                                  metric: '57.7M: 594.57 (+4.18 vs S2_12) · OW 74.86%',
+                                                                  hypotheses: [
+                                                                    H('在相同 LR5 + S3b + taper=0.50 下，将 history_proj 与 out_proj 合并共享 1 个 res_mixer 标量能否追平 3 解耦标量 S2_12', 'eliminated', '❌ 淘汰（证实解耦必要）', '全部核心指标落后 S2_12：Wiki +4.18 (594.57 vs 590.39)、LAMBADA +2,819 (78,604.4)、OW -0.45% (74.86%)，铁证内容/历史支路必须拥有独立残差标量')
+                                                                  ],
+                                                                  numbers: '12L · 69.26M · 122.6k tok/s · Wiki=594.57 (+4.18 vs S2_12) · Slim400=169.87 · LAMBADA=78,604.4 · ind_rare=6.2152 · OW=74.86% · 4K=6.0716',
+                                                                  docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                  docUrl: GEN7_DOC
+                                                                },
+                                                                {
+                                                                  id: 'gen7_s216',
+                                                                  gen: 'Gen 7 · Stage 2 消融',
+                                                                  name: 'S2_16 (三频卷积 K4/K3/K2)',
+                                                                  status: 'eliminated',
+                                                                  tag: '❌ 淘汰',
+                                                                  cardHyp: '假设：双频K4/K2扩三频K4/3/2',
+                                                                  cardEff: '效果：590.88 (+0.49)慢19%',
+                                                                  metric: '57.7M: 590.88 (+0.49 vs S2_12) · 98.2k',
+                                                                  hypotheses: [
+                                                                    H('在 S2_12 底座上引入渐进三频卷积（H0–3: K=4, H4–5: K=3, H6–7: K=2）能否进一步优化中长头特征', 'eliminated', '❌ 淘汰（零收益且慢 19%）', '多花 +0.03M 参数且吞吐暴跌 -19% (121.2k→98.2k)，Wiki (+0.49 至 590.88)、LAMBADA (+1,997)、4K (+0.008) 均逊于极简双频 K4/K2，淘汰！')
+                                                                  ],
+                                                                  numbers: '12L · 69.29M · 98.2k tok/s · Wiki=590.88 (+0.49 vs S2_12) · Slim400=169.09 · LAMBADA=77,782.6 · OW=75.20% · 4K=6.0732',
+                                                                  docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                  docUrl: GEN7_DOC
+                                                                },
+                                                                {
+                                                                  id: 'gen7_s27',
+                                                                  gen: 'Gen 7 · Stage 2 消融',
+                                                                  name: 'S2_7 (S2a 单位范数 DC)',
+                                                                  status: 'eliminated',
+                                                                  tag: '❌ 淘汰',
+                                                                  cardHyp: '假设：S2a置后单位范数DC',
+                                                                  cardEff: '效果：593.92 · LAM退+7.4k',
+                                                                  metric: '57.7M: 593.92 (+3.53 vs S2_12) · LAM 83.2k',
+                                                                  hypotheses: [
+                                                                    H('在 S2_12 底座上用 S2a post-unit-norm DC 替换原版 v5 DC 能否兼顾局部与长程', 'eliminated', '❌ 淘汰（DC 改写证伪）', '较原版 v5 DC (S2_12) 全线退步：Wiki +3.53 (593.92)、Slim +1.13 (170.28)、LAMBADA 暴退 +7,402 (83,187.0)、ind_rare +0.075 (6.2650)，锁死原版 v5 DC！')
+                                                                  ],
+                                                                  numbers: '12L · 69.26M · 101.0k tok/s · Wiki=593.92 (+3.53 vs S2_12) · Slim400=170.28 · LAMBADA=83,187.0 · ind_rare=6.2650 · OW=75.06% · 4K=6.0967',
+                                                                  docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                  docUrl: GEN7_DOC
+                                                                },
+                                                                {
+                                                                  id: 'gen7_s215',
+                                                                  gen: 'Gen 7 · Stage 2 消融',
+                                                                  name: 'S2_15 (S2c √M 缩放 DC)',
+                                                                  status: 'eliminated',
+                                                                  tag: '❌ 淘汰',
+                                                                  cardHyp: '假设：1槽DC按√M重标定(S2c)',
+                                                                  cardEff: '效果：615.13 (+24.74!)证伪',
+                                                                  metric: '57.7M: 615.13 (+24.74 vs S2_12!) · LAM 86.6k',
+                                                                  hypotheses: [
+                                                                    H('在原版 v5 DC 减法路径中引入 √M 幅值缩放校正 (S2c) 能否改善 64 槽与 1 槽量纲匹配', 'eliminated', '❌ 淘汰（严重证伪）', 'Wiki 暴退 +24.74 至 615.13、Slim 退 +5.73 至 174.88、LAMBADA 暴退 +10,785 至 86,569.8，彻底封盘 DC 改写方向！')
+                                                                  ],
+                                                                  numbers: '12L · 69.26M · 108.6k tok/s · Wiki=615.13 (+24.74 vs S2_12) · Slim400=174.88 · LAMBADA=86,569.8 · ind_rare=6.3034 · OW=74.82% · 4K=6.1220',
+                                                                  docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                  docUrl: GEN7_DOC
+                                                                },
+                                                                {
+                                                                  id: 'gen7_s219',
+                                                                  gen: 'Gen 7 · Stage 2 核弹',
+                                                                  name: 'S2_19 (5标量解耦流+x_scale)',
+                                                                  status: 'promoted',
+                                                                  tag: '🏆 核弹突破',
+                                                                  cardHyp: '假设：加x_scale成5标量残差流',
+                                                                  cardEff: '效果：454.87 (-213.96!)破!',
+                                                                  metric: '57.7M: 454.87 (-213.96!) / Slim 132.17 · LAM 44.7k',
+                                                                  hypotheses: [
+                                                                    H('在 3 支路标量基础上再给主干残差流 x 赋予逐子层可学习收缩标量 (res_xm, res_xf)，形成 5 标量解耦残差流 (+60 标量)，打破 Pre-Norm 深度方差累积', 'promoted', '🏆 核弹突破（单步 -135.5 PPL!）', '惊天突破：Wiki 从 590.39 一举砸穿至 454.87 (-213.96 vs V6_0 / -135.52 vs S2_12!!)、Slim 暴降至 132.17、LAMBADA 砍半至 44,684.9 (2.23×)、OW 飙至 78.56% (+4.58%)、4K 降 -0.485 至 5.739！模型自发将主干学至 res_xm≈0.86 / res_xf≈0.82 呈稳定遗忘收缩！')
+                                                                  ],
+                                                                  numbers: '12L · 69.26M (+60 scalars) · 113.6k tok/s · 21.52G · Wiki=454.87 (-213.96) · Slim400=132.17 · LAMBADA=44,684.9 · ind_rare=5.5493 · OW=78.56% (3.372) · 4K=5.7387 · xm≈0.83–0.89 / xf≈0.77–0.88',
+                                                                  docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                  docUrl: GEN7_DOC,
+                                                                  children: [
+                                                                    {
+                                                                      id: 'gen7_s31',
+                                                                      gen: 'Gen 7 · Stage 3 (1x LR)',
+                                                                      name: 'S3_1 (纯 x_scale 24标量·1x)',
+                                                                      status: 'partial',
+                                                                      tag: '🔬 机制核证',
+                                                                      cardHyp: '消融：纯24个x_scale(严格1x)',
+                                                                      cardEff: '效果：517.54 (-151.29!)1x',
+                                                                      metric: '57.7M (1x LR): 517.54 (-151.29!) · 145.4k · 16.8G',
+                                                                      hypotheses: [
+                                                                        H('彻底移除 5x LR 拐杖（严格 1x LR），撤掉 taper 与 S3b 与支路标量，全网仅加 24 个主干缩放标量 (res_xm, res_xf)，核查纯架构红利', 'partial', '🔬 机制核证（纯架构暴涨）', '零 LR 调优、全网仅 +24 个标量，单枪匹马暴降 -151.29 PPL (668.83→517.54)、Slim 150.40、OW 77.00%、4K 5.8806，彻底粉碎“LR 红利”质疑！')
+                                                                      ],
+                                                                      numbers: '12L · 69.26M (+24 scalars) · strict 1x LR · 145.4k tok/s · 16.84G · Wiki=517.54 (-151.29) · Slim400=150.40 · LAMBADA=60,814.5 · OW=77.00% · 4K=5.8806',
+                                                                      docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                      docUrl: GEN7_DOC
+                                                                    },
+                                                                    {
+                                                                      id: 'gen7_s32',
+                                                                      gen: 'Gen 7 · Stage 3 (1x LR)',
+                                                                      name: 'S3_2 (5标量 init1.0 · 1x)',
+                                                                      status: 'promoted',
+                                                                      tag: '✅ 1x基座',
+                                                                      cardHyp: '假设：5标量init1.0严格1x LR',
+                                                                      cardEff: '效果：516.79 (-152.04)1x',
+                                                                      metric: '57.7M (1x LR): 516.79 (-152.04) / Slim 150.10',
+                                                                      hypotheses: [
+                                                                        H('在严格 1x LR 下运行 5 标量解耦残差流 (x_init=1.0) + taper=0.50，观察 220 步内主干标量的自然收敛轨迹', 'promoted', '✅ 晋级（锁定初值律）', '严格 1x LR 暴降 -152.04 PPL 至 516.79，同时发现从 1.0 起步在短步数内 res_xm/xf 仅走至 ~0.90（尚未抵达 S2_19 的 ~0.84 最优吸引子），直接催生无 LR 拐杖的物理初值 init=0.85！')
+                                                                      ],
+                                                                      numbers: '12L · 69.26M · strict 1x LR · 115.0k tok/s · 20.77G · Wiki=516.79 (-152.04) · Slim400=150.10 · LAMBADA=58,501.3 · OW=77.05% · 4K=5.9017 · xm/xf≈0.90',
+                                                                      docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                      docUrl: GEN7_DOC,
+                                                                      children: [
+                                                                        {
+                                                                          id: 'gen7_s36',
+                                                                          gen: 'Gen 7 · Stage 3 (1x LR)',
+                                                                          name: 'S3_6 (5标量 init0.85+S3b)',
+                                                                          status: 'promoted',
+                                                                          tag: '🏆 晋级',
+                                                                          cardHyp: '假设：1x LR+init0.85+S3b',
+                                                                          cardEff: '效果：430.44 (-238.39!)1x',
+                                                                          metric: '57.7M (1x LR): 430.44 (-238.39!) / Slim 126.54',
+                                                                          hypotheses: [
+                                                                            H('保持严格 1x LR（零 LR 调优），直接将主干缩放初始化在 12L 自然吸引子 x_init=0.85，叠加 taper=0.50 + S3b，能否一举反超 5x LR 的 S2_19', 'promoted', '🏆 晋级（零拐杖反杀 -24.43!）', 'Wiki 暴砸至 430.44 (-238.39 vs V6_0，正面反杀 5x LR S2_19 达 -24.43 PPL！)、Slim 126.54、LAMBADA 42,476.2 (0.3% acc)、OW 78.74% (3.383)、4K 5.6814，且 res_xm/xf 稳态锚定在 0.83–0.86 不漂移！')
+                                                                          ],
+                                                                          numbers: '12L · 69.26M · strict 1x LR · 113.5k tok/s · 21.19G · Wiki=430.44 (-238.39) · Slim400=126.54 · LAMBADA=42,476.2 (0.3%) · ind_rare=5.4421 · OW=78.74% (3.383) · 4K=5.6814',
+                                                                          docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                          docUrl: GEN7_DOC,
+                                                                          children: [
+                                                                            {
+                                                                              id: 'gen7_s38',
+                                                                              gen: 'Gen 7 · Stage 3 消融',
+                                                                              name: 'S3_8 (init0.85 去 S3b)',
+                                                                              status: 'eliminated',
+                                                                              tag: '❌ 证伪去S3b',
+                                                                              cardHyp: '消融：S3_6撤掉S3b验CA-WE',
+                                                                              cardEff: '效果：441.85 (+11.41)全败',
+                                                                              metric: '57.7M (1x LR): 441.85 (+11.41 vs S3_6!)',
+                                                                              hypotheses: [
+                                                                                H('在 5 标量 init=0.85 + taper=0.50 (严格 1x LR) 底座上移除零参 S3b（u_t 感知擦写），检验强残差流下 S3b 是否仍不可替代', 'eliminated', '❌ 淘汰（反证 S3b 11项全胜！）', '撤掉 S3b 后全部 11 项核心指标一致恶化：Wiki +11.41 (441.85 vs 430.44)、Slim +2.37 (128.91)、LAMBADA +2,409 (44,885.1)、ind_rare +0.074 (5.5163)、OW -0.29% (78.45%)、4K +0.024 (5.7058)，一锤锁定 S3b 必留！')
+                                                                              ],
+                                                                              numbers: '12L · 69.26M · strict 1x LR · 114.5k tok/s · Wiki=441.85 (+11.41 vs S3_6) · Slim400=128.91 · LAMBADA=44,885.1 · ind_rare=5.5163 · OW=78.45% · 4K=5.7058',
+                                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                              docUrl: GEN7_DOC
+                                                                            },
+                                                                            {
+                                                                              id: 'gen7_s37',
+                                                                              gen: 'Gen 7 · Stage 3 消融',
+                                                                              name: 'S3_7 (+ x0_anchor 锚点)',
+                                                                              status: 'eliminated',
+                                                                              tag: '❌ 淘汰',
+                                                                              cardHyp: '假设：追加词嵌入锚点x0防遗忘',
+                                                                              cardEff: '效果：453.02 (+22.58)x0→0',
+                                                                              metric: '57.7M (1x LR): 453.02 (+22.58 vs S3_6!)',
+                                                                              hypotheses: [
+                                                                                H('在 S3_6 的 5 标量残差流上追加词嵌入锚点项 res_x0 * x0 能否防止残差收缩丢失浅层语义', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 暴退 +22.58 至 453.02、Slim 退 +6.19 至 132.73、LAMBADA 退 +6,267 至 48,743.6，学出的 res_x0 权重全部塌缩在 -0.003..+0.004 附近，证实 Iris 自带 out_proj 无需 x0 锚点！')
+                                                                              ],
+                                                                              numbers: '12L · 69.26M · strict 1x LR · 105.3k tok/s · Wiki=453.02 (+22.58 vs S3_6) · Slim400=132.73 · LAMBADA=48,743.6 · OW=78.21% · res_x0∈[-0.003,+0.004]',
+                                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                              docUrl: GEN7_DOC
+                                                                            },
+                                                                            {
+                                                                              id: 'gen7_s310',
+                                                                              gen: 'Gen 7 · Stage 3 消融',
+                                                                              name: 'S3_10 (init=0.78 U型证伪)',
+                                                                              status: 'eliminated',
+                                                                              tag: '❌ 淘汰(证U型)',
+                                                                              cardHyp: '假设：压低x_init=0.78测底',
+                                                                              cardEff: '效果：492.59 (+62.15)证U型',
+                                                                              metric: '57.7M (1x LR): 492.59 (+62.15 vs S3_6!)',
+                                                                              hypotheses: [
+                                                                                H('将主干初值从 0.85 进一步压低至 x_init=0.78，测试收益是否单调递增还是存在物理 U 型谷底', 'eliminated', '❌ 淘汰（确立 U 型谷底律）', 'Wiki 暴退 +62.15 至 492.59、Slim 退 +15.99 至 142.53、LAMBADA 退 +17,380 至 59,855.7，且模型将 res_xm/xf 强行拉回 0.85–0.87！严证深度保持率 ∏s_x 存在精准 U 型物理最优点！')
+                                                                              ],
+                                                                              numbers: '12L · 69.26M · strict 1x LR · 117.5k tok/s · Wiki=492.59 (+62.15 vs S3_6) · Slim400=142.53 · LAMBADA=59,855.7 · OW=77.49% · 4K=5.8253 · 反弹至0.85–0.87',
+                                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                              docUrl: GEN7_DOC
+                                                                            },
+                                                                            {
+                                                                              id: 'gen7_s39',
+                                                                              gen: 'Gen 7 · 12L 严格1x总冠',
+                                                                              name: 'S3_9 (taper0.6+5标量+S3b)',
+                                                                              status: 'promoted',
+                                                                              tag: '👑 12L总冠军',
+                                                                              cardHyp: '假设：taper0.6+5标量0.85+S3b',
+                                                                              cardEff: '效果：428.23(-240.6/1.56×)',
+                                                                              metric: '57.7M (1x LR): Wiki 428.23 (-240.60 · 1.562×) · LAM 40,476 (2.46×)',
+                                                                              hypotheses: [
+                                                                                H('将等参渐变 FFN 加陡至 taper=0.60，配合 5 标量解耦残差流 (x_init=0.85) 与零参 S3b（严格 1x LR，零 LR 调优），冲刺 12L 架构极限', 'promoted', '👑 Gen 7 12L 全场总冠军（晋级 0.25B）', '史上最炸裂单代飞跃：Wiki 428.23（暴降 -240.60 / 1.562× vs v5 668.83!）、Slim400 125.83 (-62.74)、LAMBADA 40,476.0 (2.46×!)、ind_rare 5.4414 (-1.069)、OW 78.94% (+4.96% / margin 3.426)、4K d1024 5.6392 (-0.585)、Needle d~1010 25.0% (2×)，全维度零妥协封王！')
+                                                                              ],
+                                                                              numbers: '12L · 69.26M (+60 scalars) · strict 1x LR · 117.6k tok/s · 21.52G · Wiki=428.23 (-240.60 / 1.562×) · Slim400=125.83 · LAMBADA=40,476.0 (2.46×) · ind_rare=5.4414 · OW=78.94% (3.426) · 4K=5.6392 · Needle d~1010=25.0%',
+                                                                              docLabel: '查看 Gen 7 / Iris-1C-v6 核心提交 (6e26fe5)',
+                                                                              docUrl: GEN7_DOC,
+                                                                              children: [
+                                                                                {
+                                                                                  id: 'gen7_v6_eng',
+                                                                                  gen: 'Gen 7 · 融合 & 34L探针',
+                                                                                  name: 'Iris-1C-v6 融合+34L探针',
+                                                                                  status: 'eng',
+                                                                                  tag: '⚙️ 融合通关',
+                                                                                  cardHyp: '假设：5标量+S3b融合+34L探针',
+                                                                                  cardEff: '效果：424特化0溢出·s_x≈.96',
+                                                                                  metric: 'Commit 6e26fe5 · 35核/424特化 0 spills · 34L s_x≈0.96',
+                                                                                  hypotheses: [
+                                                                                    H('将 5 标量解耦残差流（34L 仅 +170 标量）直接融合进 _FusedResidualLayerNorm 与 _FusedHistoryOutProj，并将零参 S3b 融合进分频预处理，默认严格 1x LR 且 100% 向后兼容 v3/v4/v5', 'eng', '⚙️ 工程通关（Agent 2 VERDICT: PASS）', '全 35 个 Triton 核 / 424 个特化 0 register spills、0 atomics、0 host syncs，Agent 2 独立审查 VERDICT: PASS，34L A800 稳跑 59.2k–59.5k tok/s（零速度回归）'),
+                                                                                    H('34L/149M 双向深度稳定性探针：从 x_init=1.000 与 x_init=0.946 (e^{-3.8/68}) 两侧在真实 954 步 schedule 下实测收敛不动点', 'promoted', '🏆 34L 不动点证实 (s_x ≈ 0.96)', '双向完美夹逼：1.000 向下收敛至 0.972、0.946 向上回弹至 0.961 ⇒ 精准锁定 34L 自然吸引子 s_x ≈ 0.96，直接指导双卡 0.25B 主跑 x_init=0.965 与对照 x_init=1.0！')
+                                                                                  ],
+                                                                                  numbers: 'Commit 6e26fe5 · 34L (+170 scalars) · 35 Triton核/424特化 0 spills / 0 atomics / 0 host syncs · Agent 2 PASS · 34L双向探针: 1.000→0.972 & 0.946→0.961 ⇒ s_x≈0.96',
+                                                                                  docLabel: '查看 Iris-1C-v6 官方融合提交 (6e26fe5)',
+                                                                                  docUrl: GEN7_DOC,
+                                                                                  children: [
+                                                                                    {
+                                                                                      id: 'gen7_v6_965_025b',
+                                                                                      gen: 'Gen 7 · 0.25B 主赛 (8818)',
+                                                                                      name: 'v6-init965 (34L·x=0.965)',
+                                                                                      status: 'running',
+                                                                                      tag: '🔥 0.25B 跑测中',
+                                                                                      cardHyp: '假设：34L S3_9+x=0.965破v5',
+                                                                                      cardEff: '@139: EMA 5.163 (-0.119)',
+                                                                                      metric: '🔥 LIVE 139/954 (14.6%): EMA 5.1633 (-0.1194 vs v5-A) · 57.9k tok/s',
+                                                                                      hypotheses: [
+                                                                                        H('将 Gen 7 完整三件套（taper=0.60 + 5 标量解耦残差流 + 零参 S3b，严格 1x LR）配合 34L 不动点初值 residual_x_init=0.965 投入 0.25B/34L 全量训练，验证能否大幅超越 v5 Plan A', 'running', '🔥 0.25B 跑测中 (139/954)', '8818 A800 实时进度 139/954 (14.6%)：单步 loss 5.2284，平滑 EMA 5.1633，较同步数 v5 Plan A 领先高达 -0.1194 nats！梯度平稳 (raw_gn=0.436, max_abs=0.0111)，吞吐 57.9k tok/s，峰值显存 46.41 GiB！')
+                                                                                      ],
+                                                                                      numbers: 'Commit 6e26fe5 · 8818 · 34L · x_init=0.965 · taper=0.60 · S3b · strict 1x LR · mb=32 · LIVE step 139/954 (14.6%) · loss=5.2284 · EMA=5.1633 (-0.1194 vs v5 Plan A) · raw_gn=0.436 · 57.9k tok/s · 46.41 GiB',
+                                                                                      docLabel: '查看 Iris-1C-v6 官方融合提交 (6e26fe5)',
+                                                                                      docUrl: GEN7_DOC
+                                                                                    },
+                                                                                    {
+                                                                                      id: 'gen7_v6_100_025b',
+                                                                                      gen: 'Gen 7 · 0.25B 对照 (8819)',
+                                                                                      name: 'v6-init100 (34L·x=1.0)',
+                                                                                      status: 'running',
+                                                                                      tag: '🔥 0.25B 跑测中',
+                                                                                      cardHyp: '假设：保守x=1.0靠1x后程追平',
+                                                                                      cardEff: '@143: EMA 5.254 (-0.031)',
+                                                                                      metric: '🔥 LIVE 143/954 (15.0%): EMA 5.2543 (-0.0314 vs v5-A) · 60.6k tok/s',
+                                                                                      hypotheses: [
+                                                                                        H('保持 Gen 7 三件套与严格 1x LR 完全一致，仅用保守恒等初值 residual_x_init=1.0 跑满 954 步，检验模型能否靠自然梯度后程追平吸引子初值 v6-init965', 'running', '🔥 0.25B 跑测中 (143/954)', '8819 A800 实时进度 143/954 (15.0%)：单步 loss 5.3757，平滑 EMA 5.2543，已稳定领先同步数 v5 Plan A -0.0314 nats，暂落后 v6-init965 约 +0.09 nats（现场验证不动点初值加速早期收敛）；梯度健康 (raw_gn=0.412)，速度 60.6k tok/s，峰值显存 46.41 GiB！')
+                                                                                      ],
+                                                                                      numbers: 'Commit 6e26fe5 · 8819 · 34L · x_init=1.0 · taper=0.60 · S3b · strict 1x LR · mb=32 · LIVE step 143/954 (15.0%) · loss=5.3757 · EMA=5.2543 (-0.0314 vs v5 Plan A) · raw_gn=0.412 · 60.6k tok/s · 46.41 GiB',
+                                                                                      docLabel: '查看 Iris-1C-v6 官方融合提交 (6e26fe5)',
+                                                                                      docUrl: GEN7_DOC
+                                                                                    }
+                                                                                  ]
+                                                                                }
+                                                                              ]
+                                                                            }
+                                                                          ]
+                                                                        }
+                                                                      ]
+                                                                    }
+                                                                  ]
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
                                                     }
                                                   ]
                                                 }
@@ -1345,11 +1818,11 @@
                                               tag: '🥈 决战落选',
                                               cardHyp: '假设：极简纯洁三件套S2_15在0.25B泛化反超',
                                               cardEff: '效果：Slim 37.67第1，但LAMBADA 549(+38)落败!',
-                                              metric: '0.25B: Wiki 96.58 · Slim 37.67 · LAMBADA 13.45% (549.0)',
+                                              metric: '0.25B: Wiki 96.58 · Slim 37.67 · LAMBADA 13.45% · IntIdx(norm) 6.71 (#1)',
                                               hypotheses: [
-                                                H('不加 H4–7 稀疏擦写与槽偏置，仅靠极简三件套 S2_15（分频卷积 + 状态感知门 + H0–3 1槽）能否在 34L/0.25B 反超 Plan A', 'eliminated', '❌ 决战落选（长程回想退步）', '虽在 SlimPajama (37.67, 赢 A 1144/2000 窗) 与 4K 位置 NLL 夺冠，但无 H4–7 稀疏擦写致长头擦除在 L05/L20/L30 塌缩至 0.0–0.1%，引起 LAMBADA PPL 暴退至 549.0 (+37.9 vs v4-P2, 败于 Plan A z=-3.29)、真实覆写退至 87.01%、寻针落后 18%–13%，正式落选！')
+                                                H('不加 H4–7 稀疏擦写与槽偏置，仅靠极简三件套 S2_15（分频卷积 + 状态感知门 + H0–3 1槽）能否在 34L/0.25B 反超 Plan A', 'eliminated', '❌ 决战落选（长程回想退步）', '虽在 SlimPajama (37.67, 赢 A 1144/2000 窗)、4K 位置 NLL 与 OpenSLM IntIdx(norm)=6.71 夺冠，但无 H4–7 稀疏擦写致长头擦除在 L05/L20/L30 塌缩至 0.0–0.1%，引起 LAMBADA PPL 暴退至 549.0 (+37.9 vs v4-P2, 败于 Plan A z=-3.29)、真实覆写退至 87.01%、寻针落后 18%–13%，正式落选！')
                                               ],
-                                              numbers: 'Commit a571f8f · 34L · 149.14M · mb=32 (58.8G, 42.3k) · Wiki=96.58 · Slim=37.67 · LAMBADA=13.45%/549.0 · OW=87.01%',
+                                              numbers: 'Commit a571f8f · 34L · 149.14M · mb=32 (58.8G, 42.3k) · Wiki=96.58 · Slim=37.67 · LAMBADA=13.45%/549.0 · OW=87.01% · lm_eval(0-shot,bf16): IntIdx(norm)=6.71 (acc 5.98) | HS 27.14% / ARC-E 33.00% / ARC-C 22.53% / PIQA 56.80%',
                                               docLabel: '打开 Exp 09 双方案对决分析 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC
                                             },
@@ -1477,6 +1950,7 @@
       if (st === 'promoted') return 'var(--success)';
       if (st === 'eliminated') return 'var(--error)';
       if (st === 'partial') return 'var(--warning)';
+      if (st === 'running') return 'var(--running)';
       return 'var(--chart-1)';
     }
 
@@ -1501,7 +1975,7 @@
       const x2 = n._x;
       const y2 = n._y + NODE_H / 2;
       const mx = (x1 + x2) / 2;
-      const isMain = n.status === 'promoted' && p.status === 'promoted';
+      const isMain = (n.status === 'promoted' || n.status === 'running') && (p.status === 'promoted' || p.status === 'eng');
       const path = createSVG('path', {
         d: `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`,
         class: 'tree-edge',
@@ -1532,10 +2006,10 @@
       g.appendChild(createSVG('rect', {
         class: 'card-bg',
         x: 0, y: 0, width: NODE_W, height: NODE_H, rx: 9,
-        fill: `color-mix(in srgb, ${col} ${n.status === 'promoted' ? '11%' : '8%'}, var(--card))`,
+        fill: `color-mix(in srgb, ${col} ${n.status === 'running' ? '14%' : (n.status === 'promoted' ? '11%' : '8%')}, var(--card))`,
         stroke: col,
-        'stroke-width': n.status === 'promoted' ? '2' : '1.5',
-        'stroke-dasharray': n.status === 'eliminated' ? '5,3' : 'none'
+        'stroke-width': n.status === 'running' ? '2.4' : (n.status === 'promoted' ? '2' : '1.5'),
+        'stroke-dasharray': n.status === 'eliminated' ? '5,3' : (n.status === 'running' ? '6,3' : 'none')
       }));
       g.appendChild(createSVG('rect', { x: 0, y: 0, width: 5, height: NODE_H, rx: 2, fill: col }));
 
@@ -1694,7 +2168,7 @@
       document.getElementById('zoom-label').textContent = Math.round(zoom * 100) + '%';
     }
     document.getElementById('zoom-in').onclick = () => { zoom = Math.min(1.5, zoom + 0.12); applyZoom(); };
-    document.getElementById('zoom-out').onclick = () => { zoom = Math.max(0.45, zoom - 0.12); applyZoom(); };
+    document.getElementById('zoom-out').onclick = () => { zoom = Math.max(0.32, zoom - 0.12); applyZoom(); };
     document.getElementById('zoom-reset').onclick = () => { zoom = 0.80; applyZoom(); };
     applyZoom();
 
@@ -1721,10 +2195,16 @@
       setTimeout(() => { didDrag = false; }, 0);
     });
 
-    // Default focus on crowned official 0.25B Iris-1C-v5 champion (Plan A S2_12)
-    selectNode('gen6_v5a_025b', false);
-    wrap.scrollLeft = wrap.scrollWidth;
-    wrap.scrollTop = wrap.scrollHeight;
+    // Default focus on live 0.25B Gen 7 Iris-1C-v6 leader (v6-init965), scrolled to Gen 7 right end
+    selectNode('gen7_v6_965_025b', false);
+    const focusNode = byId['gen7_v6_965_025b'];
+    if (focusNode) {
+      wrap.scrollLeft = Math.max(0, (focusNode._x + NODE_W) * zoom - wrap.clientWidth + 40);
+      wrap.scrollTop = Math.max(0, (focusNode._y + NODE_H / 2) * zoom - wrap.clientHeight / 2);
+    } else {
+      wrap.scrollLeft = wrap.scrollWidth;
+      wrap.scrollTop = wrap.scrollHeight;
+    }
   </script>
 </body>
 </html>
