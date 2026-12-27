@@ -132,6 +132,8 @@ if _HAS_TRITON:
         delta_ptr,
         w_ptr,
         b_ptr,
+        sx_ptr,
+        sd_ptr,
         x_next_ptr,
         y_ptr,
         mean_ptr,
@@ -142,10 +144,12 @@ if _HAS_TRITON:
         HAS_DELTA: tl.constexpr,
         HAS_WEIGHT: tl.constexpr,
         HAS_BIAS: tl.constexpr,
+        HAS_SX: tl.constexpr,
+        HAS_SD: tl.constexpr,
         ROWS_PER_BLOCK: tl.constexpr,
         BLOCK_C: tl.constexpr,
     ):
-        """Zero-spill single-pass fused Residual + LayerNorm (and standalone LayerNorm) forward."""
+        """Zero-spill single-pass fused (Scaled) Residual + LayerNorm (and standalone LayerNorm) forward."""
         pid = tl.program_id(0).to(tl.int64)
         offs_c = tl.arange(0, BLOCK_C)
         mask_c = offs_c < C
@@ -155,6 +159,10 @@ if _HAS_TRITON:
             w = tl.load(w_ptr + offs_c, mask=mask_c, other=0.0).to(tl.float32)
         if HAS_BIAS:
             b = tl.load(b_ptr + offs_c, mask=mask_c, other=0.0).to(tl.float32)
+        if HAS_SX:
+            sx = tl.load(sx_ptr).to(tl.float32)
+        if HAS_SD:
+            sd = tl.load(sd_ptr).to(tl.float32)
 
         row_base = pid * ROWS_PER_BLOCK
         for k in range(ROWS_PER_BLOCK):
@@ -163,7 +171,11 @@ if _HAS_TRITON:
                 row_off = r * C + offs_c
                 s = tl.load(x_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
                 if HAS_DELTA:
+                    if HAS_SX:
+                        s = s * sx
                     d = tl.load(delta_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                    if HAS_SD:
+                        d = d * sd
                     s = s + d
                     tl.store(x_next_ptr + row_off, s, mask=mask_c)
                     s = s.to(x_next_ptr.dtype.element_ty).to(tl.float32)
@@ -185,7 +197,11 @@ if _HAS_TRITON:
     @triton.jit
     def _residual_layernorm_bwd_kernel(
         s_ptr,
+        x_ptr,
+        delta_ptr,
         w_ptr,
+        sx_ptr,
+        sd_ptr,
         mean_ptr,
         rstd_ptr,
         dy_ptr,
@@ -194,16 +210,23 @@ if _HAS_TRITON:
         ddelta_ptr,
         part_dw_ptr,
         part_db_ptr,
+        part_dsx_ptr,
+        part_dsd_ptr,
         N_rows,
         C,
         HAS_WEIGHT: tl.constexpr,
         HAS_BIAS: tl.constexpr,
         HAS_DX_NEXT: tl.constexpr,
         WRITE_DDELTA: tl.constexpr,
+        HAS_SX: tl.constexpr,
+        HAS_SD: tl.constexpr,
+        COMPUTE_DSX: tl.constexpr,
+        COMPUTE_DSD: tl.constexpr,
+        RECONSTRUCT_S: tl.constexpr,
         ROWS_PER_BLOCK: tl.constexpr,
         BLOCK_C: tl.constexpr,
     ):
-        """Deterministic zero-spill, zero-atomic backward for Residual + LayerNorm."""
+        """Deterministic zero-spill, zero-atomic backward for (Scaled) Residual + LayerNorm."""
         pid = tl.program_id(0).to(tl.int64)
         offs_c = tl.arange(0, BLOCK_C)
         mask_c = offs_c < C
@@ -214,13 +237,35 @@ if _HAS_TRITON:
             acc_dw = tl.zeros([BLOCK_C], dtype=tl.float32)
         if HAS_BIAS:
             acc_db = tl.zeros([BLOCK_C], dtype=tl.float32)
+        if HAS_SX:
+            sx = tl.load(sx_ptr).to(tl.float32)
+        if HAS_SD:
+            sd = tl.load(sd_ptr).to(tl.float32)
+        if COMPUTE_DSX:
+            acc_dsx = 0.0
+        if COMPUTE_DSD:
+            acc_dsd = 0.0
 
         row_base = pid * ROWS_PER_BLOCK
         for k in range(ROWS_PER_BLOCK):
             r = row_base + k
             if r < N_rows:
                 row_off = r * C + offs_c
-                s = tl.load(s_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                if RECONSTRUCT_S:
+                    x_row = tl.load(x_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                    d_row = tl.load(delta_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                    if HAS_SX:
+                        s = x_row * sx
+                    else:
+                        s = x_row
+                    if HAS_SD:
+                        s = s + d_row * sd
+                    else:
+                        s = s + d_row
+                    s = s.to(s_ptr.dtype.element_ty).to(tl.float32)
+                else:
+                    s = tl.load(s_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+
                 dy = tl.load(dy_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
                 mean = tl.load(mean_ptr + r).to(tl.float32)
                 rstd = tl.load(rstd_ptr + r).to(tl.float32)
@@ -240,14 +285,35 @@ if _HAS_TRITON:
                     dx_next = tl.load(dx_next_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
                     d_total = d_total + dx_next
 
-                tl.store(dx_ptr + row_off, d_total, mask=mask_c)
+                if COMPUTE_DSX:
+                    if not RECONSTRUCT_S:
+                        x_row = tl.load(x_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                    acc_dsx += tl.sum(tl.where(mask_c, d_total * x_row, 0.0), axis=0)
+                if COMPUTE_DSD:
+                    if not RECONSTRUCT_S:
+                        d_row = tl.load(delta_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                    acc_dsd += tl.sum(tl.where(mask_c, d_total * d_row, 0.0), axis=0)
+
+                if HAS_SX:
+                    dx_val = d_total * sx
+                else:
+                    dx_val = d_total
+                tl.store(dx_ptr + row_off, dx_val, mask=mask_c)
                 if WRITE_DDELTA:
-                    tl.store(ddelta_ptr + row_off, d_total, mask=mask_c)
+                    if HAS_SD:
+                        dd_val = d_total * sd
+                    else:
+                        dd_val = d_total
+                    tl.store(ddelta_ptr + row_off, dd_val, mask=mask_c)
 
         if HAS_WEIGHT:
             tl.store(part_dw_ptr + pid * C + offs_c, acc_dw, mask=mask_c)
         if HAS_BIAS:
             tl.store(part_db_ptr + pid * C + offs_c, acc_db, mask=mask_c)
+        if COMPUTE_DSX:
+            tl.store(part_dsx_ptr + pid, acc_dsx)
+        if COMPUTE_DSD:
+            tl.store(part_dsd_ptr + pid, acc_dsd)
 
 
 def _ln_fwd_block_cfg(block_c: int) -> tuple[int, int]:
@@ -304,6 +370,8 @@ class _FusedLayerNorm(torch.autograd.Function):
                 w_c,
                 b_c,
                 dummy,
+                dummy,
+                dummy,
                 y,
                 mean,
                 rstd,
@@ -313,6 +381,8 @@ class _FusedLayerNorm(torch.autograd.Function):
                 HAS_DELTA=False,
                 HAS_WEIGHT=has_weight,
                 HAS_BIAS=has_bias,
+                HAS_SX=False,
+                HAS_SD=False,
                 ROWS_PER_BLOCK=rows_per_block,
                 BLOCK_C=block_c,
                 num_warps=nw,
@@ -352,7 +422,11 @@ class _FusedLayerNorm(torch.autograd.Function):
             )
             _residual_layernorm_bwd_kernel[(num_blocks,)](
                 x_c,
+                dummy,
+                dummy,
                 w_c,
+                dummy,
+                dummy,
                 mean,
                 rstd,
                 dy_c,
@@ -361,12 +435,19 @@ class _FusedLayerNorm(torch.autograd.Function):
                 dummy,
                 part_dw,
                 part_db,
+                dummy,
+                dummy,
                 n_rows,
                 C,
                 HAS_WEIGHT=ctx.has_weight,
                 HAS_BIAS=ctx.has_bias,
                 HAS_DX_NEXT=False,
                 WRITE_DDELTA=False,
+                HAS_SX=False,
+                HAS_SD=False,
+                COMPUTE_DSX=False,
+                COMPUTE_DSD=False,
+                RECONSTRUCT_S=False,
                 ROWS_PER_BLOCK=rows_per_block,
                 BLOCK_C=ctx.block_c,
                 num_warps=nw,
@@ -389,6 +470,8 @@ class _FusedResidualLayerNorm(torch.autograd.Function):
         weight: torch.Tensor | None,
         bias: torch.Tensor | None,
         eps: float,
+        sx: torch.Tensor | None = None,
+        sd: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         x_c = x.contiguous()
         d_c = delta.contiguous()
@@ -399,9 +482,13 @@ class _FusedResidualLayerNorm(torch.autograd.Function):
 
         has_weight = weight is not None
         has_bias = bias is not None
+        has_sx = sx is not None
+        has_sd = sd is not None
         dummy = x_c.new_empty(1)
         w_c = weight.contiguous() if has_weight else dummy
         b_c = bias.contiguous() if has_bias else dummy
+        sx_c = sx.contiguous().reshape(1) if has_sx else dummy
+        sd_c = sd.contiguous().reshape(1) if has_sd else dummy
 
         x_next = torch.empty(x_c.shape, device=x_c.device, dtype=x_next_dtype)
         y = torch.empty(x_c.shape, device=x_c.device, dtype=y_dtype)
@@ -416,6 +503,8 @@ class _FusedResidualLayerNorm(torch.autograd.Function):
                 d_c,
                 w_c,
                 b_c,
+                sx_c,
+                sd_c,
                 x_next,
                 y,
                 mean,
@@ -426,47 +515,108 @@ class _FusedResidualLayerNorm(torch.autograd.Function):
                 HAS_DELTA=True,
                 HAS_WEIGHT=has_weight,
                 HAS_BIAS=has_bias,
+                HAS_SX=has_sx,
+                HAS_SD=has_sd,
                 ROWS_PER_BLOCK=rows_per_block,
                 BLOCK_C=block_c,
                 num_warps=nw,
             )
 
+        save_x = has_sx and sx.requires_grad
+        save_d = has_sd and sd.requires_grad
+        reconstruct_s = save_x and save_d
+
+        ctx.set_materialize_grads(False)
+        ctx.orig_shape = x_c.shape
         ctx.has_weight = has_weight
         ctx.has_bias = has_bias
+        ctx.has_sx = has_sx
+        ctx.has_sd = has_sd
+        ctx.save_x = save_x
+        ctx.save_d = save_d
+        ctx.reconstruct_s = reconstruct_s
         ctx.block_c = block_c
         ctx.x_dtype = x_c.dtype
         ctx.delta_dtype = d_c.dtype
+        ctx.x_next_dtype = x_next_dtype
         ctx.w_dtype = weight.dtype if has_weight else torch.float32
         ctx.b_dtype = bias.dtype if has_bias else torch.float32
-        # Save x_next (identical footprint to baseline LN input) instead of saving both x and delta!
-        ctx.save_for_backward(x_next, w_c, mean, rstd)
+        ctx.sx_dtype = sx.dtype if has_sx else torch.float32
+        ctx.sd_dtype = sd.dtype if has_sd else torch.float32
+        ctx.sx_shape = sx.shape if has_sx else ()
+        ctx.sd_shape = sd.shape if has_sd else ()
+
+        # Save minimal activation set:
+        # - v3/v4/v5 (sx=sd=None): x_next only (identical to baseline LN input)
+        # - mixer res (sx only): x_next + x (x is already held by prev ResLN -> 0 extra VRAM)
+        # - ffn res (sx & sd): x + delta (reconstructs x_next in-register -> 0 x_next read & frees last-layer x_next)
+        s_saved = torch.empty((1,), device=x_c.device, dtype=x_next_dtype) if reconstruct_s else x_next
+        x_saved = x_c if save_x else dummy
+        d_saved = d_c if save_d else dummy
+        ctx.save_for_backward(s_saved, x_saved, d_saved, w_c, sx_c, sd_c, mean, rstd)
         return x_next, y
 
     @staticmethod
     def backward(ctx, grad_x_next: torch.Tensor | None, grad_y: torch.Tensor | None):
         if grad_x_next is None and grad_y is None:
-            return None, None, None, None, None
+            return None, None, None, None, None, None, None
 
-        x_next, w_c, mean, rstd = ctx.saved_tensors
-        C = x_next.size(-1)
-        n_rows = x_next.numel() // C
+        s_saved, x_saved, d_saved, w_c, sx_c, sd_c, mean, rstd = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        C = orig_shape[-1]
+        n_rows = 1
+        for dim in orig_shape[:-1]:
+            n_rows *= dim
+        device = s_saved.device
+
+        compute_dsx = ctx.save_x and ctx.needs_input_grad[5]
+        compute_dsd = ctx.save_d and ctx.needs_input_grad[6]
 
         if grad_y is None:
-            dx = grad_x_next.to(ctx.x_dtype)
-            ddelta = dx if ctx.delta_dtype == ctx.x_dtype else grad_x_next.to(ctx.delta_dtype)
-            dw = torch.zeros((C,), device=x_next.device, dtype=ctx.w_dtype) if ctx.has_weight else None
-            db = torch.zeros((C,), device=x_next.device, dtype=ctx.b_dtype) if ctx.has_bias else None
-            return dx, ddelta, dw, db, None
+            if n_rows == 0:
+                dx = torch.empty(orig_shape, device=device, dtype=ctx.x_dtype) if ctx.needs_input_grad[0] else None
+                ddelta = torch.empty(orig_shape, device=device, dtype=ctx.delta_dtype) if ctx.needs_input_grad[1] else None
+                dsx = torch.zeros(ctx.sx_shape, device=device, dtype=ctx.sx_dtype) if compute_dsx else None
+                dsd = torch.zeros(ctx.sd_shape, device=device, dtype=ctx.sd_dtype) if compute_dsd else None
+                return dx, ddelta, None, None, None, dsx, dsd
+
+            if ctx.has_sx:
+                dx = (grad_x_next.float() * sx_c.float()).to(ctx.x_dtype) if ctx.needs_input_grad[0] else None
+            else:
+                dx = grad_x_next.to(ctx.x_dtype) if ctx.needs_input_grad[0] else None
+            if ctx.has_sd:
+                ddelta = (grad_x_next.float() * sd_c.float()).to(ctx.delta_dtype) if ctx.needs_input_grad[1] else None
+            elif (not ctx.has_sx) and (ctx.delta_dtype == ctx.x_dtype) and dx is not None:
+                ddelta = dx if ctx.needs_input_grad[1] else None
+            else:
+                ddelta = grad_x_next.to(ctx.delta_dtype) if ctx.needs_input_grad[1] else None
+            dsx = (
+                (grad_x_next.float() * x_saved.float())
+                .sum(dtype=torch.float32)
+                .reshape(ctx.sx_shape)
+                .to(ctx.sx_dtype)
+                if compute_dsx
+                else None
+            )
+            dsd = (
+                (grad_x_next.float() * d_saved.float())
+                .sum(dtype=torch.float32)
+                .reshape(ctx.sd_shape)
+                .to(ctx.sd_dtype)
+                if compute_dsd
+                else None
+            )
+            return dx, ddelta, None, None, None, dsx, dsd
 
         has_dx_next = grad_x_next is not None
-        dummy = x_next.new_empty(1)
+        dummy = s_saved.new_empty(1)
         dy_c = grad_y.contiguous()
         dx_next_c = grad_x_next.contiguous() if has_dx_next else dummy
 
-        dx = torch.empty(x_next.shape, device=x_next.device, dtype=ctx.x_dtype)
-        write_ddelta = ctx.delta_dtype != ctx.x_dtype
+        dx = torch.empty(orig_shape, device=device, dtype=ctx.x_dtype)
+        write_ddelta = (ctx.delta_dtype != ctx.x_dtype) or ctx.has_sx or ctx.has_sd
         ddelta = (
-            torch.empty(x_next.shape, device=x_next.device, dtype=ctx.delta_dtype)
+            torch.empty(orig_shape, device=device, dtype=ctx.delta_dtype)
             if write_ddelta
             else dx
         )
@@ -475,18 +625,32 @@ class _FusedResidualLayerNorm(torch.autograd.Function):
             rows_per_block, nw = _ln_bwd_block_cfg(n_rows, ctx.block_c)
             num_blocks = triton.cdiv(n_rows, rows_per_block)
             part_dw = (
-                torch.empty((num_blocks, C), device=x_next.device, dtype=torch.float32)
+                torch.empty((num_blocks, C), device=device, dtype=torch.float32)
                 if ctx.has_weight
                 else dummy
             )
             part_db = (
-                torch.empty((num_blocks, C), device=x_next.device, dtype=torch.float32)
+                torch.empty((num_blocks, C), device=device, dtype=torch.float32)
                 if ctx.has_bias
                 else dummy
             )
+            part_dsx = (
+                torch.empty((num_blocks,), device=device, dtype=torch.float32)
+                if compute_dsx
+                else dummy
+            )
+            part_dsd = (
+                torch.empty((num_blocks,), device=device, dtype=torch.float32)
+                if compute_dsd
+                else dummy
+            )
             _residual_layernorm_bwd_kernel[(num_blocks,)](
-                x_next,
+                s_saved,
+                x_saved,
+                d_saved,
                 w_c,
+                sx_c,
+                sd_c,
                 mean,
                 rstd,
                 dy_c,
@@ -495,23 +659,42 @@ class _FusedResidualLayerNorm(torch.autograd.Function):
                 ddelta if write_ddelta else dummy,
                 part_dw,
                 part_db,
+                part_dsx,
+                part_dsd,
                 n_rows,
                 C,
                 HAS_WEIGHT=ctx.has_weight,
                 HAS_BIAS=ctx.has_bias,
                 HAS_DX_NEXT=has_dx_next,
                 WRITE_DDELTA=write_ddelta,
+                HAS_SX=ctx.has_sx,
+                HAS_SD=ctx.has_sd,
+                COMPUTE_DSX=compute_dsx,
+                COMPUTE_DSD=compute_dsd,
+                RECONSTRUCT_S=ctx.reconstruct_s,
                 ROWS_PER_BLOCK=rows_per_block,
                 BLOCK_C=ctx.block_c,
                 num_warps=nw,
             )
             dw = part_dw.sum(dim=0).to(ctx.w_dtype) if ctx.has_weight else None
             db = part_db.sum(dim=0).to(ctx.b_dtype) if ctx.has_bias else None
+            dsx = (
+                part_dsx.sum(dtype=torch.float32).reshape(ctx.sx_shape).to(ctx.sx_dtype)
+                if compute_dsx
+                else None
+            )
+            dsd = (
+                part_dsd.sum(dtype=torch.float32).reshape(ctx.sd_shape).to(ctx.sd_dtype)
+                if compute_dsd
+                else None
+            )
         else:
-            dw = torch.zeros((C,), device=x_next.device, dtype=ctx.w_dtype) if ctx.has_weight else None
-            db = torch.zeros((C,), device=x_next.device, dtype=ctx.b_dtype) if ctx.has_bias else None
+            dw = torch.zeros((C,), device=device, dtype=ctx.w_dtype) if ctx.has_weight else None
+            db = torch.zeros((C,), device=device, dtype=ctx.b_dtype) if ctx.has_bias else None
+            dsx = torch.zeros(ctx.sx_shape, device=device, dtype=ctx.sx_dtype) if compute_dsx else None
+            dsd = torch.zeros(ctx.sd_shape, device=device, dtype=ctx.sd_dtype) if compute_dsd else None
 
-        return dx, ddelta, dw, db, None
+        return dx, ddelta, dw, db, None, dsx, dsd
 
 
 def _ln_is_fusable(ln: nn.Module, x: torch.Tensor) -> bool:
@@ -551,12 +734,25 @@ def _fused_layernorm(
     return F.layer_norm(x, (x.size(-1),), weight, bias, eps)
 
 
+def _scaled_residual_add(
+    x: torch.Tensor,
+    delta: torch.Tensor,
+    sx: torch.Tensor | None,
+    sd: torch.Tensor | None,
+) -> torch.Tensor:
+    x_term = sx.to(x.dtype) * x if sx is not None else x
+    d_term = sd.to(delta.dtype) * delta if sd is not None else delta
+    return x_term + d_term
+
+
 def _fused_residual_layernorm(
     x: torch.Tensor,
     delta: torch.Tensor,
     weight: torch.Tensor | None,
     bias: torch.Tensor | None,
     eps: float,
+    sx: torch.Tensor | None = None,
+    sd: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     if (
         _HAS_TRITON
@@ -568,9 +764,11 @@ def _fused_residual_layernorm(
         and delta.dtype in (torch.float32, torch.bfloat16, torch.float16)
         and (weight is None or weight.is_cuda)
         and (bias is None or bias.is_cuda)
+        and (sx is None or (sx.is_cuda and sx.numel() == 1))
+        and (sd is None or (sd.is_cuda and sd.numel() == 1))
     ):
-        return _FusedResidualLayerNorm.apply(x, delta, weight, bias, float(eps))
-    x_next = x + delta
+        return _FusedResidualLayerNorm.apply(x, delta, weight, bias, float(eps), sx, sd)
+    x_next = _scaled_residual_add(x, delta, sx, sd)
     y_norm = F.layer_norm(x_next, (x_next.size(-1),), weight, bias, eps)
     return x_next, y_norm
 
@@ -1055,6 +1253,10 @@ class IrisConfig(PretrainedConfig):
         use_h47_sparse_coupled_erase: bool = False,
         use_short_dc_scan: bool = False,
         use_state_aware_out_gate: bool = False,
+        # Iris-1C-v6 opt-in pure-Iris enhancements (all default False / 1.0 for v3/v4/v5 compatibility)
+        use_decoupled_residual_stream: bool = False,
+        residual_x_init: float = 1.0,
+        use_content_aware_write_erase: bool = False,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -1162,9 +1364,23 @@ class IrisConfig(PretrainedConfig):
             ("use_h47_sparse_coupled_erase", use_h47_sparse_coupled_erase),
             ("use_short_dc_scan", use_short_dc_scan),
             ("use_state_aware_out_gate", use_state_aware_out_gate),
+            ("use_decoupled_residual_stream", use_decoupled_residual_stream),
+            ("use_content_aware_write_erase", use_content_aware_write_erase),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}")
+        if (
+            isinstance(residual_x_init, bool)
+            or not isinstance(residual_x_init, (int, float))
+            or not math.isfinite(residual_x_init)
+        ):
+            raise ValueError(f"residual_x_init must be a finite number, got {residual_x_init!r}")
+        if use_decoupled_residual_stream:
+            _validate_positive_float("residual_x_init", residual_x_init)
+        if use_content_aware_write_erase and (num_slots == 1 or not use_write_strength):
+            raise ValueError(
+                "use_content_aware_write_erase=True requires num_slots > 1 and use_write_strength=True"
+            )
         if use_bandsplit_conv and (
             num_slots == 1
             or local_kernel_size < 2
@@ -1252,6 +1468,9 @@ class IrisConfig(PretrainedConfig):
         self.use_h47_sparse_coupled_erase = use_h47_sparse_coupled_erase
         self.use_short_dc_scan = use_short_dc_scan
         self.use_state_aware_out_gate = use_state_aware_out_gate
+        self.use_decoupled_residual_stream = use_decoupled_residual_stream
+        self.residual_x_init = float(residual_x_init)
+        self.use_content_aware_write_erase = use_content_aware_write_erase
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -1318,6 +1537,23 @@ class Block(nn.Module):
         self.ffn = DenseSwiGLU(config.hidden_size, ffn_inter)
         self.resid_drop = nn.Dropout(config.resid_pdrop) if config.resid_pdrop > 0 else nn.Identity()
 
+        raw_use_decoupled_res = getattr(config, "use_decoupled_residual_stream", False)
+        if not isinstance(raw_use_decoupled_res, bool):
+            raise ValueError(
+                f"use_decoupled_residual_stream must be a bool, got {raw_use_decoupled_res!r}"
+            )
+        self.use_decoupled_residual_stream = raw_use_decoupled_res
+        if self.use_decoupled_residual_stream:
+            residual_x_init = getattr(config, "residual_x_init", 1.0)
+            _validate_positive_float("residual_x_init", residual_x_init)
+            self.res_xm_scale = nn.Parameter(torch.full((1,), float(residual_x_init)))
+            self.res_xf_scale = nn.Parameter(torch.full((1,), float(residual_x_init)))
+            self.res_ffn_scale = nn.Parameter(torch.ones(1))
+        else:
+            self.register_parameter("res_xm_scale", None)
+            self.register_parameter("res_xf_scale", None)
+            self.register_parameter("res_ffn_scale", None)
+
     def forward(
         self,
         x: torch.Tensor,
@@ -1348,12 +1584,19 @@ class Block(nn.Module):
             mixed, next_value_first = mixed
         if isinstance(self.resid_drop, nn.Identity) and _ln_is_fusable(self.ln2, x) and mixed.is_cuda:
             x, ln2_x = _fused_residual_layernorm(
-                x, mixed, self.ln2.weight, self.ln2.bias, self.ln2.eps
+                x,
+                mixed,
+                self.ln2.weight,
+                self.ln2.bias,
+                self.ln2.eps,
+                sx=self.res_xm_scale,
+                sd=None,
             )
-            x = x + self.ffn(ln2_x)
+            x = _scaled_residual_add(x, self.ffn(ln2_x), self.res_xf_scale, self.res_ffn_scale)
         else:
-            x = x + self.resid_drop(mixed)
-            x = x + self.resid_drop(self.ffn(self.ln2(x)))
+            x = _scaled_residual_add(x, self.resid_drop(mixed), self.res_xm_scale, None)
+            ffn_out = self.resid_drop(self.ffn(self.ln2(x)))
+            x = _scaled_residual_add(x, ffn_out, self.res_xf_scale, self.res_ffn_scale)
         if use_cache and return_value_first:
             return x, cache, next_value_first
         if use_cache:
@@ -1456,6 +1699,18 @@ class IrisForCausalLM(nn.Module):
                 if isinstance(module, nn.Linear) and module.bias is not None:
                     nn.init.zeros_(module.bias)
 
+            # Preserve decoupled residual stream scalar defaults.
+            if block.res_xm_scale is not None:
+                nn.init.constant_(block.res_xm_scale, float(self.config.residual_x_init))
+            if block.res_xf_scale is not None:
+                nn.init.constant_(block.res_xf_scale, float(self.config.residual_x_init))
+            if block.res_ffn_scale is not None:
+                nn.init.ones_(block.res_ffn_scale)
+            if block.mixer.res_hist_scale is not None:
+                nn.init.ones_(block.mixer.res_hist_scale)
+            if block.mixer.res_out_scale is not None:
+                nn.init.ones_(block.mixer.res_out_scale)
+
             # Initialize slot-selective erase_proj AFTER zero-bias loop so bias=-0.1 is preserved.
             if (
                 block.mixer.num_slots > 1
@@ -1548,6 +1803,9 @@ class IrisForCausalLM(nn.Module):
             and isinstance(block.resid_drop, nn.Identity)
             and _ln_is_fusable(block.ln1, x)
             and _ln_is_fusable(block.ln2, x)
+            and (block.res_xm_scale is None or block.res_xm_scale.is_cuda)
+            and (block.res_xf_scale is None or block.res_xf_scale.is_cuda)
+            and (block.res_ffn_scale is None or block.res_ffn_scale.is_cuda)
         )
 
     def forward_hidden(
@@ -1608,7 +1866,13 @@ class IrisForCausalLM(nn.Module):
                     mixed, value_first = mixed
 
                 x_mid, ln2_x = _fused_residual_layernorm(
-                    x, mixed, block.ln2.weight, block.ln2.bias, block.ln2.eps
+                    x,
+                    mixed,
+                    block.ln2.weight,
+                    block.ln2.bias,
+                    block.ln2.eps,
+                    sx=block.res_xm_scale,
+                    sd=None,
                 )
                 ffn_out = block.ffn(ln2_x)
 
@@ -1621,9 +1885,13 @@ class IrisForCausalLM(nn.Module):
                             next_block.ln1.weight,
                             next_block.ln1.bias,
                             next_block.ln1.eps,
+                            sx=block.res_xf_scale,
+                            sd=block.res_ffn_scale,
                         )
                     else:
-                        x = x_mid + ffn_out
+                        x = _scaled_residual_add(
+                            x_mid, ffn_out, block.res_xf_scale, block.res_ffn_scale
+                        )
                 elif _ln_is_fusable(self.norm_before_lm_head, x_mid):
                     _, x = _fused_residual_layernorm(
                         x_mid,
@@ -1631,10 +1899,14 @@ class IrisForCausalLM(nn.Module):
                         self.norm_before_lm_head.weight,
                         self.norm_before_lm_head.bias,
                         self.norm_before_lm_head.eps,
+                        sx=block.res_xf_scale,
+                        sd=block.res_ffn_scale,
                     )
                     final_norm_done = True
                 else:
-                    x = x_mid + ffn_out
+                    x = _scaled_residual_add(
+                        x_mid, ffn_out, block.res_xf_scale, block.res_ffn_scale
+                    )
             else:
                 pre_ln1 = None
                 if use_value_residual:

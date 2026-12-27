@@ -66,6 +66,11 @@ def make_optimizer(model, p):
                 "replenish_scale_h47",
                 "state_gate_w",
                 "state_energy_proj.weight",
+                "res_xm_scale",
+                "res_xf_scale",
+                "res_ffn_scale",
+                "res_hist_scale",
+                "res_out_scale",
             )
             or name.endswith(
                 (
@@ -74,6 +79,11 @@ def make_optimizer(model, p):
                     ".replenish_scale_h47",
                     ".state_gate_w",
                     ".state_energy_proj.weight",
+                    ".res_xm_scale",
+                    ".res_xf_scale",
+                    ".res_ffn_scale",
+                    ".res_hist_scale",
+                    ".res_out_scale",
                 )
             )
         )

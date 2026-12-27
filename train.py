@@ -96,6 +96,10 @@ def arguments():
     cli.add_argument("--h47-sparse-coupled-erase", action="store_true")
     cli.add_argument("--short-dc-scan", action="store_true")
     cli.add_argument("--state-aware-out-gate", action="store_true")
+    # Iris-1C-v6 opt-in enhancements (all default False / 1.0 for v3/v4/v5 backward compatibility)
+    cli.add_argument("--use-decoupled-residual-stream", action="store_true")
+    cli.add_argument("--residual-x-init", type=float, default=1.0)
+    cli.add_argument("--use-content-aware-write-erase", action="store_true")
 
     args = cli.parse_args()
     if args.save_every < 0 or args.workers < 0 or args.keep_checkpoints < 0:
@@ -104,6 +108,10 @@ def arguments():
         cli.error("state-norm-eps 必须为正有限数")
     if not math.isfinite(args.ffn_taper_ratio) or not (0.0 <= args.ffn_taper_ratio <= 0.75):
         cli.error("ffn-taper-ratio 须为 [0.0, 0.75] 内的有限数")
+    if not math.isfinite(args.residual_x_init) or (
+        args.use_decoupled_residual_stream and args.residual_x_init <= 0
+    ):
+        cli.error("residual-x-init 须为有限数，且启用 use-decoupled-residual-stream 时必须 > 0")
     world_size = int(os.environ.get("WORLD_SIZE", 1))
     if not 0 < args.warmup_steps < args.steps or args.effective_batch % world_size:
         cli.error("预热步数须小于总步数，全局有效批量须能被进程数整除")
@@ -138,6 +146,9 @@ def arguments():
         use_h47_sparse_coupled_erase=args.h47_sparse_coupled_erase,
         use_short_dc_scan=args.short_dc_scan,
         use_state_aware_out_gate=args.state_aware_out_gate,
+        use_decoupled_residual_stream=args.use_decoupled_residual_stream,
+        residual_x_init=args.residual_x_init,
+        use_content_aware_write_erase=args.use_content_aware_write_erase,
     )
 
     p = dict(
