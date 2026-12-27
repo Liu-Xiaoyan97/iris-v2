@@ -19,6 +19,7 @@ _MULTI_SLOT_CHUNK_BT = 64
 _MULTI_SLOT_CHUNK_BS = 16
 _MULTI_SLOT_CHUNK_MIN_SEQ_LEN = 32
 _MULTI_SLOT_CHUNK_DOT_PRECISION = "auto"
+_USE_FUSED_MIXER_UPROJ: bool = True
 
 
 if _HAS_TRITON:
@@ -34,7 +35,7 @@ if _HAS_TRITON:
         BROADCAST_A: tl.constexpr,
         BLOCK_D: tl.constexpr,
     ):
-        bh = tl.program_id(0)
+        bh = tl.program_id(0).to(tl.int64)
         offs_d = tl.arange(0, BLOCK_D)
         mask_d = offs_d < D
 
@@ -71,7 +72,7 @@ if _HAS_TRITON:
         BROADCAST_A: tl.constexpr,
         BLOCK_D: tl.constexpr,
     ):
-        bh = tl.program_id(0)
+        bh = tl.program_id(0).to(tl.int64)
         offs_d = tl.arange(0, BLOCK_D)
         mask_d = offs_d < D
 
@@ -1457,7 +1458,7 @@ if _HAS_TRITON:
     ):
         """Kernel 5 (Bwd-3): Exact FP64 reverse accumulator for da (n_regs <= 50, 0 spills)."""
         im = tl.program_id(0)
-        c = tl.program_id(1)
+        c = tl.program_id(1).to(tl.int64)
         bh = tl.program_id(2).to(tl.int64)
         b = bh // H
         h_idx = bh % H
@@ -1528,8 +1529,8 @@ if _HAS_TRITON:
         BLOCK_T: tl.constexpr,
         BLOCK_C: tl.constexpr,
     ):
-        ic = tl.program_id(0)
-        it = tl.program_id(1)
+        ic = tl.program_id(0).to(tl.int64)
+        it = tl.program_id(1).to(tl.int64)
         b = tl.program_id(2).to(tl.int64)
 
         offs_c = ic * BLOCK_C + tl.arange(0, BLOCK_C)
@@ -1594,8 +1595,8 @@ if _HAS_TRITON:
         BLOCK_T: tl.constexpr,
         BLOCK_C: tl.constexpr,
     ):
-        ic = tl.program_id(0)
-        it = tl.program_id(1)
+        ic = tl.program_id(0).to(tl.int64)
+        it = tl.program_id(1).to(tl.int64)
         b = tl.program_id(2).to(tl.int64)
 
         offs_c = ic * BLOCK_C + tl.arange(0, BLOCK_C)
@@ -2681,8 +2682,8 @@ if _HAS_TRITON:
         BLOCK_C: tl.constexpr,
     ):
         """Single-read fused band-split causal conv1d (K4 + K2 write/read) -> (2, B, T, C)."""
-        ic = tl.program_id(0)
-        it = tl.program_id(1)
+        ic = tl.program_id(0).to(tl.int64)
+        it = tl.program_id(1).to(tl.int64)
         b = tl.program_id(2).to(tl.int64)
 
         offs_c = ic * BLOCK_C + tl.arange(0, BLOCK_C)
@@ -2692,7 +2693,7 @@ if _HAS_TRITON:
         mask_tc = mask_t[:, None] & mask_c[None, :]
 
         u_base = u_ptr + (b * T) * C
-        btc_stride = (B * T) * C
+        btc_stride = (tl.cast(B, tl.int64) * T) * C
         out_off = (b * T) * C + offs_t[:, None] * C + offs_c[None, :]
         if HAS_PAST:
             past_base = past_ptr + (b * C) * (K - 1)
@@ -2764,8 +2765,8 @@ if _HAS_TRITON:
         BLOCK_C: tl.constexpr,
     ):
         """Deterministic zero-spill backward for fused quad band-split causal conv1d."""
-        ic = tl.program_id(0)
-        it = tl.program_id(1)
+        ic = tl.program_id(0).to(tl.int64)
+        it = tl.program_id(1).to(tl.int64)
         b = tl.program_id(2).to(tl.int64)
 
         offs_c = ic * BLOCK_C + tl.arange(0, BLOCK_C)
@@ -2776,7 +2777,7 @@ if _HAS_TRITON:
 
         u_base = u_ptr + (b * T) * C
         du_base = du_ptr + (b * T) * C
-        btc_stride = (B * T) * C
+        btc_stride = (tl.cast(B, tl.int64) * T) * C
         dwh4_base = dwh_pair_ptr + (b * T) * C
         dwh2_base = dwh_pair_ptr + btc_stride + (b * T) * C
         drh4_base = drh_pair_ptr + (b * T) * C
@@ -3460,7 +3461,7 @@ if _HAS_TRITON:
         wr2_1 = tl.load(wr2_ptr + offs_c * 2 + 1, mask=mask_c, other=0.0).to(tl.float32)
 
         u_base = u_ptr + (b * T) * C + offs_c
-        btc_stride = (B * T) * C
+        btc_stride = (tl.cast(B, tl.int64) * T) * C
         wh0_base = wh_pair_ptr + (b * T) * C + offs_c
         wh1_base = wh0_base + btc_stride
         rh0_base = rh_pair_ptr + (b * T) * C + offs_c
@@ -3551,7 +3552,7 @@ if _HAS_TRITON:
 
         u_base = u_ptr + (b * T) * C + offs_c
         du_base = du_ptr + (b * T) * C + offs_c
-        btc_stride = (B * T) * C
+        btc_stride = (tl.cast(B, tl.int64) * T) * C
         dwh4_base = dwh_pair_ptr + (b * T) * C + offs_c
         dwh2_base = dwh4_base + btc_stride
         drh4_base = drh_pair_ptr + (b * T) * C + offs_c
@@ -7311,7 +7312,7 @@ class _FusedBandsplitRHProj(torch.autograd.Function):
                     num_warps=4,
                 )
                 db_dc = (
-                    grad_gamma.float().sum(dim=(0, 1)).to(ctx.b_dc_dtype)
+                    grad_gamma.sum(dim=(0, 1), dtype=torch.float32).to(ctx.b_dc_dtype)
                     if (ctx.has_b_dc and has_dg)
                     else (
                         torch.zeros((half_h,), device=rh_c.device, dtype=ctx.b_dc_dtype)
@@ -8275,15 +8276,17 @@ class _FusedHistoryOutProj(torch.autograd.Function):
             mixed.addmm_(silu_ctx, wo_t.t())
             del silu_ctx
 
-        ctx.save_for_backward(og_c, ns_c, ctx_c, w_hist, w_out)
+        ctx.w_hist_dtype = w_hist.dtype
+        ctx.w_out_dtype = w_out.dtype
+        ctx.save_for_backward(og_c, ns_c, ctx_c, wh_t, wo_t)
         return mixed.view(B, T, C_out)
 
     @staticmethod
     def backward(ctx, grad_out: torch.Tensor):
-        og_c, ns_c, ctx_c, w_hist, w_out = ctx.saved_tensors
+        og_c, ns_c, ctx_c, wh_t, wo_t = ctx.saved_tensors
         B, T, H, D = ns_c.shape
         C_in = H * D
-        C_out = w_hist.size(0)
+        C_out = wh_t.size(0)
         bt = B * T
         dtype = ctx_c.dtype
         n_elements = bt * C_in
@@ -8293,13 +8296,11 @@ class _FusedHistoryOutProj(torch.autograd.Function):
                 torch.empty_like(og_c),
                 torch.empty_like(ns_c),
                 torch.empty_like(ctx_c),
-                torch.zeros_like(w_hist),
-                torch.zeros_like(w_out),
+                torch.zeros((C_out, C_in), device=ctx_c.device, dtype=ctx.w_hist_dtype),
+                torch.zeros((C_out, C_in), device=ctx_c.device, dtype=ctx.w_out_dtype),
             )
 
         g_out = grad_out.to(dtype).contiguous().view(bt, C_out)
-        wh_t = w_hist.to(dtype)
-        wo_t = w_out.to(dtype)
         BLOCK = 1024
         grid = (triton.cdiv(n_elements, BLOCK),)
 
@@ -8311,7 +8312,7 @@ class _FusedHistoryOutProj(torch.autograd.Function):
             og_c, ns_c, d_gated, d_og, d_ns, gated_recomp, n_elements, BLOCK=BLOCK, num_warps=4
         )
         del d_gated
-        dw_hist = torch.mm(g_out.t(), gated_recomp).to(w_hist.dtype)
+        dw_hist = torch.mm(g_out.t(), gated_recomp).to(ctx.w_hist_dtype)
         del gated_recomp
 
         d_silu = torch.mm(g_out, wo_t)
@@ -8321,10 +8322,179 @@ class _FusedHistoryOutProj(torch.autograd.Function):
             ctx_c, d_silu, d_ctx, silu_recomp, n_elements, BLOCK=BLOCK, num_warps=4
         )
         del d_silu
-        dw_out = torch.mm(g_out.t(), silu_recomp).to(w_out.dtype)
+        dw_out = torch.mm(g_out.t(), silu_recomp).to(ctx.w_out_dtype)
         del silu_recomp
 
         return d_og, d_ns, d_ctx, dw_hist, dw_out
+
+
+class _FusedMixerUProj(torch.autograd.Function):
+    """Single-cast shared-input cuBLAS projections for (ctx_proj, out_gate_down, value_gate_down).
+
+    Casts FP32 ``u`` to BF16 ONCE instead of 3x (saving 2.125 GiB VRAM across 34L at mb=32) and
+    fuses backward ``d_u`` accumulation via ``addmm_`` (eliminating 2x 64 MiB aten::add_ and casts).
+    """
+
+    @staticmethod
+    def forward(
+        ctx,
+        u: torch.Tensor,
+        w_ctx: torch.Tensor,
+        w_og: torch.Tensor | None,
+        w_vg: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+        amp_dtype = _cuda_autocast_dtype()
+        gemm_dtype = (
+            amp_dtype if amp_dtype is not None else torch.promote_types(u.dtype, w_ctx.dtype)
+        )
+        B, T, C = u.shape
+        bt = B * T
+        has_og = w_og is not None
+        has_vg = w_vg is not None
+        dummy = u.new_empty(1, dtype=gemm_dtype)
+
+        with torch.autocast(device_type="cuda", enabled=False):
+            u_g = u.to(gemm_dtype).contiguous().view(bt, C)
+            w_ctx_g = w_ctx.to(gemm_dtype).contiguous()
+            w_og_g = w_og.to(gemm_dtype).contiguous() if has_og else dummy
+            w_vg_g = w_vg.to(gemm_dtype).contiguous() if has_vg else dummy
+
+            c_ctx = w_ctx_g.size(0)
+            ctx_out = torch.empty((bt, c_ctx), device=u.device, dtype=gemm_dtype)
+            og_out = (
+                torch.empty((bt, w_og_g.size(0)), device=u.device, dtype=gemm_dtype)
+                if has_og
+                else None
+            )
+            vg_out = (
+                torch.empty((bt, w_vg_g.size(0)), device=u.device, dtype=gemm_dtype)
+                if has_vg
+                else None
+            )
+            if bt > 0:
+                torch.mm(u_g, w_ctx_g.t(), out=ctx_out)
+                if has_og:
+                    torch.mm(u_g, w_og_g.t(), out=og_out)
+                if has_vg:
+                    torch.mm(u_g, w_vg_g.t(), out=vg_out)
+
+        ctx.B = B
+        ctx.T = T
+        ctx.has_og = has_og
+        ctx.has_vg = has_vg
+        ctx.u_dtype = u.dtype
+        ctx.gemm_dtype = gemm_dtype
+        ctx.w_ctx_dtype = w_ctx.dtype
+        ctx.w_og_dtype = w_og.dtype if has_og else torch.float32
+        ctx.w_vg_dtype = w_vg.dtype if has_vg else torch.float32
+        ctx.save_for_backward(u_g, w_ctx_g, w_og_g, w_vg_g)
+        return (
+            ctx_out.view(B, T, c_ctx),
+            (og_out.view(B, T, w_og_g.size(0)) if has_og else None),
+            (vg_out.view(B, T, w_vg_g.size(0)) if has_vg else None),
+        )
+
+    @staticmethod
+    def backward(
+        ctx,
+        grad_ctx: torch.Tensor | None,
+        grad_og: torch.Tensor | None,
+        grad_vg: torch.Tensor | None,
+    ):
+        u_g, w_ctx_g, w_og_g, w_vg_g = ctx.saved_tensors
+        B, T = ctx.B, ctx.T
+        bt, C = u_g.shape
+        gemm_dtype = ctx.gemm_dtype
+        need_du = ctx.needs_input_grad[0]
+        need_dw_ctx = ctx.needs_input_grad[1]
+        need_dw_og = ctx.has_og and ctx.needs_input_grad[2]
+        need_dw_vg = ctx.has_vg and ctx.needs_input_grad[3]
+
+        if bt == 0:
+            return (
+                torch.empty((B, T, C), device=u_g.device, dtype=ctx.u_dtype) if need_du else None,
+                (
+                    torch.zeros((w_ctx_g.size(0), C), device=u_g.device, dtype=ctx.w_ctx_dtype)
+                    if need_dw_ctx
+                    else None
+                ),
+                (
+                    torch.zeros((w_og_g.size(0), C), device=u_g.device, dtype=ctx.w_og_dtype)
+                    if need_dw_og
+                    else None
+                ),
+                (
+                    torch.zeros((w_vg_g.size(0), C), device=u_g.device, dtype=ctx.w_vg_dtype)
+                    if need_dw_vg
+                    else None
+                ),
+            )
+
+        with torch.autocast(device_type="cuda", enabled=False):
+            d_u_g = None
+            if grad_ctx is not None:
+                gc = grad_ctx.to(gemm_dtype).contiguous().view(bt, -1)
+                if need_du:
+                    d_u_g = torch.mm(gc, w_ctx_g)
+                dw_ctx = torch.mm(gc.t(), u_g).to(ctx.w_ctx_dtype) if need_dw_ctx else None
+            else:
+                dw_ctx = (
+                    torch.zeros((w_ctx_g.size(0), C), device=u_g.device, dtype=ctx.w_ctx_dtype)
+                    if need_dw_ctx
+                    else None
+                )
+
+            if ctx.has_og and grad_og is not None:
+                go = grad_og.to(gemm_dtype).contiguous().view(bt, -1)
+                if need_du:
+                    if d_u_g is None:
+                        d_u_g = torch.mm(go, w_og_g)
+                    else:
+                        d_u_g.addmm_(go, w_og_g)
+                dw_og = torch.mm(go.t(), u_g).to(ctx.w_og_dtype) if need_dw_og else None
+            else:
+                dw_og = (
+                    torch.zeros((w_og_g.size(0), C), device=u_g.device, dtype=ctx.w_og_dtype)
+                    if need_dw_og
+                    else None
+                )
+
+            if ctx.has_vg and grad_vg is not None:
+                gv = grad_vg.to(gemm_dtype).contiguous().view(bt, -1)
+                if need_du:
+                    if d_u_g is None:
+                        d_u_g = torch.mm(gv, w_vg_g)
+                    else:
+                        d_u_g.addmm_(gv, w_vg_g)
+                dw_vg = torch.mm(gv.t(), u_g).to(ctx.w_vg_dtype) if need_dw_vg else None
+            else:
+                dw_vg = (
+                    torch.zeros((w_vg_g.size(0), C), device=u_g.device, dtype=ctx.w_vg_dtype)
+                    if need_dw_vg
+                    else None
+                )
+
+            if need_du:
+                d_u = (
+                    d_u_g.to(ctx.u_dtype).view(B, T, C)
+                    if d_u_g is not None
+                    else torch.zeros((B, T, C), device=u_g.device, dtype=ctx.u_dtype)
+                )
+            else:
+                d_u = None
+
+        return d_u, dw_ctx, dw_og, dw_vg
+
+
+def _linear_is_plain_no_bias(mod: nn.Linear | None) -> bool:
+    return (
+        mod is not None
+        and mod.bias is None
+        and not mod._forward_hooks
+        and not mod._forward_pre_hooks
+        and not mod._backward_hooks
+        and not mod._backward_pre_hooks
+    )
 
 
 def _fused_history_out_proj(
@@ -9451,9 +9621,35 @@ class Mixer(nn.Module):
                 use_cache=use_cache,
                 dc_proj_short=(self.dc_proj_short if self.use_short_dc_scan else None),
             )
-            ctx = self.ctx_proj(u).reshape(
-                batch_size, seq_len, self.num_attention_heads, self.head_dim
+            need_vg = (
+                self.use_value_residual
+                and self.layer_id > 0
+                and value_first is not None
             )
+            need_og_down = self.out_gate_down is not None
+            can_fuse_uproj = (
+                _USE_FUSED_MIXER_UPROJ
+                and _linear_is_plain_no_bias(self.ctx_proj)
+                and (not need_og_down or _linear_is_plain_no_bias(self.out_gate_down))
+                and (not need_vg or _linear_is_plain_no_bias(self.value_gate_down))
+            )
+            if can_fuse_uproj:
+                ctx_flat, og_down_out, vg_down_out = _FusedMixerUProj.apply(
+                    u,
+                    self.ctx_proj.weight,
+                    self.out_gate_down.weight if need_og_down else None,
+                    self.value_gate_down.weight if need_vg else None,
+                )
+                ctx = ctx_flat.reshape(
+                    batch_size, seq_len, self.num_attention_heads, self.head_dim
+                )
+            else:
+                ctx = self.ctx_proj(u).reshape(
+                    batch_size, seq_len, self.num_attention_heads, self.head_dim
+                )
+                og_down_out = None
+                vg_down_out = None
+
             if self.use_value_residual:
                 if self.layer_id == 0 or value_first is None:
                     next_value_first = ctx
@@ -9464,7 +9660,8 @@ class Mixer(nn.Module):
                             f"Expected value_first shape {tuple(ctx.shape)}, got {tuple(value_first.shape)}"
                         )
                     next_value_first = value_first
-                    v_gate_logits = self.value_gate_up(torch.tanh(self.value_gate_down(u)))
+                    vg_pre = vg_down_out if vg_down_out is not None else self.value_gate_down(u)
+                    v_gate_logits = self.value_gate_up(torch.tanh(vg_pre))
                     write_val = _fused_value_residual(ctx, value_first, v_gate_logits)
             else:
                 next_value_first = value_first
@@ -9511,16 +9708,15 @@ class Mixer(nn.Module):
                         self.group_norm.eps,
                         read_before_write=(self.readout_mode == "read_before_write"),
                         out_dtype=ctx.dtype,
-                        energy_dtype=u.dtype,
+                        energy_dtype=ctx.dtype,
                     )
                 )
                 if use_cache:
                     next_dc_states_past = final_dc_state.detach().clone()
 
                 st_feat = _fused_grouped_head_proj(norm_states, self.state_gate_w)
-                og_mid = _fused_add3_silu(
-                    self.out_gate_down(u), self.state_energy_proj(e_hit), st_feat
-                )
+                og_u = og_down_out if og_down_out is not None else self.out_gate_down(u)
+                og_mid = _fused_add3_silu(og_u, self.state_energy_proj(e_hit), st_feat)
                 og_logits = self.out_gate_up(og_mid)
                 mixed = _fused_history_out_proj(
                     og_logits, norm_states, ctx, self.history_proj, self.out_proj
@@ -9541,18 +9737,18 @@ class Mixer(nn.Module):
                         self.group_norm.weight,
                         self.group_norm.eps,
                         out_dtype=ctx.dtype,
-                        energy_dtype=u.dtype,
+                        energy_dtype=ctx.dtype,
                     )
                     st_feat = _fused_grouped_head_proj(norm_states, self.state_gate_w)
-                    og_mid = _fused_add3_silu(
-                        self.out_gate_down(u), self.state_energy_proj(e_hit), st_feat
-                    )
+                    og_u = og_down_out if og_down_out is not None else self.out_gate_down(u)
+                    og_mid = _fused_add3_silu(og_u, self.state_energy_proj(e_hit), st_feat)
                     og_logits = self.out_gate_up(og_mid)
                     mixed = _fused_history_out_proj(
                         og_logits, norm_states, ctx, self.history_proj, self.out_proj
                     )
                 elif self.out_gate_down is not None:
-                    og_logits = self.out_gate_up(F.silu(self.out_gate_down(u)))
+                    og_u = og_down_out if og_down_out is not None else self.out_gate_down(u)
+                    og_logits = self.out_gate_up(F.silu(og_u))
                     gated_states = _fused_soft_rmsnorm_outgate(
                         states, self.group_norm.weight, og_logits, self.group_norm.eps
                     )

@@ -11,6 +11,940 @@ from torch import nn
 from torch.nn import functional as F
 
 try:
+    import triton
+    import triton.language as tl
+
+    _HAS_TRITON = True
+except ImportError:
+    _HAS_TRITON = False
+
+_USE_FUSED_RESIDUAL_LN: bool = True
+_USE_FUSED_CHUNKED_CE: bool = True
+_CE_NEG_INF: float = float("-inf")
+
+
+def _is_cuda_autocast_enabled() -> bool:
+    if hasattr(torch, "is_autocast_enabled"):
+        try:
+            return bool(torch.is_autocast_enabled("cuda"))
+        except TypeError:
+            return bool(torch.is_autocast_enabled())
+    return bool(torch.is_autocast_gpu_enabled())
+
+
+def _cuda_autocast_dtype() -> torch.dtype | None:
+    if not _is_cuda_autocast_enabled():
+        return None
+    if hasattr(torch, "get_autocast_dtype"):
+        try:
+            return torch.get_autocast_dtype("cuda")
+        except TypeError:
+            pass
+    if hasattr(torch, "get_autocast_gpu_dtype"):
+        return torch.get_autocast_gpu_dtype()
+    return None
+
+
+if _HAS_TRITON:
+    @triton.jit
+    def _ce_online_softmax_fwd_kernel(
+        logits_ptr,
+        targets_ptr,
+        lse_ptr,
+        loss_ptr,
+        N,
+        V,
+        STRIDE_V,
+        IGNORE_INDEX: tl.constexpr,
+        NEG_INF: tl.constexpr,
+        BLOCK_V: tl.constexpr,
+    ):
+        """Zero-spill online-softmax FP32 cross-entropy forward directly from BF16/FP16/FP32 logits."""
+        row = tl.program_id(0).to(tl.int64)
+        target = tl.load(targets_ptr + row).to(tl.int64)
+        if target == IGNORE_INDEX:
+            tl.store(lse_ptr + row, 0.0)
+            tl.store(loss_ptr + row, 0.0)
+        else:
+            row_ptr = logits_ptr + row * STRIDE_V
+            offs_0 = tl.arange(0, BLOCK_V)
+            mask_0 = offs_0 < V
+            x0 = tl.load(row_ptr + offs_0, mask=mask_0, other=NEG_INF).to(tl.float32)
+            m = tl.max(x0, axis=0)
+            diff0 = tl.where(mask_0, x0 - m, NEG_INF)
+            d = tl.sum(tl.exp(diff0), axis=0)
+            for v_start in range(BLOCK_V, V, BLOCK_V):
+                offs_v = v_start + tl.arange(0, BLOCK_V)
+                mask_v = offs_v < V
+                x = tl.load(row_ptr + offs_v, mask=mask_v, other=NEG_INF).to(tl.float32)
+                block_m = tl.max(x, axis=0)
+                m_new = tl.maximum(m, block_m)
+                alpha = tl.exp(tl.where(m == m_new, 0.0, m - m_new))
+                diff = tl.where(mask_v, x - m_new, NEG_INF)
+                d = d * alpha + tl.sum(tl.exp(diff), axis=0)
+                m = m_new
+            lse = m + tl.log(d)
+            valid_tgt = (target >= 0) & (target < V)
+            x_tgt = tl.load(row_ptr + target, mask=valid_tgt, other=0.0).to(tl.float32)
+            loss = lse - x_tgt
+            tl.store(lse_ptr + row, lse)
+            tl.store(loss_ptr + row, loss)
+
+    @triton.jit
+    def _ce_online_softmax_bwd_kernel(
+        logits_ptr,
+        targets_ptr,
+        lse_ptr,
+        grad_scale_ptr,
+        N,
+        V,
+        STRIDE_V,
+        IGNORE_INDEX: tl.constexpr,
+        BLOCK_V: tl.constexpr,
+    ):
+        """Zero-spill, zero-atomic in-place CE backward writing d_logits in logits' native dtype."""
+        row = tl.program_id(0).to(tl.int64)
+        row_ptr = logits_ptr + row * STRIDE_V
+        target = tl.load(targets_ptr + row).to(tl.int64)
+        if target == IGNORE_INDEX:
+            zeros = tl.zeros([BLOCK_V], dtype=tl.float32)
+            for v_start in range(0, STRIDE_V, BLOCK_V):
+                offs_v = v_start + tl.arange(0, BLOCK_V)
+                mask_store = offs_v < STRIDE_V
+                tl.store(row_ptr + offs_v, zeros, mask=mask_store)
+        else:
+            lse = tl.load(lse_ptr + row).to(tl.float32)
+            gscale = tl.load(grad_scale_ptr).to(tl.float32)
+            for v_start in range(0, STRIDE_V, BLOCK_V):
+                offs_v = v_start + tl.arange(0, BLOCK_V)
+                mask_v = offs_v < V
+                mask_store = offs_v < STRIDE_V
+                x = tl.load(row_ptr + offs_v, mask=mask_v, other=0.0).to(tl.float32)
+                p = tl.exp(x - lse)
+                dx = tl.where(
+                    mask_v, tl.where(offs_v.to(tl.int64) == target, p - 1.0, p) * gscale, 0.0
+                )
+                tl.store(row_ptr + offs_v, dx, mask=mask_store)
+
+    @triton.jit
+    def _residual_layernorm_fwd_kernel(
+        x_ptr,
+        delta_ptr,
+        w_ptr,
+        b_ptr,
+        x_next_ptr,
+        y_ptr,
+        mean_ptr,
+        rstd_ptr,
+        N_rows,
+        C,
+        eps,
+        HAS_DELTA: tl.constexpr,
+        HAS_WEIGHT: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
+        ROWS_PER_BLOCK: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill single-pass fused Residual + LayerNorm (and standalone LayerNorm) forward."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_c = offs_c < C
+        inv_c = 1.0 / C
+
+        if HAS_WEIGHT:
+            w = tl.load(w_ptr + offs_c, mask=mask_c, other=0.0).to(tl.float32)
+        if HAS_BIAS:
+            b = tl.load(b_ptr + offs_c, mask=mask_c, other=0.0).to(tl.float32)
+
+        row_base = pid * ROWS_PER_BLOCK
+        for k in range(ROWS_PER_BLOCK):
+            r = row_base + k
+            if r < N_rows:
+                row_off = r * C + offs_c
+                s = tl.load(x_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                if HAS_DELTA:
+                    d = tl.load(delta_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                    s = s + d
+                    tl.store(x_next_ptr + row_off, s, mask=mask_c)
+                    s = s.to(x_next_ptr.dtype.element_ty).to(tl.float32)
+
+                mean = tl.sum(tl.where(mask_c, s, 0.0), axis=0) * inv_c
+                xc = tl.where(mask_c, s - mean, 0.0)
+                var = tl.sum(xc * xc, axis=0) * inv_c
+                rstd = tl.rsqrt(var + eps)
+                y = xc * rstd
+                if HAS_WEIGHT:
+                    y = y * w
+                if HAS_BIAS:
+                    y = y + b
+
+                tl.store(y_ptr + row_off, y, mask=mask_c)
+                tl.store(mean_ptr + r, mean)
+                tl.store(rstd_ptr + r, rstd)
+
+    @triton.jit
+    def _residual_layernorm_bwd_kernel(
+        s_ptr,
+        w_ptr,
+        mean_ptr,
+        rstd_ptr,
+        dy_ptr,
+        dx_next_ptr,
+        dx_ptr,
+        ddelta_ptr,
+        part_dw_ptr,
+        part_db_ptr,
+        N_rows,
+        C,
+        HAS_WEIGHT: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
+        HAS_DX_NEXT: tl.constexpr,
+        WRITE_DDELTA: tl.constexpr,
+        ROWS_PER_BLOCK: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Deterministic zero-spill, zero-atomic backward for Residual + LayerNorm."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_c = offs_c < C
+        inv_c = 1.0 / C
+
+        if HAS_WEIGHT:
+            w = tl.load(w_ptr + offs_c, mask=mask_c, other=0.0).to(tl.float32)
+            acc_dw = tl.zeros([BLOCK_C], dtype=tl.float32)
+        if HAS_BIAS:
+            acc_db = tl.zeros([BLOCK_C], dtype=tl.float32)
+
+        row_base = pid * ROWS_PER_BLOCK
+        for k in range(ROWS_PER_BLOCK):
+            r = row_base + k
+            if r < N_rows:
+                row_off = r * C + offs_c
+                s = tl.load(s_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                dy = tl.load(dy_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                mean = tl.load(mean_ptr + r).to(tl.float32)
+                rstd = tl.load(rstd_ptr + r).to(tl.float32)
+                x_hat = tl.where(mask_c, (s - mean) * rstd, 0.0)
+                if HAS_WEIGHT:
+                    acc_dw += tl.where(mask_c, dy * x_hat, 0.0)
+                    dx_hat = tl.where(mask_c, dy * w, 0.0)
+                else:
+                    dx_hat = tl.where(mask_c, dy, 0.0)
+                if HAS_BIAS:
+                    acc_db += tl.where(mask_c, dy, 0.0)
+
+                c1 = tl.sum(dx_hat, axis=0) * inv_c
+                c2 = tl.sum(dx_hat * x_hat, axis=0) * inv_c
+                d_total = rstd * (dx_hat - c1 - x_hat * c2)
+                if HAS_DX_NEXT:
+                    dx_next = tl.load(dx_next_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                    d_total = d_total + dx_next
+
+                tl.store(dx_ptr + row_off, d_total, mask=mask_c)
+                if WRITE_DDELTA:
+                    tl.store(ddelta_ptr + row_off, d_total, mask=mask_c)
+
+        if HAS_WEIGHT:
+            tl.store(part_dw_ptr + pid * C + offs_c, acc_dw, mask=mask_c)
+        if HAS_BIAS:
+            tl.store(part_db_ptr + pid * C + offs_c, acc_db, mask=mask_c)
+
+
+def _ln_fwd_block_cfg(block_c: int) -> tuple[int, int]:
+    if block_c <= 1024:
+        return 4, 4
+    if block_c <= 2048:
+        return 2, 8
+    return 1, 8
+
+
+def _ln_bwd_block_cfg(n_rows: int, block_c: int) -> tuple[int, int]:
+    num_warps = 4 if block_c <= 1024 else 8
+    if n_rows >= 16384:
+        rows_per_block = 64
+    elif n_rows >= 2048:
+        rows_per_block = 32
+    elif n_rows >= 256:
+        rows_per_block = 16
+    else:
+        rows_per_block = 4
+    return rows_per_block, num_warps
+
+
+class _FusedLayerNorm(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx,
+        x: torch.Tensor,
+        weight: torch.Tensor | None,
+        bias: torch.Tensor | None,
+        eps: float,
+    ) -> torch.Tensor:
+        x_c = x.contiguous()
+        C = x_c.size(-1)
+        n_rows = x_c.numel() // C
+        y_dtype = torch.float32 if _is_cuda_autocast_enabled() else x_c.dtype
+
+        has_weight = weight is not None
+        has_bias = bias is not None
+        dummy = x_c.new_empty(1)
+        w_c = weight.contiguous() if has_weight else dummy
+        b_c = bias.contiguous() if has_bias else dummy
+
+        y = torch.empty(x_c.shape, device=x_c.device, dtype=y_dtype)
+        mean = torch.empty((n_rows,), device=x_c.device, dtype=torch.float32)
+        rstd = torch.empty((n_rows,), device=x_c.device, dtype=torch.float32)
+
+        block_c = max(16, triton.next_power_of_2(C))
+        if n_rows > 0:
+            rows_per_block, nw = _ln_fwd_block_cfg(block_c)
+            _residual_layernorm_fwd_kernel[(triton.cdiv(n_rows, rows_per_block),)](
+                x_c,
+                dummy,
+                w_c,
+                b_c,
+                dummy,
+                y,
+                mean,
+                rstd,
+                n_rows,
+                C,
+                float(eps),
+                HAS_DELTA=False,
+                HAS_WEIGHT=has_weight,
+                HAS_BIAS=has_bias,
+                ROWS_PER_BLOCK=rows_per_block,
+                BLOCK_C=block_c,
+                num_warps=nw,
+            )
+
+        ctx.has_weight = has_weight
+        ctx.has_bias = has_bias
+        ctx.block_c = block_c
+        ctx.w_dtype = weight.dtype if has_weight else torch.float32
+        ctx.b_dtype = bias.dtype if has_bias else torch.float32
+        ctx.save_for_backward(x_c, w_c, mean, rstd)
+        return y
+
+    @staticmethod
+    def backward(ctx, grad_y: torch.Tensor | None):
+        if grad_y is None:
+            return None, None, None, None
+        x_c, w_c, mean, rstd = ctx.saved_tensors
+        C = x_c.size(-1)
+        n_rows = x_c.numel() // C
+        dy_c = grad_y.contiguous()
+        dx = torch.empty_like(x_c)
+        dummy = x_c.new_empty(1)
+
+        if n_rows > 0:
+            rows_per_block, nw = _ln_bwd_block_cfg(n_rows, ctx.block_c)
+            num_blocks = triton.cdiv(n_rows, rows_per_block)
+            part_dw = (
+                torch.empty((num_blocks, C), device=x_c.device, dtype=torch.float32)
+                if ctx.has_weight
+                else dummy
+            )
+            part_db = (
+                torch.empty((num_blocks, C), device=x_c.device, dtype=torch.float32)
+                if ctx.has_bias
+                else dummy
+            )
+            _residual_layernorm_bwd_kernel[(num_blocks,)](
+                x_c,
+                w_c,
+                mean,
+                rstd,
+                dy_c,
+                dummy,
+                dx,
+                dummy,
+                part_dw,
+                part_db,
+                n_rows,
+                C,
+                HAS_WEIGHT=ctx.has_weight,
+                HAS_BIAS=ctx.has_bias,
+                HAS_DX_NEXT=False,
+                WRITE_DDELTA=False,
+                ROWS_PER_BLOCK=rows_per_block,
+                BLOCK_C=ctx.block_c,
+                num_warps=nw,
+            )
+            dw = part_dw.sum(dim=0).to(ctx.w_dtype) if ctx.has_weight else None
+            db = part_db.sum(dim=0).to(ctx.b_dtype) if ctx.has_bias else None
+        else:
+            dw = torch.zeros((C,), device=x_c.device, dtype=ctx.w_dtype) if ctx.has_weight else None
+            db = torch.zeros((C,), device=x_c.device, dtype=ctx.b_dtype) if ctx.has_bias else None
+
+        return dx, dw, db, None
+
+
+class _FusedResidualLayerNorm(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx,
+        x: torch.Tensor,
+        delta: torch.Tensor,
+        weight: torch.Tensor | None,
+        bias: torch.Tensor | None,
+        eps: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        x_c = x.contiguous()
+        d_c = delta.contiguous()
+        C = x_c.size(-1)
+        n_rows = x_c.numel() // C
+        x_next_dtype = torch.promote_types(x_c.dtype, d_c.dtype)
+        y_dtype = torch.float32 if _is_cuda_autocast_enabled() else x_next_dtype
+
+        has_weight = weight is not None
+        has_bias = bias is not None
+        dummy = x_c.new_empty(1)
+        w_c = weight.contiguous() if has_weight else dummy
+        b_c = bias.contiguous() if has_bias else dummy
+
+        x_next = torch.empty(x_c.shape, device=x_c.device, dtype=x_next_dtype)
+        y = torch.empty(x_c.shape, device=x_c.device, dtype=y_dtype)
+        mean = torch.empty((n_rows,), device=x_c.device, dtype=torch.float32)
+        rstd = torch.empty((n_rows,), device=x_c.device, dtype=torch.float32)
+
+        block_c = max(16, triton.next_power_of_2(C))
+        if n_rows > 0:
+            rows_per_block, nw = _ln_fwd_block_cfg(block_c)
+            _residual_layernorm_fwd_kernel[(triton.cdiv(n_rows, rows_per_block),)](
+                x_c,
+                d_c,
+                w_c,
+                b_c,
+                x_next,
+                y,
+                mean,
+                rstd,
+                n_rows,
+                C,
+                float(eps),
+                HAS_DELTA=True,
+                HAS_WEIGHT=has_weight,
+                HAS_BIAS=has_bias,
+                ROWS_PER_BLOCK=rows_per_block,
+                BLOCK_C=block_c,
+                num_warps=nw,
+            )
+
+        ctx.has_weight = has_weight
+        ctx.has_bias = has_bias
+        ctx.block_c = block_c
+        ctx.x_dtype = x_c.dtype
+        ctx.delta_dtype = d_c.dtype
+        ctx.w_dtype = weight.dtype if has_weight else torch.float32
+        ctx.b_dtype = bias.dtype if has_bias else torch.float32
+        # Save x_next (identical footprint to baseline LN input) instead of saving both x and delta!
+        ctx.save_for_backward(x_next, w_c, mean, rstd)
+        return x_next, y
+
+    @staticmethod
+    def backward(ctx, grad_x_next: torch.Tensor | None, grad_y: torch.Tensor | None):
+        if grad_x_next is None and grad_y is None:
+            return None, None, None, None, None
+
+        x_next, w_c, mean, rstd = ctx.saved_tensors
+        C = x_next.size(-1)
+        n_rows = x_next.numel() // C
+
+        if grad_y is None:
+            dx = grad_x_next.to(ctx.x_dtype)
+            ddelta = dx if ctx.delta_dtype == ctx.x_dtype else grad_x_next.to(ctx.delta_dtype)
+            dw = torch.zeros((C,), device=x_next.device, dtype=ctx.w_dtype) if ctx.has_weight else None
+            db = torch.zeros((C,), device=x_next.device, dtype=ctx.b_dtype) if ctx.has_bias else None
+            return dx, ddelta, dw, db, None
+
+        has_dx_next = grad_x_next is not None
+        dummy = x_next.new_empty(1)
+        dy_c = grad_y.contiguous()
+        dx_next_c = grad_x_next.contiguous() if has_dx_next else dummy
+
+        dx = torch.empty(x_next.shape, device=x_next.device, dtype=ctx.x_dtype)
+        write_ddelta = ctx.delta_dtype != ctx.x_dtype
+        ddelta = (
+            torch.empty(x_next.shape, device=x_next.device, dtype=ctx.delta_dtype)
+            if write_ddelta
+            else dx
+        )
+
+        if n_rows > 0:
+            rows_per_block, nw = _ln_bwd_block_cfg(n_rows, ctx.block_c)
+            num_blocks = triton.cdiv(n_rows, rows_per_block)
+            part_dw = (
+                torch.empty((num_blocks, C), device=x_next.device, dtype=torch.float32)
+                if ctx.has_weight
+                else dummy
+            )
+            part_db = (
+                torch.empty((num_blocks, C), device=x_next.device, dtype=torch.float32)
+                if ctx.has_bias
+                else dummy
+            )
+            _residual_layernorm_bwd_kernel[(num_blocks,)](
+                x_next,
+                w_c,
+                mean,
+                rstd,
+                dy_c,
+                dx_next_c,
+                dx,
+                ddelta if write_ddelta else dummy,
+                part_dw,
+                part_db,
+                n_rows,
+                C,
+                HAS_WEIGHT=ctx.has_weight,
+                HAS_BIAS=ctx.has_bias,
+                HAS_DX_NEXT=has_dx_next,
+                WRITE_DDELTA=write_ddelta,
+                ROWS_PER_BLOCK=rows_per_block,
+                BLOCK_C=ctx.block_c,
+                num_warps=nw,
+            )
+            dw = part_dw.sum(dim=0).to(ctx.w_dtype) if ctx.has_weight else None
+            db = part_db.sum(dim=0).to(ctx.b_dtype) if ctx.has_bias else None
+        else:
+            dw = torch.zeros((C,), device=x_next.device, dtype=ctx.w_dtype) if ctx.has_weight else None
+            db = torch.zeros((C,), device=x_next.device, dtype=ctx.b_dtype) if ctx.has_bias else None
+
+        return dx, ddelta, dw, db, None
+
+
+def _ln_is_fusable(ln: nn.Module, x: torch.Tensor) -> bool:
+    return (
+        _USE_FUSED_RESIDUAL_LN
+        and _HAS_TRITON
+        and isinstance(ln, nn.LayerNorm)
+        and x.is_cuda
+        and len(ln.normalized_shape) == 1
+        and ln.normalized_shape[0] == x.size(-1)
+        and x.size(-1) <= 4096
+        and not ln._forward_hooks
+        and not ln._forward_pre_hooks
+        and not ln._backward_hooks
+        and not ln._backward_pre_hooks
+        and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and (ln.weight is None or ln.weight.is_cuda)
+        and (ln.bias is None or ln.bias.is_cuda)
+    )
+
+
+def _fused_layernorm(
+    x: torch.Tensor,
+    weight: torch.Tensor | None,
+    bias: torch.Tensor | None,
+    eps: float,
+) -> torch.Tensor:
+    if (
+        _HAS_TRITON
+        and x.is_cuda
+        and x.size(-1) <= 4096
+        and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and (weight is None or weight.is_cuda)
+        and (bias is None or bias.is_cuda)
+    ):
+        return _FusedLayerNorm.apply(x, weight, bias, float(eps))
+    return F.layer_norm(x, (x.size(-1),), weight, bias, eps)
+
+
+def _fused_residual_layernorm(
+    x: torch.Tensor,
+    delta: torch.Tensor,
+    weight: torch.Tensor | None,
+    bias: torch.Tensor | None,
+    eps: float,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    if (
+        _HAS_TRITON
+        and x.is_cuda
+        and delta.is_cuda
+        and x.shape == delta.shape
+        and x.size(-1) <= 4096
+        and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and delta.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and (weight is None or weight.is_cuda)
+        and (bias is None or bias.is_cuda)
+    ):
+        return _FusedResidualLayerNorm.apply(x, delta, weight, bias, float(eps))
+    x_next = x + delta
+    y_norm = F.layer_norm(x_next, (x_next.size(-1),), weight, bias, eps)
+    return x_next, y_norm
+
+
+def _pad_vocab_weight(weight: torch.Tensor, gemm_dtype: torch.dtype) -> tuple[torch.Tensor, int]:
+    """Pad vocab rows to a multiple of 64 so cuBLAS dispatches SM80 aligned s16816 Tensor Core GEMMs."""
+    V, H = weight.shape
+    pad = (64 - (V % 64)) % 64
+    if pad == 0:
+        return weight.to(gemm_dtype).contiguous(), V
+    v_pad = V + pad
+    w_pad = torch.empty((v_pad, H), device=weight.device, dtype=gemm_dtype)
+    w_pad[:V].copy_(weight)
+    w_pad[V:].zero_()
+    return w_pad, v_pad
+
+
+def _ce_chunk_plan(batch_size: int, end: int, chunk_size: int) -> tuple[str, int, int]:
+    """Choose contiguous batch- or time-chunking strictly within B * chunk_size rows."""
+    target_rows = max(1, batch_size * chunk_size)
+    if batch_size > 1 and end <= target_rows:
+        b_step = min(batch_size, max(1, target_rows // end))
+        return "batch", b_step, b_step * end
+    t_step = min(end, max(1, chunk_size))
+    return "time", t_step, batch_size * t_step
+
+
+class _FusedChunkedLinearCE(torch.autograd.Function):
+    """Fused chunked linear projection + online-softmax FP32 CE with zero FP32 logit materialization."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        hidden_states: torch.Tensor,
+        weight: torch.Tensor,
+        labels: torch.Tensor,
+        chunk_size: int,
+        labels_shifted: bool,
+    ) -> torch.Tensor:
+        amp_dtype = _cuda_autocast_dtype()
+        gemm_dtype = (
+            amp_dtype
+            if amp_dtype is not None
+            else torch.promote_types(hidden_states.dtype, weight.dtype)
+        )
+        B, T, H = hidden_states.shape
+        V = weight.size(0)
+        offset = 0 if labels_shifted else 1
+        end = T - offset
+
+        if B == 0:
+            loss = torch.zeros((), device=hidden_states.device, dtype=torch.float32)
+            ctx.empty = True
+            ctx.hidden_shape = hidden_states.shape
+            ctx.hidden_dtype = hidden_states.dtype
+            ctx.weight_shape = weight.shape
+            ctx.weight_dtype = weight.dtype
+            return loss
+
+        mode, step, max_n = _ce_chunk_plan(B, end, chunk_size)
+        block_v = 2048 if V >= 2048 else max(16, triton.next_power_of_2(V))
+        nw = 8 if block_v >= 2048 else 4
+
+        with torch.autocast(device_type="cuda", enabled=False):
+            h_valid = hidden_states[:, :end, :].to(gemm_dtype).contiguous()
+            t_valid = labels[:, offset : offset + end].to(torch.int64).contiguous()
+            w_gemm, v_pad = _pad_vocab_weight(weight, gemm_dtype)
+            n_valid = (t_valid != -100).sum()
+
+            logits_buf = torch.empty((max_n, v_pad), device=hidden_states.device, dtype=gemm_dtype)
+            losses_buf = torch.empty((max_n,), device=hidden_states.device, dtype=torch.float32)
+            lse_all = torch.empty((B * end,), device=hidden_states.device, dtype=torch.float32)
+            ce_sum = torch.zeros((), device=hidden_states.device, dtype=torch.float32)
+
+            if mode == "batch":
+                for b0 in range(0, B, step):
+                    b1 = min(b0 + step, B)
+                    n_len = (b1 - b0) * end
+                    n0 = b0 * end
+                    h_c = h_valid[b0:b1].view(n_len, H)
+                    t_c = t_valid[b0:b1].view(n_len)
+                    logits_c = logits_buf[:n_len]
+                    torch.mm(h_c, w_gemm.t(), out=logits_c)
+                    _ce_online_softmax_fwd_kernel[(n_len,)](
+                        logits_c,
+                        t_c,
+                        lse_all[n0 : n0 + n_len],
+                        losses_buf[:n_len],
+                        n_len,
+                        V,
+                        v_pad,
+                        IGNORE_INDEX=-100,
+                        NEG_INF=_CE_NEG_INF,
+                        BLOCK_V=block_v,
+                        num_warps=nw,
+                    )
+                    ce_sum = ce_sum + losses_buf[:n_len].sum()
+            else:
+                n_cursor = 0
+                for t0 in range(0, end, step):
+                    t1 = min(t0 + step, end)
+                    n_len = B * (t1 - t0)
+                    h_c = h_valid[:, t0:t1, :].contiguous().view(n_len, H)
+                    t_c = t_valid[:, t0:t1].contiguous().view(n_len)
+                    logits_c = logits_buf[:n_len]
+                    torch.mm(h_c, w_gemm.t(), out=logits_c)
+                    _ce_online_softmax_fwd_kernel[(n_len,)](
+                        logits_c,
+                        t_c,
+                        lse_all[n_cursor : n_cursor + n_len],
+                        losses_buf[:n_len],
+                        n_len,
+                        V,
+                        v_pad,
+                        IGNORE_INDEX=-100,
+                        NEG_INF=_CE_NEG_INF,
+                        BLOCK_V=block_v,
+                        num_warps=nw,
+                    )
+                    ce_sum = ce_sum + losses_buf[:n_len].sum()
+                    n_cursor += n_len
+
+            loss = ce_sum / n_valid.clamp_min(1).to(torch.float32)
+
+        ctx.empty = False
+        ctx.T = T
+        ctx.offset = offset
+        ctx.end = end
+        ctx.mode = mode
+        ctx.step = step
+        ctx.max_n = max_n
+        ctx.gemm_dtype = gemm_dtype
+        ctx.hidden_dtype = hidden_states.dtype
+        ctx.weight_dtype = weight.dtype
+        ctx.save_for_backward(h_valid, weight, t_valid, lse_all, n_valid)
+        return loss
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor):
+        if ctx.empty:
+            dh = (
+                torch.zeros(ctx.hidden_shape, device=grad_out.device, dtype=ctx.hidden_dtype)
+                if ctx.needs_input_grad[0]
+                else None
+            )
+            dw = (
+                torch.zeros(ctx.weight_shape, device=grad_out.device, dtype=ctx.weight_dtype)
+                if ctx.needs_input_grad[1]
+                else None
+            )
+            return dh, dw, None, None, None
+
+        h_valid, weight, t_valid, lse_all, n_valid = ctx.saved_tensors
+        B, end, H = h_valid.shape
+        V = weight.size(0)
+        T = ctx.T
+        offset = ctx.offset
+        mode = ctx.mode
+        step = ctx.step
+        max_n = ctx.max_n
+        gemm_dtype = ctx.gemm_dtype
+        need_dh = ctx.needs_input_grad[0]
+        need_dw = ctx.needs_input_grad[1]
+
+        if not need_dh and not need_dw:
+            return None, None, None, None, None
+
+        block_v = 2048 if V >= 2048 else max(16, triton.next_power_of_2(V))
+        nw = 8 if block_v >= 2048 else 4
+
+        with torch.autocast(device_type="cuda", enabled=False):
+            w_gemm, v_pad = _pad_vocab_weight(weight, gemm_dtype)
+            grad_scale_1d = (
+                grad_out.to(torch.float32) / n_valid.clamp_min(1).to(torch.float32)
+            ).reshape(1).contiguous()
+
+            logits_buf = torch.empty((max_n, v_pad), device=h_valid.device, dtype=gemm_dtype)
+            if need_dh:
+                d_hidden = torch.empty((B, T, H), device=h_valid.device, dtype=ctx.hidden_dtype)
+                if offset > 0:
+                    d_hidden[:, end:, :].zero_()
+                direct_dh = mode == "batch" and offset == 0 and ctx.hidden_dtype == gemm_dtype
+                dh_buf = (
+                    None
+                    if direct_dh
+                    else torch.empty((max_n, H), device=h_valid.device, dtype=gemm_dtype)
+                )
+            else:
+                d_hidden = None
+                direct_dh = False
+                dh_buf = None
+
+            dw_acc = None
+            dw_chunk_buf = (
+                torch.empty((v_pad, H), device=h_valid.device, dtype=gemm_dtype)
+                if (need_dw and gemm_dtype != torch.float32)
+                else None
+            )
+
+            if mode == "batch":
+                for b0 in range(0, B, step):
+                    b1 = min(b0 + step, B)
+                    b_len = b1 - b0
+                    n_len = b_len * end
+                    n0 = b0 * end
+                    h_c = h_valid[b0:b1].view(n_len, H)
+                    t_c = t_valid[b0:b1].view(n_len)
+                    logits_c = logits_buf[:n_len]
+                    torch.mm(h_c, w_gemm.t(), out=logits_c)
+                    _ce_online_softmax_bwd_kernel[(n_len,)](
+                        logits_c,
+                        t_c,
+                        lse_all[n0 : n0 + n_len],
+                        grad_scale_1d,
+                        n_len,
+                        V,
+                        v_pad,
+                        IGNORE_INDEX=-100,
+                        BLOCK_V=block_v,
+                        num_warps=nw,
+                    )
+                    if need_dh:
+                        if direct_dh:
+                            torch.mm(logits_c, w_gemm, out=d_hidden[b0:b1].view(n_len, H))
+                        else:
+                            torch.mm(logits_c, w_gemm, out=dh_buf[:n_len])
+                            d_hidden[b0:b1, :end, :].copy_(dh_buf[:n_len].view(b_len, end, H))
+                    if need_dw:
+                        if gemm_dtype == torch.float32:
+                            if dw_acc is None:
+                                dw_acc = torch.mm(logits_c.t(), h_c)
+                            else:
+                                dw_acc.addmm_(logits_c.t(), h_c)
+                        else:
+                            torch.mm(logits_c.t(), h_c, out=dw_chunk_buf)
+                            if dw_acc is None:
+                                dw_acc = dw_chunk_buf[:V].float()
+                            else:
+                                dw_acc.add_(dw_chunk_buf[:V])
+            else:
+                n_cursor = 0
+                for t0 in range(0, end, step):
+                    t1 = min(t0 + step, end)
+                    t_len = t1 - t0
+                    n_len = B * t_len
+                    h_c = h_valid[:, t0:t1, :].contiguous().view(n_len, H)
+                    t_c = t_valid[:, t0:t1].contiguous().view(n_len)
+                    logits_c = logits_buf[:n_len]
+                    torch.mm(h_c, w_gemm.t(), out=logits_c)
+                    _ce_online_softmax_bwd_kernel[(n_len,)](
+                        logits_c,
+                        t_c,
+                        lse_all[n_cursor : n_cursor + n_len],
+                        grad_scale_1d,
+                        n_len,
+                        V,
+                        v_pad,
+                        IGNORE_INDEX=-100,
+                        BLOCK_V=block_v,
+                        num_warps=nw,
+                    )
+                    if need_dh:
+                        torch.mm(logits_c, w_gemm, out=dh_buf[:n_len])
+                        d_hidden[:, t0:t1, :].copy_(dh_buf[:n_len].view(B, t_len, H))
+                    if need_dw:
+                        if gemm_dtype == torch.float32:
+                            if dw_acc is None:
+                                dw_acc = torch.mm(logits_c.t(), h_c)
+                            else:
+                                dw_acc.addmm_(logits_c.t(), h_c)
+                        else:
+                            torch.mm(logits_c.t(), h_c, out=dw_chunk_buf)
+                            if dw_acc is None:
+                                dw_acc = dw_chunk_buf[:V].float()
+                            else:
+                                dw_acc.add_(dw_chunk_buf[:V])
+                    n_cursor += n_len
+
+            d_weight = (
+                (
+                    dw_acc[:V].to(ctx.weight_dtype).contiguous()
+                    if dw_acc is not None
+                    else torch.zeros((V, H), device=h_valid.device, dtype=ctx.weight_dtype)
+                )
+                if need_dw
+                else None
+            )
+
+        return d_hidden, d_weight, None, None, None
+
+
+def _fused_chunked_linear_ce_no_grad(
+    hidden_states: torch.Tensor,
+    weight: torch.Tensor,
+    labels: torch.Tensor,
+    chunk_size: int,
+    labels_shifted: bool,
+) -> torch.Tensor:
+    amp_dtype = _cuda_autocast_dtype()
+    gemm_dtype = (
+        amp_dtype
+        if amp_dtype is not None
+        else torch.promote_types(hidden_states.dtype, weight.dtype)
+    )
+    B, T, H = hidden_states.shape
+    V = weight.size(0)
+    offset = 0 if labels_shifted else 1
+    end = T - offset
+    if B == 0:
+        return torch.zeros((), device=hidden_states.device, dtype=torch.float32)
+
+    mode, step, max_n = _ce_chunk_plan(B, end, chunk_size)
+    block_v = 2048 if V >= 2048 else max(16, triton.next_power_of_2(V))
+    nw = 8 if block_v >= 2048 else 4
+
+    with torch.autocast(device_type="cuda", enabled=False):
+        h_valid = hidden_states[:, :end, :].to(gemm_dtype).contiguous()
+        t_valid = labels[:, offset : offset + end].to(torch.int64).contiguous()
+        w_gemm, v_pad = _pad_vocab_weight(weight, gemm_dtype)
+        n_valid = (t_valid != -100).sum()
+
+        logits_buf = torch.empty((max_n, v_pad), device=hidden_states.device, dtype=gemm_dtype)
+        lse_buf = torch.empty((max_n,), device=hidden_states.device, dtype=torch.float32)
+        losses_buf = torch.empty((max_n,), device=hidden_states.device, dtype=torch.float32)
+        ce_sum = torch.zeros((), device=hidden_states.device, dtype=torch.float32)
+
+        if mode == "batch":
+            for b0 in range(0, B, step):
+                b1 = min(b0 + step, B)
+                n_len = (b1 - b0) * end
+                h_c = h_valid[b0:b1].view(n_len, H)
+                t_c = t_valid[b0:b1].view(n_len)
+                logits_c = logits_buf[:n_len]
+                torch.mm(h_c, w_gemm.t(), out=logits_c)
+                _ce_online_softmax_fwd_kernel[(n_len,)](
+                    logits_c,
+                    t_c,
+                    lse_buf[:n_len],
+                    losses_buf[:n_len],
+                    n_len,
+                    V,
+                    v_pad,
+                    IGNORE_INDEX=-100,
+                    NEG_INF=_CE_NEG_INF,
+                    BLOCK_V=block_v,
+                    num_warps=nw,
+                )
+                ce_sum = ce_sum + losses_buf[:n_len].sum()
+        else:
+            for t0 in range(0, end, step):
+                t1 = min(t0 + step, end)
+                n_len = B * (t1 - t0)
+                h_c = h_valid[:, t0:t1, :].contiguous().view(n_len, H)
+                t_c = t_valid[:, t0:t1].contiguous().view(n_len)
+                logits_c = logits_buf[:n_len]
+                torch.mm(h_c, w_gemm.t(), out=logits_c)
+                _ce_online_softmax_fwd_kernel[(n_len,)](
+                    logits_c,
+                    t_c,
+                    lse_buf[:n_len],
+                    losses_buf[:n_len],
+                    n_len,
+                    V,
+                    v_pad,
+                    IGNORE_INDEX=-100,
+                    NEG_INF=_CE_NEG_INF,
+                    BLOCK_V=block_v,
+                    num_warps=nw,
+                )
+                ce_sum = ce_sum + losses_buf[:n_len].sum()
+
+        return ce_sum / n_valid.clamp_min(1).to(torch.float32)
+
+try:
     from transformers import PretrainedConfig
 except ImportError:
     class PretrainedConfig:
@@ -392,8 +1326,13 @@ class Block(nn.Module):
         value_first: torch.Tensor | None = None,
         return_value_first: bool = False,
     ):
+        ln1_x = (
+            _fused_layernorm(x, self.ln1.weight, self.ln1.bias, self.ln1.eps)
+            if _ln_is_fusable(self.ln1, x)
+            else self.ln1(x)
+        )
         mixed = self.mixer(
-            self.ln1(x),
+            ln1_x,
             past_key_value=past_key_value,
             use_cache=use_cache,
             value_first=value_first,
@@ -407,8 +1346,14 @@ class Block(nn.Module):
             mixed, cache = mixed
         elif return_value_first:
             mixed, next_value_first = mixed
-        x = x + self.resid_drop(mixed)
-        x = x + self.resid_drop(self.ffn(self.ln2(x)))
+        if isinstance(self.resid_drop, nn.Identity) and _ln_is_fusable(self.ln2, x) and mixed.is_cuda:
+            x, ln2_x = _fused_residual_layernorm(
+                x, mixed, self.ln2.weight, self.ln2.bias, self.ln2.eps
+            )
+            x = x + self.ffn(ln2_x)
+        else:
+            x = x + self.resid_drop(mixed)
+            x = x + self.resid_drop(self.ffn(self.ln2(x)))
         if use_cache and return_value_first:
             return x, cache, next_value_first
         if use_cache:
@@ -539,16 +1484,47 @@ class IrisForCausalLM(nn.Module):
         if end <= 0:
             raise ValueError("Sequence length must be >= 2 when labels_shifted=False")
 
-        ce_sum = hidden_states.sum() * 0.0
+        if (
+            _USE_FUSED_CHUNKED_CE
+            and _HAS_TRITON
+            and hidden_states.is_cuda
+            and self.lm_head.weight.is_cuda
+            and labels.is_cuda
+            and self.lm_head.bias is None
+            and not self.lm_head._forward_hooks
+            and not self.lm_head._forward_pre_hooks
+            and not self.lm_head._backward_hooks
+            and not self.lm_head._backward_pre_hooks
+            and hidden_states.ndim == 3
+            and hidden_states.dtype in (torch.float32, torch.bfloat16, torch.float16)
+            and self.lm_head.weight.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        ):
+            need_grad = torch.is_grad_enabled() and (
+                hidden_states.requires_grad or self.lm_head.weight.requires_grad
+            )
+            if need_grad:
+                return _FusedChunkedLinearCE.apply(
+                    hidden_states,
+                    self.lm_head.weight,
+                    labels,
+                    self.config.ce_chunk_size,
+                    bool(labels_shifted),
+                )
+            return _fused_chunked_linear_ce_no_grad(
+                hidden_states,
+                self.lm_head.weight,
+                labels,
+                self.config.ce_chunk_size,
+                bool(labels_shifted),
+            )
+
+        ce_sum = hidden_states.sum(dtype=torch.float32) * 0.0
         n_valid = torch.zeros((), dtype=torch.int64, device=hidden_states.device)
         chunk = self.config.ce_chunk_size
         for start in range(0, end, chunk):
             stop = min(start + chunk, end)
             logits = self.lm_head(hidden_states[:, start:stop]).float()
             targets = labels[:, start + offset : stop + offset]
-            valid = targets != -100
-            if not bool(valid.any()):
-                continue
             token_ce = F.cross_entropy(
                 logits.reshape(-1, logits.size(-1)),
                 targets.reshape(-1),
@@ -556,8 +1532,23 @@ class IrisForCausalLM(nn.Module):
                 reduction="sum",
             )
             ce_sum = ce_sum + token_ce
-            n_valid = n_valid + valid.sum()
+            n_valid = n_valid + (targets != -100).sum()
         return ce_sum / n_valid.clamp_min(1)
+
+    @staticmethod
+    def _block_can_chain_fused_ln(block: nn.Module, x: torch.Tensor) -> bool:
+        return (
+            _USE_FUSED_RESIDUAL_LN
+            and type(block) is Block
+            and "forward" not in block.__dict__
+            and not block._forward_hooks
+            and not block._forward_pre_hooks
+            and not block._backward_hooks
+            and not block._backward_pre_hooks
+            and isinstance(block.resid_drop, nn.Identity)
+            and _ln_is_fusable(block.ln1, x)
+            and _ln_is_fusable(block.ln2, x)
+        )
 
     def forward_hidden(
         self,
@@ -573,35 +1564,110 @@ class IrisForCausalLM(nn.Module):
                     f"Expected {len(self.block)} cached layer states, got {len(past_key_values)}"
                 )
 
-        x = self.norm_after_embedding(self.embd_drop(self.we(input_ids)))
+        x = self.embd_drop(self.we(input_ids))
+        if _ln_is_fusable(self.norm_after_embedding, x):
+            x = _fused_layernorm(
+                x,
+                self.norm_after_embedding.weight,
+                self.norm_after_embedding.bias,
+                self.norm_after_embedding.eps,
+            )
+        else:
+            x = self.norm_after_embedding(x)
+
         cache = [] if use_cache else None
         use_value_residual = bool(self.config.use_value_residual) and self.config.num_slots > 1
         value_first = None
+        num_blocks = len(self.block)
+        pre_ln1: torch.Tensor | None = None
+        final_norm_done = False
 
         for i, block in enumerate(self.block):
             past_key_value = past_key_values[i] if past_key_values is not None else None
-            if use_value_residual:
-                out = block(
-                    x,
+            if self._block_can_chain_fused_ln(block, x):
+                ln1_x = (
+                    pre_ln1
+                    if pre_ln1 is not None
+                    else _fused_layernorm(x, block.ln1.weight, block.ln1.bias, block.ln1.eps)
+                )
+                pre_ln1 = None
+                mixed = block.mixer(
+                    ln1_x,
                     past_key_value=past_key_value,
                     use_cache=use_cache,
                     value_first=value_first,
-                    return_value_first=True,
+                    return_value_first=use_value_residual,
                 )
-                if use_cache:
-                    x, block_cache, value_first = out
+                if use_cache and use_value_residual:
+                    mixed, block_cache, value_first = mixed
                     cache.append(block_cache)
-                else:
-                    x, value_first = out
-            else:
-                out = block(x, past_key_value=past_key_value, use_cache=use_cache)
-                if use_cache:
-                    x, block_cache = out
+                elif use_cache:
+                    mixed, block_cache = mixed
                     cache.append(block_cache)
-                else:
-                    x = out
+                elif use_value_residual:
+                    mixed, value_first = mixed
 
-        x = self.norm_before_lm_head(x)
+                x_mid, ln2_x = _fused_residual_layernorm(
+                    x, mixed, block.ln2.weight, block.ln2.bias, block.ln2.eps
+                )
+                ffn_out = block.ffn(ln2_x)
+
+                if i + 1 < num_blocks:
+                    next_block = self.block[i + 1]
+                    if self._block_can_chain_fused_ln(next_block, x_mid):
+                        x, pre_ln1 = _fused_residual_layernorm(
+                            x_mid,
+                            ffn_out,
+                            next_block.ln1.weight,
+                            next_block.ln1.bias,
+                            next_block.ln1.eps,
+                        )
+                    else:
+                        x = x_mid + ffn_out
+                elif _ln_is_fusable(self.norm_before_lm_head, x_mid):
+                    _, x = _fused_residual_layernorm(
+                        x_mid,
+                        ffn_out,
+                        self.norm_before_lm_head.weight,
+                        self.norm_before_lm_head.bias,
+                        self.norm_before_lm_head.eps,
+                    )
+                    final_norm_done = True
+                else:
+                    x = x_mid + ffn_out
+            else:
+                pre_ln1 = None
+                if use_value_residual:
+                    out = block(
+                        x,
+                        past_key_value=past_key_value,
+                        use_cache=use_cache,
+                        value_first=value_first,
+                        return_value_first=True,
+                    )
+                    if use_cache:
+                        x, block_cache, value_first = out
+                        cache.append(block_cache)
+                    else:
+                        x, value_first = out
+                else:
+                    out = block(x, past_key_value=past_key_value, use_cache=use_cache)
+                    if use_cache:
+                        x, block_cache = out
+                        cache.append(block_cache)
+                    else:
+                        x = out
+
+        if not final_norm_done:
+            if _ln_is_fusable(self.norm_before_lm_head, x):
+                x = _fused_layernorm(
+                    x,
+                    self.norm_before_lm_head.weight,
+                    self.norm_before_lm_head.bias,
+                    self.norm_before_lm_head.eps,
+                )
+            else:
+                x = self.norm_before_lm_head(x)
         return x, (tuple(cache) if use_cache else None)
 
     def forward(
