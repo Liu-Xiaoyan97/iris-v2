@@ -1,4 +1,4 @@
-[← 返回总索引](README.md) | 上一篇：[← Exp 08: Iris-1C-v4 双方案 0.25B 正式突破](exp-08-iris-1c-v4-025b-breakthrough.md)
+[← 返回总索引](README.md) | 上一篇：[← Exp 08: Iris-1C-v4 双方案 0.25B 正式突破](exp-08-iris-1c-v4-025b-breakthrough.md) | 下一篇：[Exp 10: Iris-1C-v6 解耦 5 标量残差流与 12 模型六榜验收 →](exp-10-iris-1c-v6-025b.md)
 
 # Exp 09: Iris-1C-v5 纯原生五件套 0.25B 决战与全代际 OpenAI LAMBADA 三榜验收
 
