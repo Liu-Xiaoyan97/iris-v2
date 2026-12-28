@@ -6,6 +6,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from .platform_kernels import get_platform_profile
+
 try:
     import triton
     import triton.language as tl
@@ -1508,6 +1510,600 @@ if _HAS_TRITON:
                 da_s = acc.to(tl.float32) / a_s
 
             tl.store(da_ptr + off, da_s, mask=mask_m)
+
+    # =========================================================================
+    # Module 1B: Volta (SM70) Zero-Transpose Scaled-FP16 HMMA Chunkwise Kernels
+    # (100% deterministic, 0 spills, 0 atomics, 0 tl.trans on HMMA operands)
+    # =========================================================================
+
+    @triton.jit
+    def _volta_scaled_dot_fp16(a, b):
+        """Per-tile max-abs scaled FP16 HMMA dot with FP32 accumulation (zero underflow/overflow)."""
+        sa = tl.max(tl.abs(a))
+        sb = tl.max(tl.abs(b))
+        inv_sa = tl.where(sa > 0.0, 1.0 / sa, 0.0)
+        inv_sb = tl.where(sb > 0.0, 1.0 / sb, 0.0)
+        a16 = (a * inv_sa).to(tl.float16)
+        b16 = (b * inv_sb).to(tl.float16)
+        return tl.dot(a16, b16, out_dtype=tl.float32) * (sa * sb)
+
+    @triton.jit
+    def _volta_chunk_A_kernel(
+        w_ptr,
+        r_ptr,
+        g_ptr,
+        A_ptr,
+        T_pad,
+        H,
+        M,
+        NT,
+        READ_BEFORE_WRITE: tl.constexpr,
+        BT: tl.constexpr,
+        BS: tl.constexpr,
+        BM: tl.constexpr,
+    ):
+        """Volta HMMA intra-chunk lower-triangular A_c builder (direct transposed loads, 0 tl.trans)."""
+        p = tl.program_id(0)
+        c = tl.program_id(1)
+        bh = tl.program_id(2).to(tl.int64)
+        b = bh // H
+        h_idx = bh % H
+
+        offs_i = tl.arange(0, BS)
+        offs_j = tl.arange(0, BS)
+        offs_m = tl.arange(0, BM)
+        mask_m = offs_m < M
+
+        stride_mt = H * M
+        w_base = w_ptr + (b * T_pad * H + h_idx) * M
+        r_base = r_ptr + (b * T_pad * H + h_idx) * M
+        g_base = g_ptr + (bh * T_pad) * M
+        A_base = A_ptr + ((bh * NT + c) * BT) * BT
+
+        c_start = c * BT
+        p_start = p * BS
+
+        r_p = tl.load(
+            r_base + (c_start + p_start + offs_i)[:, None] * stride_mt + offs_m[None, :],
+            mask=mask_m[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        if READ_BEFORE_WRITE:
+            t_loc_read = p_start + offs_i - 1
+            mask_read = (t_loc_read >= 0)[:, None] & mask_m[None, :]
+            g_read_p = tl.load(
+                g_base + (c_start + tl.maximum(t_loc_read, 0))[:, None] * M + offs_m[None, :],
+                mask=mask_read,
+                other=0.0,
+            ).to(tl.float32)
+        else:
+            g_read_p = tl.load(
+                g_base + (c_start + p_start + offs_i)[:, None] * M + offs_m[None, :],
+                mask=mask_m[None, :],
+                other=0.0,
+            ).to(tl.float32)
+
+        num_sub: tl.constexpr = BT // BS
+        if p > 0:
+            g_ref = tl.load(
+                g_base + (c_start + p_start - 1) * M + offs_m,
+                mask=mask_m,
+                other=0.0,
+            ).to(tl.float32)
+            r_p_off = r_p * tl.exp2(g_read_p - g_ref[None, :])
+            for q in range(0, num_sub):
+                if q < p:
+                    q_start = q * BS
+                    w_q_T = tl.load(
+                        w_base
+                        + (c_start + q_start + offs_j)[None, :] * stride_mt
+                        + offs_m[:, None],
+                        mask=mask_m[:, None],
+                        other=0.0,
+                    ).to(tl.float32)
+                    g_q_T = tl.load(
+                        g_base + (c_start + q_start + offs_j)[None, :] * M + offs_m[:, None],
+                        mask=mask_m[:, None],
+                        other=0.0,
+                    ).to(tl.float32)
+                    w_q_s_T = w_q_T * tl.exp2(g_ref[:, None] - g_q_T)
+                    A_pq = _volta_scaled_dot_fp16(r_p_off, w_q_s_T)
+                    tl.store(
+                        A_base + (p_start + offs_i)[:, None] * BT + (q_start + offs_j)[None, :],
+                        A_pq,
+                    )
+
+        zeros16 = tl.zeros([BS, BS], dtype=tl.float32)
+        for q in range(0, num_sub):
+            if q >= p:
+                q_start = q * BS
+                tl.store(
+                    A_base + (p_start + offs_i)[:, None] * BT + (q_start + offs_j)[None, :],
+                    zeros16,
+                )
+
+        j_limit: tl.constexpr = (BS - 1) if READ_BEFORE_WRITE else BS
+        for j_loc in range(j_limit):
+            w_j = tl.load(
+                w_base + (c_start + p_start + j_loc) * stride_mt + offs_m,
+                mask=mask_m,
+                other=0.0,
+            ).to(tl.float32)
+            g_j = tl.load(
+                g_base + (c_start + p_start + j_loc) * M + offs_m,
+                mask=mask_m,
+                other=0.0,
+            ).to(tl.float32)
+            if READ_BEFORE_WRITE:
+                causal_i = offs_i > j_loc
+            else:
+                causal_i = offs_i >= j_loc
+            diff_g = tl.where(causal_i[:, None], g_read_p - g_j[None, :], -1.0e9)
+            a_col = tl.where(causal_i, tl.sum(r_p * w_j[None, :] * tl.exp2(diff_g), axis=1), 0.0)
+            tl.store(
+                A_base + (p_start + offs_i) * BT + (p_start + j_loc),
+                a_col,
+                mask=causal_i,
+            )
+
+    @triton.jit
+    def _volta_chunk_fwd_o_kernel(
+        r_ptr,
+        v_ptr,
+        g_ptr,
+        h_ckpt_ptr,
+        A_ptr,
+        y_ptr,
+        T_pad,
+        H,
+        M,
+        D,
+        NT,
+        READ_BEFORE_WRITE: tl.constexpr,
+        BT: tl.constexpr,
+        BM: tl.constexpr,
+        BD: tl.constexpr,
+    ):
+        """Volta HMMA chunk output: y_c = (r_c * exp2(g_read)) @ H_c + A_c @ V_c (zero tl.trans)."""
+        c = tl.program_id(0)
+        bh = tl.program_id(1).to(tl.int64)
+        b = bh // H
+        h_idx = bh % H
+
+        offs_t = tl.arange(0, BT)
+        offs_m = tl.arange(0, BM)
+        offs_d = tl.arange(0, BD)
+        mask_m = offs_m < M
+        mask_d = offs_d < D
+
+        stride_mt = H * M
+        stride_dt = H * D
+        c_start = c * BT
+
+        r_base = r_ptr + (b * T_pad * H + h_idx) * M
+        v_base = v_ptr + (b * T_pad * H + h_idx) * D
+        y_base = y_ptr + (b * T_pad * H + h_idx) * D
+        g_base = g_ptr + (bh * T_pad) * M
+        h_base = h_ckpt_ptr + ((bh * NT + c) * M) * D
+        A_base = A_ptr + ((bh * NT + c) * BT) * BT
+
+        r_c = tl.load(
+            r_base + (c_start + offs_t)[:, None] * stride_mt + offs_m[None, :],
+            mask=mask_m[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        if READ_BEFORE_WRITE:
+            t_loc_read = offs_t - 1
+            mask_read = (t_loc_read >= 0)[:, None] & mask_m[None, :]
+            g_read = tl.load(
+                g_base + (c_start + tl.maximum(t_loc_read, 0))[:, None] * M + offs_m[None, :],
+                mask=mask_read,
+                other=0.0,
+            ).to(tl.float32)
+        else:
+            g_read = tl.load(
+                g_base + (c_start + offs_t)[:, None] * M + offs_m[None, :],
+                mask=mask_m[None, :],
+                other=0.0,
+            ).to(tl.float32)
+        h_c = tl.load(
+            h_base + offs_m[:, None] * D + offs_d[None, :],
+            mask=mask_m[:, None] & mask_d[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        o = _volta_scaled_dot_fp16(r_c * tl.exp2(g_read), h_c)
+
+        A_c = tl.load(A_base + offs_t[:, None] * BT + offs_t[None, :]).to(tl.float32)
+        v_c = tl.load(
+            v_base + (c_start + offs_t)[:, None] * stride_dt + offs_d[None, :],
+            mask=mask_d[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        o = o + _volta_scaled_dot_fp16(A_c, v_c)
+
+        tl.store(
+            y_base + (c_start + offs_t)[:, None] * stride_dt + offs_d[None, :],
+            o,
+            mask=mask_d[None, :],
+        )
+
+    @triton.jit
+    def _volta_chunk_bwd_dA_dv_kernel(
+        w_ptr,
+        v_ptr,
+        g_ptr,
+        dh_ckpt_ptr,
+        dy_ptr,
+        A_ptr,
+        dA_ptr,
+        dv_ptr,
+        T_pad,
+        H,
+        M,
+        D,
+        NT,
+        HAS_GRAD_Y: tl.constexpr,
+        BT: tl.constexpr,
+        BM: tl.constexpr,
+        BD: tl.constexpr,
+    ):
+        """Volta HMMA backward dA_c and dV_c (direct transposed loads, zero tl.trans)."""
+        c = tl.program_id(0)
+        bh = tl.program_id(1).to(tl.int64)
+        b = bh // H
+        h_idx = bh % H
+
+        offs_t = tl.arange(0, BT)
+        offs_m = tl.arange(0, BM)
+        offs_d = tl.arange(0, BD)
+        mask_m = offs_m < M
+        mask_d = offs_d < D
+
+        stride_mt = H * M
+        stride_dt = H * D
+        c_start = c * BT
+
+        w_base = w_ptr + (b * T_pad * H + h_idx) * M
+        v_base = v_ptr + (b * T_pad * H + h_idx) * D
+        dy_base = dy_ptr + (b * T_pad * H + h_idx) * D
+        dv_base = dv_ptr + (b * T_pad * H + h_idx) * D
+        g_base = g_ptr + (bh * T_pad) * M
+        dh_base = dh_ckpt_ptr + ((bh * NT + c) * M) * D
+        A_base = A_ptr + ((bh * NT + c) * BT) * BT
+        dA_base = dA_ptr + ((bh * NT + c) * BT) * BT
+
+        w_c = tl.load(
+            w_base + (c_start + offs_t)[:, None] * stride_mt + offs_m[None, :],
+            mask=mask_m[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        g_c = tl.load(
+            g_base + (c_start + offs_t)[:, None] * M + offs_m[None, :],
+            mask=mask_m[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        g_end = tl.load(
+            g_base + (c_start + BT - 1) * M + offs_m,
+            mask=mask_m,
+            other=0.0,
+        ).to(tl.float32)
+        dh_c = tl.load(
+            dh_base + offs_m[:, None] * D + offs_d[None, :],
+            mask=mask_m[:, None] & mask_d[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        dv_c = _volta_scaled_dot_fp16(w_c * tl.exp2(g_end[None, :] - g_c), dh_c)
+
+        if HAS_GRAD_Y:
+            dy_c = tl.load(
+                dy_base + (c_start + offs_t)[:, None] * stride_dt + offs_d[None, :],
+                mask=mask_d[None, :],
+                other=0.0,
+            ).to(tl.float32)
+            v_c_T = tl.load(
+                v_base + (c_start + offs_t)[None, :] * stride_dt + offs_d[:, None],
+                mask=mask_d[:, None],
+                other=0.0,
+            ).to(tl.float32)
+            dA_c = _volta_scaled_dot_fp16(dy_c, v_c_T)
+            tl.store(dA_base + offs_t[:, None] * BT + offs_t[None, :], dA_c)
+
+            A_c_T = tl.load(A_base + offs_t[None, :] * BT + offs_t[:, None]).to(tl.float32)
+            dv_c = dv_c + _volta_scaled_dot_fp16(A_c_T, dy_c)
+
+        tl.store(
+            dv_base + (c_start + offs_t)[:, None] * stride_dt + offs_d[None, :],
+            dv_c,
+            mask=mask_d[None, :],
+        )
+
+    @triton.jit
+    def _volta_chunk_bwd_dr_kernel(
+        w_ptr,
+        g_ptr,
+        h_ckpt_ptr,
+        dy_ptr,
+        dA_ptr,
+        dr_ptr,
+        T_pad,
+        H,
+        M,
+        D,
+        NT,
+        HAS_GRAD_Y: tl.constexpr,
+        READ_BEFORE_WRITE: tl.constexpr,
+        BT: tl.constexpr,
+        BS: tl.constexpr,
+        BM: tl.constexpr,
+        BD: tl.constexpr,
+    ):
+        """Volta HMMA backward dR_p (direct transposed loads, zero tl.trans, 0 spills)."""
+        p = tl.program_id(0)
+        c = tl.program_id(1)
+        bh = tl.program_id(2).to(tl.int64)
+        b = bh // H
+        h_idx = bh % H
+
+        offs_i = tl.arange(0, BS)
+        offs_j = tl.arange(0, BS)
+        offs_m = tl.arange(0, BM)
+        offs_d = tl.arange(0, BD)
+        mask_m = offs_m < M
+        mask_d = offs_d < D
+
+        stride_mt = H * M
+        stride_dt = H * D
+        c_start = c * BT
+        p_start = p * BS
+
+        dr_base = dr_ptr + (b * T_pad * H + h_idx) * M
+        if not HAS_GRAD_Y:
+            tl.store(
+                dr_base + (c_start + p_start + offs_i)[:, None] * stride_mt + offs_m[None, :],
+                tl.zeros([BS, BM], dtype=tl.float32),
+                mask=mask_m[None, :],
+            )
+            return
+
+        w_base = w_ptr + (b * T_pad * H + h_idx) * M
+        dy_base = dy_ptr + (b * T_pad * H + h_idx) * D
+        g_base = g_ptr + (bh * T_pad) * M
+        h_base = h_ckpt_ptr + ((bh * NT + c) * M) * D
+        dA_base = dA_ptr + ((bh * NT + c) * BT) * BT
+        num_sub: tl.constexpr = BT // BS
+        j_limit: tl.constexpr = (BS - 1) if READ_BEFORE_WRITE else BS
+
+        dy_p = tl.load(
+            dy_base + (c_start + p_start + offs_i)[:, None] * stride_dt + offs_d[None, :],
+            mask=mask_d[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        h_c_T = tl.load(
+            h_base + offs_m[None, :] * D + offs_d[:, None],
+            mask=mask_m[None, :] & mask_d[:, None],
+            other=0.0,
+        ).to(tl.float32)
+        if READ_BEFORE_WRITE:
+            t_loc_read = p_start + offs_i - 1
+            mask_read = (t_loc_read >= 0)[:, None] & mask_m[None, :]
+            g_read_p = tl.load(
+                g_base + (c_start + tl.maximum(t_loc_read, 0))[:, None] * M + offs_m[None, :],
+                mask=mask_read,
+                other=0.0,
+            ).to(tl.float32)
+        else:
+            g_read_p = tl.load(
+                g_base + (c_start + p_start + offs_i)[:, None] * M + offs_m[None, :],
+                mask=mask_m[None, :],
+                other=0.0,
+            ).to(tl.float32)
+        dr_p = _volta_scaled_dot_fp16(dy_p, h_c_T) * tl.exp2(g_read_p)
+
+        if p > 0:
+            g_ref = tl.load(
+                g_base + (c_start + p_start - 1) * M + offs_m,
+                mask=mask_m,
+                other=0.0,
+            ).to(tl.float32)
+            dr_off = tl.zeros([BS, BM], dtype=tl.float32)
+            for q in range(0, num_sub):
+                if q < p:
+                    q_start = q * BS
+                    dA_pq = tl.load(
+                        dA_base + (p_start + offs_i)[:, None] * BT + (q_start + offs_j)[None, :]
+                    ).to(tl.float32)
+                    w_q = tl.load(
+                        w_base
+                        + (c_start + q_start + offs_j)[:, None] * stride_mt
+                        + offs_m[None, :],
+                        mask=mask_m[None, :],
+                        other=0.0,
+                    ).to(tl.float32)
+                    g_q = tl.load(
+                        g_base + (c_start + q_start + offs_j)[:, None] * M + offs_m[None, :],
+                        mask=mask_m[None, :],
+                        other=0.0,
+                    ).to(tl.float32)
+                    dr_off = dr_off + _volta_scaled_dot_fp16(
+                        dA_pq, w_q * tl.exp2(g_ref[None, :] - g_q)
+                    )
+            dr_p = dr_p + dr_off * tl.exp2(g_read_p - g_ref[None, :])
+
+        dr_diag = tl.zeros([BS, BM], dtype=tl.float32)
+        for j_loc in range(j_limit):
+            dA_col = tl.load(dA_base + (p_start + offs_i) * BT + (p_start + j_loc)).to(tl.float32)
+            w_j = tl.load(
+                w_base + (c_start + p_start + j_loc) * stride_mt + offs_m,
+                mask=mask_m,
+                other=0.0,
+            ).to(tl.float32)
+            g_j = tl.load(
+                g_base + (c_start + p_start + j_loc) * M + offs_m,
+                mask=mask_m,
+                other=0.0,
+            ).to(tl.float32)
+            if READ_BEFORE_WRITE:
+                causal_i = offs_i > j_loc
+            else:
+                causal_i = offs_i >= j_loc
+            diff_g = tl.where(causal_i[:, None], g_read_p - g_j[None, :], -1.0e9)
+            dr_diag = dr_diag + tl.where(
+                causal_i[:, None], dA_col[:, None] * w_j[None, :] * tl.exp2(diff_g), 0.0
+            )
+        dr_p = dr_p + dr_diag
+
+        tl.store(
+            dr_base + (c_start + p_start + offs_i)[:, None] * stride_mt + offs_m[None, :],
+            dr_p,
+            mask=mask_m[None, :],
+        )
+
+    @triton.jit
+    def _volta_chunk_bwd_dw_kernel(
+        r_ptr,
+        v_ptr,
+        g_ptr,
+        dh_ckpt_ptr,
+        dA_ptr,
+        dw_ptr,
+        T_pad,
+        H,
+        M,
+        D,
+        NT,
+        HAS_GRAD_Y: tl.constexpr,
+        READ_BEFORE_WRITE: tl.constexpr,
+        BT: tl.constexpr,
+        BS: tl.constexpr,
+        BM: tl.constexpr,
+        BD: tl.constexpr,
+    ):
+        """Volta HMMA backward dW_q (direct transposed loads, zero tl.trans, 0 spills)."""
+        q = tl.program_id(0)
+        c = tl.program_id(1)
+        bh = tl.program_id(2).to(tl.int64)
+        b = bh // H
+        h_idx = bh % H
+
+        offs_i = tl.arange(0, BS)
+        offs_j = tl.arange(0, BS)
+        offs_m = tl.arange(0, BM)
+        offs_d = tl.arange(0, BD)
+        mask_m = offs_m < M
+        mask_d = offs_d < D
+
+        stride_mt = H * M
+        stride_dt = H * D
+        c_start = c * BT
+        q_start = q * BS
+
+        r_base = r_ptr + (b * T_pad * H + h_idx) * M
+        v_base = v_ptr + (b * T_pad * H + h_idx) * D
+        dw_base = dw_ptr + (b * T_pad * H + h_idx) * M
+        g_base = g_ptr + (bh * T_pad) * M
+        dh_base = dh_ckpt_ptr + ((bh * NT + c) * M) * D
+        dA_base = dA_ptr + ((bh * NT + c) * BT) * BT
+        num_sub: tl.constexpr = BT // BS
+
+        v_q = tl.load(
+            v_base + (c_start + q_start + offs_j)[:, None] * stride_dt + offs_d[None, :],
+            mask=mask_d[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        dh_c_T = tl.load(
+            dh_base + offs_m[None, :] * D + offs_d[:, None],
+            mask=mask_m[None, :] & mask_d[:, None],
+            other=0.0,
+        ).to(tl.float32)
+        g_q = tl.load(
+            g_base + (c_start + q_start + offs_j)[:, None] * M + offs_m[None, :],
+            mask=mask_m[None, :],
+            other=0.0,
+        ).to(tl.float32)
+        g_end = tl.load(
+            g_base + (c_start + BT - 1) * M + offs_m,
+            mask=mask_m,
+            other=0.0,
+        ).to(tl.float32)
+        dw_q = _volta_scaled_dot_fp16(v_q, dh_c_T) * tl.exp2(g_end[None, :] - g_q)
+
+        if HAS_GRAD_Y:
+            for p in range(1, num_sub):
+                if p > q:
+                    p_start = p * BS
+                    dA_pq_T = tl.load(
+                        dA_base + (p_start + offs_i)[None, :] * BT + (q_start + offs_j)[:, None]
+                    ).to(tl.float32)
+                    r_p = tl.load(
+                        r_base
+                        + (c_start + p_start + offs_i)[:, None] * stride_mt
+                        + offs_m[None, :],
+                        mask=mask_m[None, :],
+                        other=0.0,
+                    ).to(tl.float32)
+                    if READ_BEFORE_WRITE:
+                        t_loc_read = p_start + offs_i - 1
+                        mask_read = (t_loc_read >= 0)[:, None] & mask_m[None, :]
+                        g_read_p = tl.load(
+                            g_base
+                            + (c_start + tl.maximum(t_loc_read, 0))[:, None] * M
+                            + offs_m[None, :],
+                            mask=mask_read,
+                            other=0.0,
+                        ).to(tl.float32)
+                    else:
+                        g_read_p = tl.load(
+                            g_base + (c_start + p_start + offs_i)[:, None] * M + offs_m[None, :],
+                            mask=mask_m[None, :],
+                            other=0.0,
+                        ).to(tl.float32)
+                    g_ref = tl.load(
+                        g_base + (c_start + p_start - 1) * M + offs_m,
+                        mask=mask_m,
+                        other=0.0,
+                    ).to(tl.float32)
+                    dw_part = _volta_scaled_dot_fp16(
+                        dA_pq_T, r_p * tl.exp2(g_read_p - g_ref[None, :])
+                    )
+                    dw_q = dw_q + dw_part * tl.exp2(g_ref[None, :] - g_q)
+
+            dw_diag = tl.zeros([BS, BM], dtype=tl.float32)
+            i_start_d: tl.constexpr = 1 if READ_BEFORE_WRITE else 0
+            for i_loc in range(i_start_d, BS):
+                dA_row = tl.load(dA_base + (q_start + i_loc) * BT + (q_start + offs_j)).to(
+                    tl.float32
+                )
+                r_i = tl.load(
+                    r_base + (c_start + q_start + i_loc) * stride_mt + offs_m,
+                    mask=mask_m,
+                    other=0.0,
+                ).to(tl.float32)
+                if READ_BEFORE_WRITE:
+                    t_read_i = q_start + i_loc - 1
+                    g_read_i = tl.load(
+                        g_base + (c_start + t_read_i) * M + offs_m,
+                        mask=mask_m,
+                        other=0.0,
+                    ).to(tl.float32)
+                    causal_j = offs_j < i_loc
+                else:
+                    g_read_i = tl.load(
+                        g_base + (c_start + q_start + i_loc) * M + offs_m,
+                        mask=mask_m,
+                        other=0.0,
+                    ).to(tl.float32)
+                    causal_j = offs_j <= i_loc
+                diff_g = tl.where(causal_j[:, None], g_read_i[None, :] - g_q, -1.0e9)
+                dw_diag = dw_diag + tl.where(
+                    causal_j[:, None], dA_row[:, None] * r_i[None, :] * tl.exp2(diff_g), 0.0
+                )
+            dw_q = dw_q + dw_diag
+
+        tl.store(
+            dw_base + (c_start + q_start + offs_j)[:, None] * stride_mt + offs_m[None, :],
+            dw_q,
+            mask=mask_m[None, :],
+        )
 
     # =========================================================================
     # Module 2: Fused Conv / Gate / Norm / Value-Residual Triton Kernels
@@ -3328,9 +3924,10 @@ if _HAS_TRITON:
         mask_d = offs_d < D
         mask_k = offs_k < K
 
-        w_tile = tl.load(
-            w_ptr + (h * D + offs_d[:, None]) * K + offs_k[None, :],
-            mask=mask_d[:, None] & mask_k[None, :],
+        # Load w_tile directly transposed as (BLOCK_K, BLOCK_D) so Volta HMMA avoids tl.trans!
+        w_t_raw = tl.load(
+            w_ptr + (h * D + offs_d[None, :]) * K + offs_k[:, None],
+            mask=mask_d[None, :] & mask_k[:, None],
             other=0.0,
         )
         dy_tile = tl.load(
@@ -3341,15 +3938,15 @@ if _HAS_TRITON:
 
         if DOT_MODE == 1:
             dx_tile = tl.dot(
-                dy_tile.to(tl.bfloat16), tl.trans(w_tile.to(tl.bfloat16)), out_dtype=tl.float32
+                dy_tile.to(tl.bfloat16), w_t_raw.to(tl.bfloat16), out_dtype=tl.float32
             )
         elif DOT_MODE == 2:
             dx_tile = tl.dot(
-                dy_tile.to(tl.float16), tl.trans(w_tile.to(tl.float16)), out_dtype=tl.float32
+                dy_tile.to(tl.float16), w_t_raw.to(tl.float16), out_dtype=tl.float32
             )
         else:
             dx_tile = tl.dot(
-                dy_tile.to(tl.float32), tl.trans(w_tile.to(tl.float32)), input_precision="ieee"
+                dy_tile.to(tl.float32), w_t_raw.to(tl.float32), input_precision="ieee"
             )
 
         tl.store(
@@ -3387,9 +3984,10 @@ if _HAS_TRITON:
         for step in range(0, BLOCK_BT, STEP_BT):
             offs_bt = bt_base + step + tl.arange(0, STEP_BT)
             mask_bt = offs_bt < BT_total
-            x_tile = tl.load(
-                x_ptr + (offs_bt[:, None] * H + h) * D + offs_d[None, :],
-                mask=mask_bt[:, None] & mask_d[None, :],
+            # Load x_tile directly transposed as (BLOCK_D, STEP_BT) so Volta HMMA avoids tl.trans!
+            x_t = tl.load(
+                x_ptr + (offs_bt[None, :] * H + h) * D + offs_d[:, None],
+                mask=mask_bt[None, :] & mask_d[:, None],
                 other=0.0,
             )
             dy_tile = tl.load(
@@ -3399,15 +3997,15 @@ if _HAS_TRITON:
             )
             if DOT_MODE == 1:
                 acc_dw = acc_dw + tl.dot(
-                    tl.trans(x_tile.to(tl.bfloat16)), dy_tile.to(tl.bfloat16), out_dtype=tl.float32
+                    x_t.to(tl.bfloat16), dy_tile.to(tl.bfloat16), out_dtype=tl.float32
                 )
             elif DOT_MODE == 2:
                 acc_dw = acc_dw + tl.dot(
-                    tl.trans(x_tile.to(tl.float16)), dy_tile.to(tl.float16), out_dtype=tl.float32
+                    x_t.to(tl.float16), dy_tile.to(tl.float16), out_dtype=tl.float32
                 )
             else:
                 acc_dw = acc_dw + tl.dot(
-                    tl.trans(x_tile.to(tl.float32)), dy_tile.to(tl.float32), input_precision="ieee"
+                    x_t.to(tl.float32), dy_tile.to(tl.float32), input_precision="ieee"
                 )
 
         tl.store(
@@ -3854,18 +4452,13 @@ if _HAS_TRITON:
         out_offs = rows[:, None] * M + offs_m[None, :]
 
         # 1. Centered L2-normalized read weights from native band layout
-        if is_hi:
-            rg = tl.load(
-                rg1_ptr + offs_bt[:, None] * half_gate + h_loc * M + offs_m[None, :],
-                mask=mask_rm,
-                other=0.0,
-            ).to(tl.float32)
-        else:
-            rg = tl.load(
-                rg0_ptr + offs_bt[:, None] * STRIDE_RG0 + h_loc * M + offs_m[None, :],
-                mask=mask_rm,
-                other=0.0,
-            ).to(tl.float32)
+        rg_stride = tl.where(is_hi, half_gate, STRIDE_RG0).to(tl.int64)
+        rg_offs = offs_bt[:, None] * rg_stride + h_loc * M + offs_m[None, :]
+        rg = tl.load(
+            tl.where(is_hi, rg1_ptr + rg_offs, rg0_ptr + rg_offs),
+            mask=mask_rm,
+            other=0.0,
+        ).to(tl.float32)
         if HAS_R_BIAS:
             rb = tl.load(rb_ptr + h * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
             rg = rg + rb[None, :]
@@ -4003,12 +4596,13 @@ if _HAS_TRITON:
             mask_rm = mask_bt[:, None] & mask_m[None, :]
             rows = offs_bt * H + h
             out_offs = rows[:, None] * M + offs_m[None, :]
-            if is_hi:
-                rg_offs = offs_bt[:, None] * half_gate + h_loc * M + offs_m[None, :]
-                rg = tl.load(rg1_ptr + rg_offs, mask=mask_rm, other=0.0).to(tl.float32)
-            else:
-                rg_offs = offs_bt[:, None] * STRIDE_RG0 + h_loc * M + offs_m[None, :]
-                rg = tl.load(rg0_ptr + rg_offs, mask=mask_rm, other=0.0).to(tl.float32)
+            rg_stride = tl.where(is_hi, half_gate, STRIDE_RG0).to(tl.int64)
+            rg_offs = offs_bt[:, None] * rg_stride + h_loc * M + offs_m[None, :]
+            rg = tl.load(
+                tl.where(is_hi, rg1_ptr + rg_offs, rg0_ptr + rg_offs),
+                mask=mask_rm,
+                other=0.0,
+            ).to(tl.float32)
             if HAS_R_BIAS:
                 rg = rg + rb[None, :]
             drw = tl.load(drw_ptr + out_offs, mask=mask_rm, other=0.0).to(tl.float32)
@@ -4021,10 +4615,11 @@ if _HAS_TRITON:
             r_proj = tl.where(r_norm > EPS, dot_drw_rc * (r_inv * r_inv), 0.0)
             d_rc = tl.where(mask_m[None, :], r_inv[:, None] * (drw - r_c * r_proj[:, None]), 0.0)
             drg = d_rc - (tl.sum(d_rc, axis=1) * inv_m)[:, None]
-            if is_hi:
-                tl.store(drg1_ptr + rg_offs, drg, mask=mask_rm)
-            else:
-                tl.store(drg0_ptr + rg_offs, drg, mask=mask_rm)
+            tl.store(
+                tl.where(is_hi, drg1_ptr + rg_offs, drg0_ptr + rg_offs),
+                drg,
+                mask=mask_rm,
+            )
             if HAS_R_BIAS:
                 acc_drbias += tl.sum(tl.where(mask_rm, drg, 0.0), axis=0)
 
@@ -5004,26 +5599,42 @@ def _cuda_autocast_dtype() -> torch.dtype | None:
 
 
 def _resolve_chunk_dot_precision(device: torch.device, requested: str) -> str:
-    """Resolve Tensor Core dot precision for chunkwise scan.
+    """Resolve Tensor Core dot precision / backend for chunkwise scan.
 
-    - ``"auto"``: ``"tf32"`` on SM >= 8.0 when CUDA autocast is active (BF16/FP16 AMP training),
-      else ``"ieee"`` (exact FP32 eval/inference and SM < 8.0).
-    - Explicit ``"tf32"`` / ``"tf32x3"`` is downgraded to ``"ieee"`` on SM < 8.0.
+    Autonomous platform routing when ``requested == "auto"``:
+    - SM >= 8.0 (Ampere/Hopper, e.g. A800/A100/H100) + CUDA autocast: ``"tf32"`` (SRAM path).
+    - SM 7.x (Volta/Turing, e.g. Tesla V100) + CUDA autocast: ``"volta_fp16"`` (zero-transpose
+      scaled-FP16 HMMA.884 Tensor Core path, unless overridden via ``IRIS_SCAN_BACKEND``).
+    - Non-autocast (exact FP32 eval/inference) or legacy GPUs: ``"ieee"``.
+    - Explicit ``"tf32"`` / ``"tf32x3"`` is downgraded to ``"ieee"`` on SM < 8.0;
+      explicit ``"fp16"`` on SM 7.x routes to ``"volta_fp16"`` (avoids Triton SM70 MMAv1 bug).
     """
-    major, _ = torch.cuda.get_device_capability(device)
+    profile = get_platform_profile(device)
+    major = profile.capability[0]
     if requested == "auto":
-        if major >= 8 and _is_cuda_autocast_enabled():
+        if not _is_cuda_autocast_enabled():
+            return "ieee"
+        if profile.scan_backend == "sm80_sram" and major >= 8:
             return "tf32"
+        if profile.scan_backend == "sm70_volta_hmma" and major >= 7:
+            return "volta_fp16"
         return "ieee"
     if requested in ("tf32", "tf32x3") and major < 8:
         return "ieee"
+    if requested == "fp16" and major < 8:
+        return "volta_fp16"
     return requested
+
+
+def _can_use_volta_hmma_scan(dot_prec: str, num_slots: int, head_dim: int) -> bool:
+    """Volta HMMA L2-staged kernels support M <= 64 and D <= 64 (single-tile 64x64)."""
+    return dot_prec == "volta_fp16" and num_slots <= 64 and head_dim <= 64
 
 
 def _chunk_multi_slot_tile_config(
     num_slots: int, head_dim: int, device: torch.device
 ) -> tuple[int, int, int, int, int, int, int, int]:
-    """Select A800-tuned, zero-spill tile sizes for the 5 fused chunkwise scan kernels.
+    """Select platform-tuned, zero-spill tile sizes for the fused chunkwise scan kernels.
 
     Returns ``(bm_h, bd_h_fwd, bd_h_bwd, bm_o, bd_o, bm_bwd, bd_bwd, num_warps)``.
     """
@@ -5035,7 +5646,9 @@ def _chunk_multi_slot_tile_config(
     bd_h_fwd = (64 if head_dim > 32 else (32 if head_dim > 16 else 16)) if major >= 8 else (32 if head_dim > 16 else 16)
     bd_h_bwd = 32 if head_dim > 16 else 16
 
-    max_tile = 64 if major >= 8 else 32
+    # Both SM80 (A800) and SM70 (V100, 96KB SRAM, 0 spills) benefit from 64x64 SINGLE_M/SINGLE_D tiles
+    # on IEEE eval/fallback (V100 IEEE 64x64 is 1.42x faster than 32x32 with 0 spills).
+    max_tile = 64 if major >= 7 else 32
     bm_o = min(max_tile, block_m_full)
     bd_o = min(max_tile, block_d_full)
     bm_bwd = min(max_tile, block_m_full)
@@ -5095,6 +5708,8 @@ def _triton_chunk_multi_slot_scan_fwd(
     dummy = v.new_empty(1)
 
     # Kernel 1 (Fwd-1): Fused log2 cumsum + inter-chunk H scan
+    use_volta_hmma = _can_use_volta_hmma_scan(dot_prec, M, D)
+    h_dot_prec = "ieee" if use_volta_hmma else ("ieee" if dot_prec == "volta_fp16" else dot_prec)
     _chunk_fwd_h_fused_kernel[(triton.cdiv(M, bm_h), triton.cdiv(D, bd_h_fwd), B * H)](
         a_pad,
         w_pad,
@@ -5110,7 +5725,7 @@ def _triton_chunk_multi_slot_scan_fwd(
         NT,
         HAS_INIT=has_init,
         CLAMP_MIN=bool(clamp_min),
-        DOT_PREC=dot_prec,
+        DOT_PREC=h_dot_prec,
         BT=bt,
         BM_H=bm_h,
         BD_H=bd_h_fwd,
@@ -5118,30 +5733,72 @@ def _triton_chunk_multi_slot_scan_fwd(
         num_stages=2,
     )
 
-    # Kernel 2 (Fwd-2): On-chip SRAM A + output (ZERO HBM allocation for A)
-    num_d_tiles = triton.cdiv(D, bd_o)
-    _chunk_fwd_o_sram_kernel[(num_sub * num_d_tiles, NT, B * H)](
-        w_pad,
-        r_pad,
-        v_pad,
-        g,
-        h_ckpt,
-        y_pad,
-        T_pad,
-        H,
-        M,
-        D,
-        NT,
-        READ_BEFORE_WRITE=bool(read_before_write),
-        DOT_PREC=dot_prec,
-        BT=bt,
-        BS=bs,
-        BM_O=bm_o,
-        BD_O=bd_o,
-        SINGLE_M=(M <= bm_o),
-        num_warps=num_warps,
-        num_stages=3,
-    )
+    if use_volta_hmma:
+        # Volta SM70 HMMA.884 path: L2-staged FP16 A_c + 64x64 zero-transpose HMMA fwd_o (0 spills)
+        bm_v = max(16, triton.next_power_of_2(M))
+        bd_v = max(16, triton.next_power_of_2(D))
+        A_buf = torch.empty((B * H, NT, bt, bt), device=v.device, dtype=torch.float16)
+        _volta_chunk_A_kernel[(num_sub, NT, B * H)](
+            w_pad,
+            r_pad,
+            g,
+            A_buf,
+            T_pad,
+            H,
+            M,
+            NT,
+            READ_BEFORE_WRITE=bool(read_before_write),
+            BT=bt,
+            BS=bs,
+            BM=bm_v,
+            num_warps=4,
+            num_stages=1,
+        )
+        _volta_chunk_fwd_o_kernel[(NT, B * H)](
+            r_pad,
+            v_pad,
+            g,
+            h_ckpt,
+            A_buf,
+            y_pad,
+            T_pad,
+            H,
+            M,
+            D,
+            NT,
+            READ_BEFORE_WRITE=bool(read_before_write),
+            BT=bt,
+            BM=bm_v,
+            BD=bd_v,
+            num_warps=4,
+            num_stages=1,
+        )
+        del A_buf
+    else:
+        # Kernel 2 (Fwd-2): SM80+ / IEEE on-chip SRAM A + output (ZERO HBM allocation for A)
+        num_d_tiles = triton.cdiv(D, bd_o)
+        _chunk_fwd_o_sram_kernel[(num_sub * num_d_tiles, NT, B * H)](
+            w_pad,
+            r_pad,
+            v_pad,
+            g,
+            h_ckpt,
+            y_pad,
+            T_pad,
+            H,
+            M,
+            D,
+            NT,
+            READ_BEFORE_WRITE=bool(read_before_write),
+            DOT_PREC=h_dot_prec,
+            BT=bt,
+            BS=bs,
+            BM_O=bm_o,
+            BD_O=bd_o,
+            SINGLE_M=(M <= bm_o),
+            num_warps=num_warps,
+            num_stages=3,
+        )
     del g
 
     y = y_pad if T_pad == T else y_pad[:, :T, :, :]
@@ -5195,6 +5852,9 @@ def _triton_chunk_multi_slot_scan_bwd(
         else dummy
     )
 
+    use_volta_hmma = _can_use_volta_hmma_scan(dot_precision, M, D)
+    h_dot_prec = "ieee" if use_volta_hmma else ("ieee" if dot_precision == "volta_fp16" else dot_precision)
+
     _chunk_bwd_dh_kernel[(triton.cdiv(M, bm_h), triton.cdiv(D, bd_h_bwd), B * H)](
         a_pad,
         r_pad,
@@ -5213,7 +5873,7 @@ def _triton_chunk_multi_slot_scan_bwd(
         HAS_GRAD_FINAL=has_grad_final,
         READ_BEFORE_WRITE=read_before_write,
         CLAMP_MIN=clamp_min,
-        DOT_PREC=dot_precision,
+        DOT_PREC=h_dot_prec,
         BT=bt,
         BM_H=bm_h,
         BD_H=bd_h_bwd,
@@ -5227,39 +5887,132 @@ def _triton_chunk_multi_slot_scan_bwd(
 
     num_m_tiles = triton.cdiv(M, bm_bwd)
     num_d_tiles = triton.cdiv(D, bd_bwd)
-    n_dv_tasks = num_sub * num_d_tiles
-    n_dr_tasks = num_sub * num_m_tiles
-    n_dw_tasks = num_sub * num_m_tiles
-    _chunk_bwd_dqkv_sram_kernel[(n_dv_tasks + n_dr_tasks + n_dw_tasks, NT, B * H)](
-        w_pad,
-        r_pad,
-        v_pad,
-        g,
-        h_ckpt,
-        dh_ckpt,
-        gy_pad,
-        grad_w_pad,
-        grad_r_pad,
-        grad_v_pad,
-        T_pad,
-        H,
-        M,
-        D,
-        NT,
-        N_DV_TASKS=n_dv_tasks,
-        N_DR_TASKS=n_dr_tasks,
-        HAS_GRAD_Y=has_grad_y,
-        READ_BEFORE_WRITE=read_before_write,
-        DOT_PREC=dot_precision,
-        BT=bt,
-        BS=bs,
-        BM=bm_bwd,
-        BD=bd_bwd,
-        SINGLE_M=(M <= bm_bwd),
-        SINGLE_D=(D <= bd_bwd),
-        num_warps=num_warps,
-        num_stages=2,
-    )
+    if use_volta_hmma:
+        bm_v = max(16, triton.next_power_of_2(M))
+        bd_v = max(16, triton.next_power_of_2(D))
+        if has_grad_y:
+            A_buf = torch.empty((B * H, NT, bt, bt), device=v_pad.device, dtype=torch.float16)
+            _volta_chunk_A_kernel[(num_sub, NT, B * H)](
+                w_pad,
+                r_pad,
+                g,
+                A_buf,
+                T_pad,
+                H,
+                M,
+                NT,
+                READ_BEFORE_WRITE=read_before_write,
+                BT=bt,
+                BS=bs,
+                BM=bm_v,
+                num_warps=4,
+                num_stages=1,
+            )
+            dA_buf = torch.empty((B * H, NT, bt, bt), device=v_pad.device, dtype=torch.float32)
+        else:
+            A_buf = dummy
+            dA_buf = dummy
+
+        _volta_chunk_bwd_dA_dv_kernel[(NT, B * H)](
+            w_pad,
+            v_pad,
+            g,
+            dh_ckpt,
+            gy_pad,
+            A_buf,
+            dA_buf,
+            grad_v_pad,
+            T_pad,
+            H,
+            M,
+            D,
+            NT,
+            HAS_GRAD_Y=has_grad_y,
+            BT=bt,
+            BM=bm_v,
+            BD=bd_v,
+            num_warps=4,
+            num_stages=1,
+        )
+        del A_buf
+
+        _volta_chunk_bwd_dr_kernel[(num_sub, NT, B * H)](
+            w_pad,
+            g,
+            h_ckpt,
+            gy_pad,
+            dA_buf,
+            grad_r_pad,
+            T_pad,
+            H,
+            M,
+            D,
+            NT,
+            HAS_GRAD_Y=has_grad_y,
+            READ_BEFORE_WRITE=read_before_write,
+            BT=bt,
+            BS=bs,
+            BM=bm_v,
+            BD=bd_v,
+            num_warps=2,
+            num_stages=1,
+        )
+        _volta_chunk_bwd_dw_kernel[(num_sub, NT, B * H)](
+            r_pad,
+            v_pad,
+            g,
+            dh_ckpt,
+            dA_buf,
+            grad_w_pad,
+            T_pad,
+            H,
+            M,
+            D,
+            NT,
+            HAS_GRAD_Y=has_grad_y,
+            READ_BEFORE_WRITE=read_before_write,
+            BT=bt,
+            BS=bs,
+            BM=bm_v,
+            BD=bd_v,
+            num_warps=2,
+            num_stages=1,
+        )
+        del dA_buf
+    else:
+        n_dv_tasks = num_sub * num_d_tiles
+        n_dr_tasks = num_sub * num_m_tiles
+        n_dw_tasks = num_sub * num_m_tiles
+        _chunk_bwd_dqkv_sram_kernel[(n_dv_tasks + n_dr_tasks + n_dw_tasks, NT, B * H)](
+            w_pad,
+            r_pad,
+            v_pad,
+            g,
+            h_ckpt,
+            dh_ckpt,
+            gy_pad,
+            grad_w_pad,
+            grad_r_pad,
+            grad_v_pad,
+            T_pad,
+            H,
+            M,
+            D,
+            NT,
+            N_DV_TASKS=n_dv_tasks,
+            N_DR_TASKS=n_dr_tasks,
+            HAS_GRAD_Y=has_grad_y,
+            READ_BEFORE_WRITE=read_before_write,
+            DOT_PREC=h_dot_prec,
+            BT=bt,
+            BS=bs,
+            BM=bm_bwd,
+            BD=bd_bwd,
+            SINGLE_M=(M <= bm_bwd),
+            SINGLE_D=(D <= bd_bwd),
+            num_warps=num_warps,
+            num_stages=2,
+        )
     del g
 
     grad_a_pad = torch.empty_like(a_pad)

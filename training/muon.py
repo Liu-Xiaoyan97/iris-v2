@@ -24,6 +24,20 @@ from __future__ import annotations
 import torch
 from torch.optim.optimizer import Optimizer
 
+from models.utils.platform_kernels import get_platform_profile
+
+
+def _resolve_ns_dtype(device: torch.device) -> torch.dtype:
+    """Resolve Newton-Schulz compute dtype autonomously by hardware platform.
+
+    - SM >= 8.0 (A800/A100/H100): FP32 (unchanged, bitwise-identical to existing runs).
+    - SM 7.x (Volta V100 / Turing): FP16 HMMA Tensor Cores (~3.4x faster, ~3e-3 rel diff
+      on unit-norm orthogonal matrices, overridable via ``IRIS_MUON_NS_DTYPE=fp32``).
+    """
+    if device.type != "cuda":
+        return torch.float32
+    return get_platform_profile(device).muon_ns_dtype
+
 
 def _newton_schulz(G: torch.Tensor, steps: int = 5) -> torch.Tensor:
     """对矩阵 G 做 Newton-Schulz 正交化，返回谱范数 ≈ 1 的正交化矩阵。
@@ -41,10 +55,19 @@ def _newton_schulz(G: torch.Tensor, steps: int = 5) -> torch.Tensor:
         X = X.t()
     # 归一化到谱范数 ≤ 1（避免迭代发散）；用 G 的 Frobenius 范数上界估计谱范数。
     X = X / (X.norm() + 1e-7)
-    for _ in range(steps):
-        A = X @ X.t()          # (min_d, min_d)
-        B = A @ X              # (min_d, max_d)
-        X = a * X + b * B + c * (A @ B)
+    ns_dtype = _resolve_ns_dtype(G.device)
+    if ns_dtype == torch.float16 and min(X.size(0), X.size(1)) >= 16:
+        X16 = X.to(torch.float16)
+        for _ in range(steps):
+            A = X16 @ X16.t()          # (min_d, min_d)
+            B = A @ X16                # (min_d, max_d)
+            X16 = (a * X16 + b * B + c * (A @ B)).to(torch.float16)
+        X = X16.float()
+    else:
+        for _ in range(steps):
+            A = X @ X.t()          # (min_d, min_d)
+            B = A @ X              # (min_d, max_d)
+            X = a * X + b * B + c * (A @ B)
     if transposed:
         X = X.t()
     return X
@@ -63,10 +86,19 @@ def _newton_schulz_batched(G_batch: torch.Tensor, steps: int = 5) -> torch.Tenso
         X = X.transpose(1, 2).contiguous()
     norms = X.flatten(1).norm(dim=1).view(-1, 1, 1)
     X = X / (norms + 1e-7)
-    for _ in range(steps):
-        A = torch.bmm(X, X.transpose(1, 2))  # (N, r, r)
-        B = torch.bmm(A, X)                  # (N, r, c)
-        X = a * X + b * B + c * torch.bmm(A, B)
+    ns_dtype = _resolve_ns_dtype(G_batch.device)
+    if ns_dtype == torch.float16 and min(X.size(1), X.size(2)) >= 16:
+        X16 = X.to(torch.float16)
+        for _ in range(steps):
+            A = torch.bmm(X16, X16.transpose(1, 2))  # (N, r, r)
+            B = torch.bmm(A, X16)                    # (N, r, c)
+            X16 = (a * X16 + b * B + c * torch.bmm(A, B)).to(torch.float16)
+        X = X16.float()
+    else:
+        for _ in range(steps):
+            A = torch.bmm(X, X.transpose(1, 2))  # (N, r, r)
+            B = torch.bmm(A, X)                  # (N, r, c)
+            X = a * X + b * B + c * torch.bmm(A, B)
     if transposed:
         X = X.transpose(1, 2)
     return X

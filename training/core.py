@@ -38,7 +38,9 @@ def make_optimizer(model, p):
     token_weight = token_emb.weight
     if getattr(model.config, "tie_word_embeddings", True) and token_weight is not model.lm_head.weight:
         raise RuntimeError("Input/output embeddings must be tied when tie_word_embeddings=True")
+    mup_enabled = bool(p.get("mup"))
     hidden, gate, local, adam = [], [], [], []
+    adamw_embed, adamw_state = [], []
     multi_slot = getattr(model.config, "num_slots", 1) > 1
     gate_chunks = 2 if getattr(model.config, "decay_lora_rank", 0) > 0 else 3
     seen = set()
@@ -102,33 +104,95 @@ def make_optimizer(model, p):
             else:
                 local.append(value)
         else:
-            adam.append(value)
+            if mup_enabled:
+                is_token_embedding = (
+                    value is token_weight
+                    or value is model.lm_head.weight
+                    or name == "we.weight"
+                    or name.endswith(".we.weight")
+                    or name in ("lm_head.weight",)
+                )
+                is_state_gate = name == "state_gate_w" or name.endswith(".state_gate_w")
+                if is_token_embedding:
+                    adamw_embed.append(value)
+                elif is_state_gate:
+                    adamw_state.append(value)
+                else:
+                    adam.append(value)
+            else:
+                adam.append(value)
     wd = p["optimizer"]["weight_decay"]
-    groups = [
-        dict(
-            params=hidden,
-            use_muon=True,
-            weight_decay=wd,
-            lr_scale=p.get("hidden_lr_multiplier", 2),
-            muon_chunks=1,
-            role="hidden_muon",
-        ),
-    ]
-    if gate:
-        groups.append(
+    if mup_enabled:
+        mp = p["mup"]
+        if mp.get("enabled") is not True:
+            raise RuntimeError("MuP policy metadata must have enabled=True")
+        embed_lr_scale = mp["embed_lr_scale"]
+        state_lr_scale = mp["state_lr_scale"]
+        if not (
+            math.isfinite(embed_lr_scale)
+            and embed_lr_scale > 0
+            and math.isfinite(state_lr_scale)
+            and state_lr_scale > 0
+        ):
+            raise RuntimeError("MuP LR scales must be positive finite numbers")
+        if mp.get("width_mult") == 0.25:
+            if embed_lr_scale != 2.0 or state_lr_scale != 2.0:
+                raise RuntimeError("MuP d128 requires embed_lr_scale==state_lr_scale==2.0")
+            if not all((hidden, gate, local, adamw_embed, adamw_state, adam)):
+                raise RuntimeError("MuP d128 optimizer groups must all be non-empty")
+        groups = [
             dict(
-                params=gate,
+                params=hidden,
                 use_muon=True,
                 weight_decay=wd,
                 lr_scale=p.get("hidden_lr_multiplier", 2),
-                muon_chunks=gate_chunks,
-                role="gate_muon",
+                muon_chunks=1,
+                role="hidden_muon",
+            ),
+        ]
+        if gate:
+            groups.append(
+                dict(
+                    params=gate,
+                    use_muon=True,
+                    weight_decay=wd,
+                    lr_scale=p.get("hidden_lr_multiplier", 2),
+                    muon_chunks=gate_chunks,
+                    role="gate_muon",
+                )
             )
-        )
-    groups.extend([
-        dict(params=local, use_muon=True, weight_decay=wd, lr_scale=1, muon_chunks=1, role="local_muon"),
-        dict(params=adam, use_muon=False, weight_decay=0., lr_scale=1, role="adamw"),
-    ])
+        groups.extend([
+            dict(params=local, use_muon=True, weight_decay=wd, lr_scale=1, muon_chunks=1, role="local_muon"),
+            dict(params=adamw_embed, use_muon=False, weight_decay=0., lr_scale=embed_lr_scale, role="adamw_embed"),
+            dict(params=adamw_state, use_muon=False, weight_decay=0., lr_scale=state_lr_scale, role="adamw_state"),
+            dict(params=adam, use_muon=False, weight_decay=0., lr_scale=1, role="adamw"),
+        ])
+    else:
+        groups = [
+            dict(
+                params=hidden,
+                use_muon=True,
+                weight_decay=wd,
+                lr_scale=p.get("hidden_lr_multiplier", 2),
+                muon_chunks=1,
+                role="hidden_muon",
+            ),
+        ]
+        if gate:
+            groups.append(
+                dict(
+                    params=gate,
+                    use_muon=True,
+                    weight_decay=wd,
+                    lr_scale=p.get("hidden_lr_multiplier", 2),
+                    muon_chunks=gate_chunks,
+                    role="gate_muon",
+                )
+            )
+        groups.extend([
+            dict(params=local, use_muon=True, weight_decay=wd, lr_scale=1, muon_chunks=1, role="local_muon"),
+            dict(params=adam, use_muon=False, weight_decay=0., lr_scale=1, role="adamw"),
+        ])
     ids = [id(x) for group in groups for x in group["params"]]
     count = sum(1 for q in model.parameters() if q.requires_grad)
     if len(ids) != len(set(ids)) or len(ids) != count:
@@ -146,7 +210,7 @@ def make_optimizer(model, p):
 
 def lr_at(step, p):
     warmup, total, peak = p["warmup_steps"], p["steps"], p["peak_lr"]
-    low = peak * p["min_lr_ratio"]
+    low = p["min_lr"] if "min_lr" in p else peak * p["min_lr_ratio"]
     if step < warmup:
         return low + (peak - low) * (step + 1) / warmup
     return low + .5 * (peak - low) * (1 + math.cos((step - warmup) / (total - warmup) * math.pi))

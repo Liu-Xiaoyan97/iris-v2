@@ -941,16 +941,28 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
 
         with torch.autocast(device_type="cuda", enabled=False):
             w_gemm, v_pad = _pad_vocab_weight(weight, gemm_dtype)
+            # For FP16 GEMMs, keep d_logits = (p - y) in O(1) range to prevent FP16 subnormal
+            # flush when dividing by n_valid (~16k..65k); apply grad_scale in FP32 after GEMM.
+            # BF16 and FP32 have 8-bit exponent (range 1e-38) and stay bit-identical to SM80 path.
+            scale_in_fp32 = gemm_dtype == torch.float16
+            grad_scale_val = grad_out.to(torch.float32) / n_valid.clamp_min(1).to(torch.float32)
             grad_scale_1d = (
-                grad_out.to(torch.float32) / n_valid.clamp_min(1).to(torch.float32)
-            ).reshape(1).contiguous()
+                torch.ones((1,), device=h_valid.device, dtype=torch.float32)
+                if scale_in_fp32
+                else grad_scale_val.reshape(1).contiguous()
+            )
 
             logits_buf = torch.empty((max_n, v_pad), device=h_valid.device, dtype=gemm_dtype)
             if need_dh:
                 d_hidden = torch.empty((B, T, H), device=h_valid.device, dtype=ctx.hidden_dtype)
                 if offset > 0:
                     d_hidden[:, end:, :].zero_()
-                direct_dh = mode == "batch" and offset == 0 and ctx.hidden_dtype == gemm_dtype
+                direct_dh = (
+                    (not scale_in_fp32)
+                    and mode == "batch"
+                    and offset == 0
+                    and ctx.hidden_dtype == gemm_dtype
+                )
                 dh_buf = (
                     None
                     if direct_dh
@@ -993,6 +1005,10 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                     if need_dh:
                         if direct_dh:
                             torch.mm(logits_c, w_gemm, out=d_hidden[b0:b1].view(n_len, H))
+                        elif scale_in_fp32:
+                            torch.mm(logits_c, w_gemm, out=dh_buf[:n_len])
+                            dh_scaled = (dh_buf[:n_len].float() * grad_scale_val).to(ctx.hidden_dtype)
+                            d_hidden[b0:b1, :end, :].copy_(dh_scaled.view(b_len, end, H))
                         else:
                             torch.mm(logits_c, w_gemm, out=dh_buf[:n_len])
                             d_hidden[b0:b1, :end, :].copy_(dh_buf[:n_len].view(b_len, end, H))
@@ -1032,7 +1048,11 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                     )
                     if need_dh:
                         torch.mm(logits_c, w_gemm, out=dh_buf[:n_len])
-                        d_hidden[:, t0:t1, :].copy_(dh_buf[:n_len].view(B, t_len, H))
+                        if scale_in_fp32:
+                            dh_scaled = (dh_buf[:n_len].float() * grad_scale_val).to(ctx.hidden_dtype)
+                            d_hidden[:, t0:t1, :].copy_(dh_scaled.view(B, t_len, H))
+                        else:
+                            d_hidden[:, t0:t1, :].copy_(dh_buf[:n_len].view(B, t_len, H))
                     if need_dw:
                         if gemm_dtype == torch.float32:
                             if dw_acc is None:
@@ -1047,15 +1067,15 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                                 dw_acc.add_(dw_chunk_buf[:V])
                     n_cursor += n_len
 
-            d_weight = (
-                (
-                    dw_acc[:V].to(ctx.weight_dtype).contiguous()
-                    if dw_acc is not None
-                    else torch.zeros((V, H), device=h_valid.device, dtype=ctx.weight_dtype)
-                )
-                if need_dw
-                else None
-            )
+            if need_dw:
+                if dw_acc is not None:
+                    if scale_in_fp32:
+                        dw_acc = dw_acc * grad_scale_val
+                    d_weight = dw_acc[:V].to(ctx.weight_dtype).contiguous()
+                else:
+                    d_weight = torch.zeros((V, H), device=h_valid.device, dtype=ctx.weight_dtype)
+            else:
+                d_weight = None
 
         return d_hidden, d_weight, None, None, None
 

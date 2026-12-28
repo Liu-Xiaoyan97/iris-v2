@@ -16,7 +16,8 @@ from torch.nn.parallel import DistributedDataParallel
 from torch.utils.checkpoint import checkpoint
 
 from models import IrisConfig, IrisForCausalLM, count_params
-from training import core, engine
+from models.utils.platform_kernels import get_platform_profile, resolve_training_precision
+from training import core, engine, mup
 
 ROOT = Path(__file__).resolve().parent
 
@@ -54,11 +55,31 @@ def arguments():
     cli.add_argument("--seq-len", type=int, default=1024, help="序列长度")
     cli.add_argument("--seed", type=int, default=2027, help="随机种子")
     cli.add_argument("--recompute-blocks", type=int, default=0, help="激活重算前 N 层")
+    cli.add_argument(
+        "--precision",
+        choices=("auto", "bf16_amp", "fp16_amp"),
+        default="auto",
+        help="混合精度模式：auto 根据 GPU 算力自主选择（SM>=8.0 选 bf16_amp，SM 7.x 如 V100 选 fp16_amp）",
+    )
 
     cli.add_argument("--peak-lr", type=float, default=0.002)
-    cli.add_argument("--min-lr-ratio", type=float, default=0.03)
+    cli.add_argument(
+        "--min-lr",
+        type=float,
+        default=None,
+        help="余弦最低点/尾端目标 LR（现有离散公式末步按公式略高，约 1e-5+2e-10~1e-9）；"
+        "优先于 --min-lr-ratio，须 0<min_lr<peak_lr；与显式 --min-lr-ratio 互斥",
+    )
+    cli.add_argument(
+        "--min-lr-ratio",
+        type=float,
+        default=None,
+        help="最低 LR 相对峰值比例（未给 --min-lr 且未显式给本项时默认 0.03；与 --min-lr 互斥）",
+    )
     cli.add_argument("--weight-decay", type=float, default=0.1)
     cli.add_argument("--hidden-lr-multiplier", type=float, default=2.0)
+    cli.add_argument("--mup", action="store_true", help="启用 μP 宽度缩放（默认关闭，不改变模型架构）")
+    cli.add_argument("--mup-base-width", type=int, default=512, help="μP base width（默认 512）")
 
     # 模型结构（默认 Iris-1C-v4 Plan 1：26 层 × 512 维，8 头 × 64 槽，expansion=1，等参渐宽 FFN）
     cli.add_argument("--vocab-size", type=int, default=50257)
@@ -102,6 +123,19 @@ def arguments():
     cli.add_argument("--use-content-aware-write-erase", action="store_true")
 
     args = cli.parse_args()
+    if args.min_lr is not None and args.min_lr_ratio is not None:
+        cli.error("--min-lr 与 --min-lr-ratio 互斥，不能同时指定")
+    if args.min_lr_ratio is None:
+        args.min_lr_ratio = 0.03
+    if args.min_lr is not None:
+        if not math.isfinite(args.min_lr) or not (0.0 < args.min_lr < args.peak_lr):
+            cli.error("min-lr 须为有限数且满足 0 < min-lr < peak-lr")
+    if args.mup:
+        if args.mup_base_width <= 0 or args.hidden_size <= 0:
+            cli.error("mup-base-width 与 hidden-size 必须为正整数")
+        width_mult = args.hidden_size / args.mup_base_width
+        if not math.isfinite(width_mult) or width_mult <= 0:
+            cli.error("hidden-size / mup-base-width 必须为有限正数")
     if args.save_every < 0 or args.workers < 0 or args.keep_checkpoints < 0:
         cli.error("save-every、workers、keep-checkpoints 不能为负")
     if not math.isfinite(args.state_norm_eps) or args.state_norm_eps <= 0:
@@ -182,6 +216,10 @@ def arguments():
         consecutive_anomaly_steps=3,
         config=json.loads(json.dumps(cfg.to_dict())),
     )
+    if args.min_lr is not None:
+        p["min_lr"] = float(args.min_lr)
+    if args.mup:
+        p["mup"] = mup.mup_metadata(args.hidden_size, args.mup_base_width)
     return args, p
 
 
@@ -263,6 +301,14 @@ def run(args, p, device, rank):
     random.seed(p["seed"] + rank)
     np.random.seed(p["seed"] + rank)
     model = IrisForCausalLM(IrisConfig.from_dict(p["config"]))
+    if args.mup:
+        mup_info = mup.apply_mup_init(model, args.mup_base_width)
+        if rank == 0:
+            print(
+                f"MuP init scaled {mup_info['scaled_parameter_count']} tensors "
+                f"(width_mult={mup_info['width_mult']:.6g}, width_factor={mup_info['width_factor']:.6g})",
+                flush=True,
+            )
     p["parameters"] = count_params(model)
     p["initial_sha256"] = core.fingerprint(model)
     p["source"] = source_digest()
@@ -329,6 +375,7 @@ def run(args, p, device, rank):
         del state
 
     if rank == 0:
+        profile = get_platform_profile(device)
         run_meta = dict(
             policy=p,
             revision=revision(),
@@ -338,12 +385,23 @@ def run(args, p, device, rank):
             torch=str(torch.__version__),
             cuda=torch.version.cuda,
             gpu=torch.cuda.get_device_name(device),
+            platform_profile=dict(
+                name=profile.name,
+                capability=list(profile.capability),
+                scan_backend=profile.scan_backend,
+                muon_ns_dtype=str(profile.muon_ns_dtype),
+            ),
             save_every=args.save_every,
             keep_checkpoints=args.keep_checkpoints,
         )
         if resumed_from_source_diff is not None:
             run_meta["resumed_from_source_diff"] = resumed_from_source_diff
         write(out / "run.json", run_meta)
+        print(
+            f"Platform {profile.summary()} | training_precision={p['precision']} "
+            f"loss_scale={p['loss_scale']}",
+            flush=True,
+        )
         print(
             f"Model params={p['parameters']:,} start_step={start}/{p['steps']} "
             f"effective_batch={p['effective_batch']} microbatch={args.microbatch} "
@@ -459,6 +517,7 @@ if __name__ == "__main__":
         raise RuntimeError("训练需要 NVIDIA CUDA GPU")
     device = torch.device("cuda", int(os.environ.get("LOCAL_RANK", 0)))
     torch.cuda.set_device(device)
+    policy["precision"], policy["loss_scale"] = resolve_training_precision(args.precision, device)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cudnn.benchmark = False
