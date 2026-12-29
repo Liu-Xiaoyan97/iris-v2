@@ -1518,14 +1518,24 @@ if _HAS_TRITON:
 
     @triton.jit
     def _volta_scaled_dot_fp16(a, b):
-        """Per-tile max-abs scaled FP16 HMMA dot with FP32 accumulation (zero underflow/overflow)."""
+        """Per-tile max-abs scaled FP16 HMMA dot with FP32 accumulation (subnormal- and overflow-safe)."""
         sa = tl.max(tl.abs(a))
         sb = tl.max(tl.abs(b))
-        inv_sa = tl.where(sa > 0.0, 1.0 / sa, 0.0)
-        inv_sb = tl.where(sb > 0.0, 1.0 / sb, 0.0)
+        # Guard against FP32 subnormals (FLT_MIN ~= 1.175e-38): 1.0 / subnormal overflows to +inf
+        # and turns any 0.0 entry (including masked padding) into 0.0 * inf = NaN.
+        # Real upstream Inf/NaN still propagates as NaN (Inf >= 1e-36 -> 1/Inf=0 -> Inf*0=NaN;
+        # NaN * inv_s = NaN).
+        min_scale: tl.constexpr = 1.0e-36
+        max_scale: tl.constexpr = 3.4e38
+        ok_a = sa >= min_scale
+        ok_b = sb >= min_scale
+        inv_sa = tl.where(ok_a, 1.0 / tl.where(ok_a, sa, 1.0), 0.0)
+        inv_sb = tl.where(ok_b, 1.0 / tl.where(ok_b, sb, 1.0), 0.0)
         a16 = (a * inv_sa).to(tl.float16)
         b16 = (b * inv_sb).to(tl.float16)
-        return tl.dot(a16, b16, out_dtype=tl.float32) * (sa * sb)
+        out = tl.dot(a16, b16, out_dtype=tl.float32)
+        scale = sa * sb
+        return tl.where(scale < max_scale, out * scale, (out * sa) * sb)
 
     @triton.jit
     def _volta_chunk_A_kernel(
@@ -5734,10 +5744,10 @@ def _triton_chunk_multi_slot_scan_fwd(
     )
 
     if use_volta_hmma:
-        # Volta SM70 HMMA.884 path: L2-staged FP16 A_c + 64x64 zero-transpose HMMA fwd_o (0 spills)
+        # Volta SM70 HMMA.884 path: L2-staged FP32 A_c + 64x64 zero-transpose HMMA fwd_o (0 spills)
         bm_v = max(16, triton.next_power_of_2(M))
         bd_v = max(16, triton.next_power_of_2(D))
-        A_buf = torch.empty((B * H, NT, bt, bt), device=v.device, dtype=torch.float16)
+        A_buf = torch.empty((B * H, NT, bt, bt), device=v.device, dtype=torch.float32)
         _volta_chunk_A_kernel[(num_sub, NT, B * H)](
             w_pad,
             r_pad,
@@ -5891,7 +5901,7 @@ def _triton_chunk_multi_slot_scan_bwd(
         bm_v = max(16, triton.next_power_of_2(M))
         bd_v = max(16, triton.next_power_of_2(D))
         if has_grad_y:
-            A_buf = torch.empty((B * H, NT, bt, bt), device=v_pad.device, dtype=torch.float16)
+            A_buf = torch.empty((B * H, NT, bt, bt), device=v_pad.device, dtype=torch.float32)
             _volta_chunk_A_kernel[(num_sub, NT, B * H)](
                 w_pad,
                 r_pad,
