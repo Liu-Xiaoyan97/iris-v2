@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 7 / v6)</title>
+  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 8 / v7)</title>
   <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 7 / Iris-1C-v6), every promoted milestone and falsified hypothesis." />
   <style>
     :root {
@@ -440,15 +440,17 @@
     <div class="panel header">
       <div class="header-top">
         <div class="title-block">
-          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 7 / v6</span> · 严格一块一假设）</h1>
+          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 8 / Iris-1C-v7</span> · 严格一块一假设）</h1>
           <p>
             100% 纯 Iris 原生纯对角多槽线性循环语言模型演进全记录 · 每个节点 = 1 项真实实验，点击任意节点在右侧逐条核查 <b>假设内容 / 状态 / 实测效果</b> 并直达 GitHub 实验文档 / 提交
           </p>
         </div>
         <div class="header-actions">
           <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
-          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/README.md" target="_blank" rel="noopener">实验总索引 (Exp 01–10) ↗</a>
+          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/README.md" target="_blank" rel="noopener">实验总索引 (Exp 01–12) ↗</a>
           <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/exp-10-iris-1c-v6-025b.md" target="_blank" rel="noopener">Exp 10: Iris-1C-v6 报告 ↗</a>
+          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/exp-12-iris-1c-v7-025b.md" target="_blank" rel="noopener">Exp 12: Iris-1C-v7 报告 ↗</a>
+          <a class="nav-link" href="https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/archive/2026-12-27-v6-lr-bisection-void/VOID.md" target="_blank" rel="noopener">旧 Exp 11 已作废归档 ↗</a>
           <button id="theme-toggle" class="btn" type="button">切换深/浅色</button>
         </div>
       </div>
@@ -456,26 +458,28 @@
       <!-- Key Metrics Strip -->
       <div class="kpi-strip">
         <div class="kpi-card">
-          <span class="kpi-label">👑 0.25B 官方总冠军 · Iris-1C-v6 (v6-init965)</span>
-          <span class="kpi-val mono" style="color: var(--success);">92.19 Wiki · 36.35 Slim</span>
-          <span class="kpi-sub">较 v5-A 暴降 <b>-4.20 / -1.47</b> · 甩开 RWKV-7 <b>-22.87 PPL (-19.9%)</b> · 8轴赢6轴 · 覆写 <b>87.77%</b> / 合成 <b>96.9%</b></span>
+          <span class="kpi-label">👑 0.25B 官方总冠军 · Iris-1C-v7 (Plan A / S2_8)</span>
+          <span class="kpi-val mono" style="color: var(--success);">90.14 Wiki · 35.54 Slim</span>
+          <span class="kpi-sub">较 v6 暴降 <b>-2.05 / -0.81</b>（1,627/2,000 窗胜出）· 甩开 RWKV-7 <b>-24.92 PPL (-21.7%)</b> · 8轴赢7轴 · 合成覆写 <b>98.4%</b> / 4K <b>4.1089</b> #1</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">🧠 OpenSLM Int Index (no-AM) · 12 模型统一评测</span>
-          <span class="kpi-val mono" style="color: var(--chart-1);">6.92 (v6-init965 🏆) · 6.36 (v6-100)</span>
-          <span class="kpi-sub">全 12 模型历史新高（<b>+0.98</b> vs RWKV-7 5.94, <b>+31.8%</b> vs Gen 1）· PIQA <b>57.78%</b> #1 · v6-100 HS <b>27.17%</b> #1</span>
+          <span class="kpi-label">🧠 OpenSLM Int Index (no-AM) · 14 模型历史新高（统一 strict BF16）</span>
+          <span class="kpi-val mono" style="color: var(--chart-1);">7.11 norm / 6.44 acc (v7 Plan A 🏆)</span>
+          <span class="kpi-sub">Iris 0.25B 1x LR 史上首破 <b>7.0</b>（<b>+1.17</b> vs RWKV-7 5.94, <b>+0.19</b> vs v6 6.92）· PIQA <b>57.94%</b> #1 · Plan B 6.32 / 5.63</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">🏆 OpenAI LAMBADA · 全代际 12 模型 FP32 验收</span>
-          <span class="kpi-val mono" style="color: var(--success);">14.73% / 499.4 (v6-100) · 14.22% (v6-965)</span>
-          <span class="kpi-sub">v6-init100 史上首破 <b>Sub-500 PPL</b>（z=+10.52 vs RWKV-7）· 官方 v6-init965 <b>512.52</b> 胜 v5-A (513.68) · z=+9.53 vs RWKV-7</span>
+          <span class="kpi-label">🏆 OpenAI LAMBADA · 全代际 14 模型 FP32 验收</span>
+          <span class="kpi-val mono" style="color: var(--success);">462.32 PPL #1 (v7 Plan A) · 479.19 (Plan B)</span>
+          <span class="kpi-sub">史上首次暴降 <b>-50.20 PPL</b> vs v6-965 (512.52) / <b>-37.10</b> vs v6-100 (499.42) · LL 胜率 <b>53.27%</b> · Acc 14.01% / 14.17%</span>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">⚡ 工程极速引擎 · Phase-3 S5 + v6 零溢出融合</span>
-          <span class="kpi-val mono" style="color: var(--chart-1);">57.9k–60.4k tok/s · 46.41 GiB</span>
-          <span class="kpi-sub">0.25B 34L 实训 <b>72.0 / 69.1 min</b>（较 v5-A +41.9~48.1%, -12.30 GiB）· 35核/424特化 <b>0 spills</b> · O(1) ~4.5 MB</span>
+          <span class="kpi-label">⚡ 零溢出融合 &amp; 12.7× 门控 + 13/13 HF 分支归档</span>
+          <span class="kpi-val mono" style="color: var(--chart-1);">0B Spills · 12.7× 门关断 · 13/13 HF</span>
+          <span class="kpi-sub">4 个 v7 Triton 核 <b>0B register spills</b>（34L 仅 +0.30M, -1.13% 速度）· 中核动态门 0.342→0.027 · 全部 13 节点纯权重归档 HF 并清盘本地</span>
         </div>
       </div>
+
+      <p>旧 Exp 11（v6 12L/34L 峰值 LR 二分调优）已按 2026-12-27 用户指令<strong>作废归档</strong>，不参与当前决策；见 <a href="archive/2026-12-27-v6-lr-bisection-void/VOID.md">归档说明 VOID.md</a>。v6 与 v7 全部正式 0.25B 终版权重均已归档至 HF 独立分支。</p>
 
       <!-- Filters & Legend -->
       <div class="controls-row">
@@ -512,7 +516,7 @@
       <!-- Left: Scrollable, Drag-Pannable & Zoomable Genealogy Tree -->
       <div class="panel tree-panel">
         <div class="tree-toolbar">
-          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 7 / v6</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
+          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 8 / v7</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
           <div class="zoom-controls">
             <button id="zoom-out" class="zoom-btn" type="button">缩小 −</button>
             <span id="zoom-label" class="mono">80%</span>
@@ -558,12 +562,14 @@
           <div id="d-numbers" class="mono" style="line-height:1.6;"></div>
         </div>
 
-        <!-- Direct GitHub Link -->
+        <!-- Direct GitHub & HF Links -->
         <div>
           <a id="d-link" class="cta-link" href="#" target="_blank" rel="noopener">
             跳转到 GitHub 实验详情文档 →
           </a>
           <div id="d-path" class="doc-url mono"></div>
+          <a id="d-hf-link" class="cta-link" href="#" target="_blank" rel="noopener" style="display:none; margin-top:8px; background:var(--content); color:var(--foreground); border:1px solid var(--border);"></a>
+          <div id="d-hf-path" class="doc-url mono" style="display:none;"></div>
         </div>
       </div>
 
@@ -598,6 +604,8 @@
     const DOC_BASE = 'https://github.com/Liu-Xiaoyan97/iris-v2/blob/main/docs/';
     const GEN6_DOC = DOC_BASE + 'exp-09-iris-1c-v5-025b.md';
     const GEN7_DOC = DOC_BASE + 'exp-10-iris-1c-v6-025b.md';
+    const GEN8_DOC = DOC_BASE + 'exp-12-iris-1c-v7-025b.md';
+    const GEN9_DOC = DOC_BASE + 'exp-13-iris-1c-v8-025b.md';
 
     const H = (content, status, statusLabel, effect) => ({ content, status, statusLabel, effect });
 
@@ -653,8 +661,9 @@
         },
         {
           id: 'gen1_v2',
-          gen: 'Gen 1 · Exp 01',
-          name: 'Iris-v2 (26L · 1槽)',
+          gen: 'Gen 1 · Exp 01 (原 Iris-v2 26L·1槽)',
+          name: 'architecture-v0-stage-3-iris-v2-26l-1slot',
+          hfBranch: 'architecture-v0-stage-3-iris-v2-26l-1slot',
           status: 'promoted',
           tag: '🏆 晋级',
           cardHyp: '假设：修6坑+ln0+4C换26L+ctx绕卷积破捷径',
@@ -664,7 +673,7 @@
             H('修复 6 项底层缺陷 + 开启 ln0 + 4C SwiGLU 换 26L + RWKV-7 初始化 + ctx 绕过卷积，能打破直通捷径并拉长记忆', 'promoted', '🏆 晋级', 'WikiText 狂降 -18.92 至 162.68（62 篇赢 61 篇），中层半衰期拉长 3.2×，首次新词 novel_all (6.084) 反超 RWKV-7 (6.120)'),
             H('1 槽状态（全网 26.6k 维）能否撑起长程精确回想（Induction）', 'eliminated', '❌ 证伪（暴露 B1）', '生僻精确回想 ind_rare 落后 RWKV-7 9.3 倍（4.747 vs 2.515），独占总差距 77.4%')
           ],
-          numbers: 'Commit e06890b · 26L · 16H×1槽 · 149.16M · 50.9k tok/s · Wiki=162.68 · LAMBADA=1.80%/5706.8 · lm_eval(0-shot,bf16): IntIdx(norm)=5.25 (acc 5.44) | HS 25.90% / ARC-E 32.20% / ARC-C 21.50% / PIQA 56.04%',
+          numbers: 'HF归档: architecture-v0-stage-3-iris-v2-26l-1slot (原 Iris-v2 26L·1槽 · hf_commit 7f635a2f8b · sha256 e202b4ee7bbc) · Commit e06890b · 26L · 16H×1槽 · 149.16M · 50.9k tok/s · Wiki=162.68 · LAMBADA=1.80%/5706.8 · lm_eval(0-shot,bf16): IntIdx(norm)=5.25 (acc 5.44) | HS 25.90% / ARC-E 32.20% / ARC-C 21.50% / PIQA 56.04%',
           docLabel: '打开 Exp 01 完整实验报告 (docs/exp-01-iris-v2-baseline.md)',
           docUrl: DOC_BASE + 'exp-01-iris-v2-baseline.md',
           children: [
@@ -686,8 +695,9 @@
             },
             {
               id: 'gen2_1c',
-              gen: 'Gen 2 · Exp 02',
-              name: 'Iris-1C (64槽 Softmax)',
+              gen: 'Gen 2 · Exp 02 (原 Iris-1C 64槽)',
+              name: 'architecture-v1-stage-3-iris-1c-64slot',
+              hfBranch: 'architecture-v1-stage-3-iris-1c-64slot',
               status: 'promoted',
               tag: '🏆 路线晋级',
               cardHyp: '假设：每头扩至64独立槽(Softmax+1-w)破B1',
@@ -697,7 +707,7 @@
                 H('保持纯对角与三元组契约，将 1 槽扩成 8H×64 槽（容量 32×）可打开精确回想', 'promoted', '🏆 路线晋级', '端到端打通 64 槽，WikiText 降至 158.41 (-4.27)'),
                 H('全正 Softmax 路由 + (1-w) 覆写 + 共享卷积 + 硬 RMSNorm 可直接高效寻址', 'eliminated', '❌ 证伪（暴露 B2–B5）', '产生槽余弦 0.85 糊柜（秩仅 2.0/64）、(1-w) 腰斩长记 60%、空槽噪放 40×、MQAR 死锁 0.3%')
               ],
-              numbers: 'Commit 52911d1 · 26L · 8H×64槽 · 148.54M · Wiki=158.41 · Slim=58.71 · LAMBADA=3.12%/3955.2 · lm_eval(0-shot,bf16): IntIdx(norm)=5.09 (acc 5.08) | HS 26.50% / ARC-E 31.90% / ARC-C 21.84% / PIQA 55.39%',
+              numbers: 'HF归档: architecture-v1-stage-3-iris-1c-64slot (原 Iris-1C 64槽 · hf_commit 2421230dde · sha256 9884493be637) · Commit 52911d1 · 26L · 8H×64槽 · 148.54M · Wiki=158.41 · Slim=58.71 · LAMBADA=3.12%/3955.2 · lm_eval(0-shot,bf16): IntIdx(norm)=5.09 (acc 5.08) | HS 26.50% / ARC-E 31.90% / ARC-C 21.84% / PIQA 55.39%',
               docLabel: '打开 Exp 02 完整诊断报告 (docs/exp-02-iris-1c-multislot.md)',
               docUrl: DOC_BASE + 'exp-02-iris-1c-multislot.md',
               children: [
@@ -735,8 +745,9 @@
                 },
                 {
                   id: 'gen3_1cv2',
-                  gen: 'Gen 3 · Exp 03',
-                  name: 'Iris-1C-v2 (双卷积+球面L2)',
+                  gen: 'Gen 3 · Exp 03 (原 Iris-1C-v2)',
+                  name: 'architecture-v2-stage-3-dualconv-l2',
+                  hfBranch: 'architecture-v2-stage-3-dualconv-l2',
                   status: 'promoted',
                   tag: '🏆 晋级',
                   cardHyp: '假设：双卷积+带符号L2+纯衰减+SoftRMS治B2–B5',
@@ -746,7 +757,7 @@
                     H('解耦写/读卷积 + 带符号软单位球 L2 + 移除 (1-w) 改纯衰减 + Soft-RMSNorm(0.25) + Ww=Wr + 分块 gate_muon 可彻底解锁 64 槽', 'promoted', '🏆 晋级', '史上最大单代跃升：WikiText 狂降 -33.29 至 125.12，ind_exact (2.032) 正面追平 RWKV-7 (2.029)，中层秩升至 6.92'),
                     H('软单位球隐式模长 + 标量 r_str 能否区分停用词与实词', 'eliminated', '❌ 证伪（暴露 B6–B8）', '写模长锁死 0.64 致停用词满写，深层 L25 塌缩为秩-1 直流墙，标量 r_str 反帮倒忙')
                   ],
-                  numbers: 'Commit 15fec1c · 26L · 148.59M · Wiki=125.12 · Slim=46.87 · LAMBADA=5.71%/2159.9 · S_erank=6.92 · lm_eval(0-shot,bf16): IntIdx(norm)=5.85 (acc 6.19) | HS 26.97% / ARC-E 32.15% / ARC-C 20.82% / PIQA 56.47%',
+                  numbers: 'HF归档: architecture-v2-stage-3-dualconv-l2 (原 Iris-1C-v2 · hf_commit fa36d9ed0b · sha256 2c63294e47df) · Commit 15fec1c · 26L · 148.59M · Wiki=125.12 · Slim=46.87 · LAMBADA=5.71%/2159.9 · S_erank=6.92 · lm_eval(0-shot,bf16): IntIdx(norm)=5.85 (acc 6.19) | HS 26.97% / ARC-E 32.15% / ARC-C 20.82% / PIQA 56.47%',
                   docLabel: '打开 Exp 03 完整实验报告 (docs/exp-03-iris-1c-v2-decoupled.md)',
                   docUrl: DOC_BASE + 'exp-03-iris-1c-v2-decoupled.md',
                   children: [
@@ -768,8 +779,9 @@
                     },
                     {
                       id: 'gen4_v3p1',
-                      gen: 'Gen 4 · Exp 05 方案1',
-                      name: 'Iris-1C-v3 P1 (26L/4C)',
+                      gen: 'Gen 4 · Exp 05 方案1 (原 Iris-1C-v3 P1)',
+                      name: 'architecture-v3-stage-3-p1-26l-4c',
+                      hfBranch: 'architecture-v3-stage-3-p1-26l-4c',
                       status: 'promoted',
                       tag: '🥈 并行晋级',
                       cardHyp: '假设：不加层深，纯升级Mixer v3即可超RWKV-7',
@@ -778,14 +790,15 @@
                       hypotheses: [
                         H('保持 26L/4C 不变，仅引入零均值 L2 + 独立写强 β + out_gate(128) + decay_lora(64) + 写端 value_first(32) 即可正面反超 RWKV-7', 'promoted', '🥈 并行晋级', 'WikiText 狂降 -18.48 至 106.64，正面甩开 RWKV-7 (115.06) 达 -8.42 PPL，保留 26L 高速支线')
                       ],
-                      numbers: 'Commit 6d91fd2 · 26L · 147.84M · Wiki=106.64 · Slim=41.16 · LAMBADA=11.72%/691.1 · 35.3k tok/s · lm_eval(0-shot,bf16): IntIdx(norm)=5.87 (acc 6.22) | HS 27.13% / ARC-E 32.37% / ARC-C 21.84% / PIQA 55.98%',
+                      numbers: 'HF归档: architecture-v3-stage-3-p1-26l-4c (原 Iris-1C-v3 P1 · hf_commit 241449cab1 · sha256 95715554fd8d) · Commit 6d91fd2 · 26L · 147.84M · Wiki=106.64 · Slim=41.16 · LAMBADA=11.72%/691.1 · 35.3k tok/s · lm_eval(0-shot,bf16): IntIdx(norm)=5.87 (acc 6.22) | HS 27.13% / ARC-E 32.37% / ARC-C 21.84% / PIQA 55.98%',
                       docLabel: '打开 Exp 05 双方案报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
                       docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md'
                     },
                     {
                       id: 'gen4_v3p2',
-                      gen: 'Gen 4 · Exp 05 方案2',
-                      name: 'Iris-1C-v3 P2 (34L/8÷3C)',
+                      gen: 'Gen 4 · Exp 05 方案2 (原 Iris-1C-v3 P2)',
+                      name: 'architecture-v3-stage-3-p2-34l-8div3c',
+                      hfBranch: 'architecture-v3-stage-3-p2-34l-8div3c',
                       status: 'promoted',
                       tag: '🏆 晋级冠军',
                       cardHyp: '假设：Mixer v3 + 34L深化进一步放大容量优势',
@@ -795,7 +808,7 @@
                         H('在 Mixer v3 基础上将 FFN 4C→8/3C 换取 26L→34L 深化，能进一步压缩生词与长程回想误差', 'promoted', '🏆 晋级冠军', 'WikiText 达 105.16（领先 RWKV-7 -9.90），β 自发学会 rare/stop=2.18×，深层 S_erank 飙至 9.61'),
                         H('同头内均匀铺开 1..512 时间尺度 + 纯 Sigmoid 衰减是否无瓶颈', 'eliminated', '❌ 证伪（暴露 B11–B15）', 'Suite A–D 揭露单头 220× 槽能量悬崖（oct7 占 85.3%）、长程槽梯度压扁 70×、浅层 FFN 过剩')
                       ],
-                      numbers: 'Commit 6d91fd2 · 34L · 148.66M · Wiki=105.16 · Slim=40.75 · LAMBADA=12.81%/618.8 · 29.9k tok/s · lm_eval(0-shot,bf16): IntIdx(norm)=5.84 (acc 5.86) | HS 27.03% / ARC-E 31.99% / ARC-C 21.16% / PIQA 56.37%',
+                      numbers: 'HF归档: architecture-v3-stage-3-p2-34l-8div3c (原 Iris-1C-v3 P2 · hf_commit ce12cecdda · sha256 12891a118778) · Commit 6d91fd2 · 34L · 148.66M · Wiki=105.16 · Slim=40.75 · LAMBADA=12.81%/618.8 · 29.9k tok/s · lm_eval(0-shot,bf16): IntIdx(norm)=5.84 (acc 5.86) | HS 27.03% / ARC-E 31.99% / ARC-C 21.16% / PIQA 56.37%',
                       docLabel: '打开 Exp 05 完整报告 (docs/exp-05-iris-1c-v3-dual-plan.md)',
                       docUrl: DOC_BASE + 'exp-05-iris-1c-v3-dual-plan.md',
                       children: [
@@ -913,8 +926,9 @@
                         },
                         {
                           id: 'gen5_v4p1',
-                          gen: 'Gen 5 · Exp 08 方案1',
-                          name: 'Iris-1C-v4 P1 (26L 渐变)',
+                          gen: 'Gen 5 · Exp 08 方案1 (原 Iris-1C-v4 P1)',
+                          name: 'architecture-v4-stage-3-p1-26l-taper',
+                          hfBranch: 'architecture-v4-stage-3-p1-26l-taper',
                           status: 'promoted',
                           tag: '🥈 并行晋级',
                           cardHyp: '假设：v4三件套在26L高速架构上也能破百',
@@ -923,14 +937,15 @@
                           hypotheses: [
                             H('头分层 1..2048 + 融合纯对角槽擦除 + 等参渐变 FFN 在 26L/4C 上可同步打穿 100 PPL 并大幅提速', 'promoted', '🥈 并行晋级', '72.0 min (+64.2%) 跑出 99.13 / Slim 38.49，8-Key 寻针 (84%/81%/22%) 与真实覆写 (87.30%) 反杀 34L 与 RWKV-7')
                           ],
-                          numbers: 'Commit b44a167 · 26L [1408..2688] · 147.91M · mb=44 · 58.0k tok/s · Slim=38.49 · LAMBADA=12.79%/572.6 · lm_eval(0-shot,bf16): IntIdx(norm)=6.34 (acc 5.98) | HS 26.81% / ARC-E 32.66% / ARC-C 21.84% / PIQA 56.80%',
+                          numbers: 'HF归档: architecture-v4-stage-3-p1-26l-taper (原 Iris-1C-v4 P1 · hf_commit bb1742e538 · sha256 c1fe1da99315) · Commit b44a167 · 26L [1408..2688] · 147.91M · mb=44 · 58.0k tok/s · Slim=38.49 · LAMBADA=12.79%/572.6 · lm_eval(0-shot,bf16): IntIdx(norm)=6.34 (acc 5.98) | HS 26.81% / ARC-E 32.66% / ARC-C 21.84% / PIQA 56.80%',
                           docLabel: '打开 Exp 08 破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
                           docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md'
                         },
                         {
                           id: 'gen5_v4p2',
-                          gen: 'Gen 5 · Exp 08 方案2',
-                          name: 'Iris-1C-v4 P2 (34L 渐变)',
+                          gen: 'Gen 5 · Exp 08 方案2 (原 Iris-1C-v4 P2)',
+                          name: 'architecture-v4-stage-3-p2-34l-taper',
+                          hfBranch: 'architecture-v4-stage-3-p2-34l-taper',
                           status: 'promoted',
                           tag: '🏆 晋级冠军',
                           cardHyp: '假设：v4三件套在34L深化上全面击穿百点',
@@ -940,7 +955,7 @@
                             H('按头窄带 1..2048 (V1) + 融合纯对角槽擦除 (S2_4) + 等参渐变 FFN & vg64/og96 (B2) 协同落地 0.25B，可闭环 B11/B12/B15', 'promoted', '🏆 晋级冠军', '81.1 min (+72.1%, 68.55G) 跑出 97.89 / Slim 38.17，甩开 RWKV-7 -17.17 PPL，全部常规桶全胜'),
                             H('v4 破百后是否已无深层结构瓶颈', 'eliminated', '❌ 证伪（五层深挖）', '五层法医深挖揪出相干直流杂波 1.9–3.1×、out_gate 盲视 (corr≈0)、冲突旧值 3.1× 与 K=4 卷积撕裂')
                           ],
-                          numbers: 'Commit b44a167 · 34L [896..1792] · 148.76M · mb=40 · 51.4k tok/s · Slim=38.17 · LAMBADA=13.35%/511.1 · lm_eval(0-shot,bf16): IntIdx(norm)=6.66 (acc 6.07) | HS 26.82% / ARC-E 32.07% / ARC-C 21.76% / PIQA 57.51%',
+                          numbers: 'HF归档: architecture-v4-stage-3-p2-34l-taper (原 Iris-1C-v4 P2 · hf_commit 5597953a7f · sha256 148496751c21) · Commit b44a167 · 34L [896..1792] · 148.76M · mb=40 · 51.4k tok/s · Slim=38.17 · LAMBADA=13.35%/511.1 · lm_eval(0-shot,bf16): IntIdx(norm)=6.66 (acc 6.07) | HS 26.82% / ARC-E 32.07% / ARC-C 21.76% / PIQA 57.51%',
                           docLabel: '打开 Exp 08 完整破百报告 (docs/exp-08-iris-1c-v4-025b-breakthrough.md)',
                           docUrl: DOC_BASE + 'exp-08-iris-1c-v4-025b-breakthrough.md',
                           children: [
@@ -1287,8 +1302,9 @@
                                           children: [
                                             {
                                               id: 'gen6_v5a_025b',
-                                              gen: 'Gen 6 · Exp 09 冠军',
-                                              name: 'Iris-1C-v5 (Plan A · S2_12)',
+                                              gen: 'Gen 6 · Exp 09 冠军 (原 Iris-1C-v5 Plan A)',
+                                              name: 'architecture-v5-stage-3-plana-s212-34l',
+                                              hfBranch: 'architecture-v5-stage-3-plana-s212-34l',
                                               status: 'promoted',
                                               tag: '🏆 Gen 6 冠军',
                                               cardHyp: '假设：S2_12 五件套放至34L/0.25B全面刷新三榜',
@@ -1298,7 +1314,7 @@
                                                 H('将 S2_12 纯原生五件套（分频卷积 + 状态感知门 + H0–3 1槽直流扫描 + H4–7 ReLU稀疏擦写联动 + r/w槽偏置）以 18 核 0 溢出 SM80 Triton 融合落地 34L/0.25B，验证其能否全面超越 v4-P2 与 Plan B', 'promoted', '👑 正式定稿 Iris-1C-v5', '三榜决战完胜定稿：WikiText-2 96.39 (-1.50 vs v4-P2, -18.67 vs RWKV-7)、Slim Full Val 37.81 (-0.35)、OpenAI LAMBADA 14.46% (+1.11% vs v4-P2 z=+3.49, +1.01% vs Plan B z=+3.29, +4.02% vs RWKV-7 z=+9.95)、8-Key 寻针 84%/62%/41% (3.4× vs v4-P2)、真实覆写 87.24% 反超 RWKV-7，Wiki 全部 8 个互斥桶零退步全胜！'),
                                                 H('v5 是否还存在深层残余瓶颈（LAMBADA 尾部与深层稀疏度体检）', 'eliminated', '🔬 暴露 B20/B21（指路 v6）', '配对检验显示 Plan A 在 LAMBADA 赢下 51.5% 篇数与中位数 +0.0359，但极少数错题过度自信（wrong_nll 6.987→7.074）致均值 PPL 513.7 略平于 v4-P2 511.1 (B20)；且深层 L20/L25 H4–7 擦除激活偏低 0.1%/0.8% (B21)')
                                               ],
-                                              numbers: 'Commit a571f8f · 34L · 149.17M · mb=32 (58.7G, 40.8k) · Wiki=96.39 · Slim=37.81 · LAMBADA=14.46%/513.7 · OW=87.24% · Needle 84/62/41% · lm_eval(0-shot,bf16): IntIdx(norm)=6.18 (acc 6.05) | HS 27.08% / ARC-E 32.62% / ARC-C 22.44% / PIQA 56.20%',
+                                              numbers: 'HF归档: architecture-v5-stage-3-plana-s212-34l (原 Iris-1C-v5 Plan A · hf_commit 8d489f85ab · sha256 40de574aae24) · Commit a571f8f · 34L · 149.17M · mb=32 (58.7G, 40.8k) · Wiki=96.39 · Slim=37.81 · LAMBADA=14.46%/513.7 · OW=87.24% · Needle 84/62/41% · lm_eval(0-shot,bf16): IntIdx(norm)=6.18 (acc 6.05) | HS 27.08% / ARC-E 32.62% / ARC-C 22.44% / PIQA 56.20%',
                                               docLabel: '打开 Exp 09 完整决战报告 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC,
                                               children: [
@@ -1737,8 +1753,9 @@
                                                                                   children: [
                                                                                     {
                                                                                       id: 'gen7_v6_965_025b',
-                                                                                      gen: 'Gen 7 · Exp 10 官方总冠军',
-                                                                                      name: 'Iris-1C-v6 (v6-init965)',
+                                                                                      gen: 'Gen 7 · Exp 10 官方总冠军 (原 Iris-1C-v6 Plan A)',
+                                                                                      name: 'architecture-v6-stage-3-plana-init965-34l',
+                                                                                      hfBranch: 'architecture-v6-stage-3-plana-init965-34l',
                                                                                       status: 'promoted',
                                                                                       tag: '👑 官方冠军 v6',
                                                                                       cardHyp: '假设：34L S3_9+x=0.965破v5',
@@ -1747,16 +1764,509 @@
                                                                                       hypotheses: [
                                                                                         H('将 Gen 7 完整三件套（taper=0.60 + 5 标量解耦残差流 + 零参 S3b，严格 1x LR）配合 34L 不动点初值 residual_x_init=0.965 投入 0.25B/34L 全量训练，验证能否全面超越 v5 Plan A 与保守初值对照', 'promoted', '👑 官方总冠军 (6/8 轴完胜)', '8 大评估轴正面赢下 6 项：WikiText-2 92.19 (-4.20 vs v5-A, -22.87 vs RWKV-7, 61/62 胜 v5-A, 45/62 胜 init100)、Slim Full Val 36.35 (-1.47, 1,839/2,000 胜 v5-A)、OpenSLM IntIdx(norm)=6.92 全 12 模型历史第一 (+0.98 vs RWKV-7, +31.8% vs Gen 1, PIQA 57.78% #1)、真实覆写 87.77% (+4.681) #1、合成覆写 96.9% (+3.252) #1、4K 外推 4.1557 (d513=2.9918 < 3.00, d2049=3.9926 < 4.00) #1、Wiki 8 桶 6/8 胜 (Top-1 32.311%)、LAMBADA 14.22% (733) / 512.52 (PPL 优于 v5-A 513.68, z=+9.53 vs RWKV-7)；全程仅 72.0m / 57.9k tok/s (+41.9%) / 46.41 GiB (-12.30 GiB)！'),
                                                                                         H('34L 完训 5 标量稳态物理规律：x_init=0.965 与 x_init=1.0 是否收敛至同一平衡点', 'promoted', '🔬 稳态吸引子证实', '两者 954 步后收敛到几乎完全重合的 34L 稳态（res_xm≈0.9735, res_xf≈0.9435, h_out_rms∈[0.805,1.261], U 型 res_out 中核压至 0.309 而 res_hist 1.20–1.35 / res_ffn 1.40–1.43）；v6-init965 胜在从 Step 1 即身处稳态走廊，不浪费早期高 LR 预算对抗范数膨胀！'),
-                                                                                        H('完训 MRI 诚实审计：是否存在面向下一阶段 LR 调优与 v7 的残余观察（B25）', 'eliminated', '🔬 暴露 B25（指路 v7/LR）', '极远距 8-Key Needle d~2020 回落至 18.8%（L30 er_act_h47=11.9% 偏激进）且 steps 10–20 有短暂梯度尖峰（9.89–10.19, 源于 0.965^68 初始阻尼）；同时 IntIdx(acc)=5.24 与 IntIdx(norm)=6.92 存在长度归一化分歧，且 v6 全程刻意锁死严格 1x LR，优化器/调度器红利待独立释放')
+                                                                                        H('完训 MRI 诚实审计：是否存在面向下一阶段 LR 调优与 v7 的残余观察（B25）', 'eliminated', '🔬 暴露 B25（指路 v7/LR）', '极远距 8-Key Needle d~2020 回落至 18.8%（L30 er_act_h47=11.9% 偏激进），第 19 步原始梯度峰值 17.808，裁剪阈值 5.0；同时 IntIdx(acc)=5.24 与 IntIdx(norm)=6.92 存在长度归一化分歧，且 v6 全程刻意锁死严格 1x LR，优化器/调度器红利待独立释放')
                                                                                       ],
-                                                                                      numbers: 'Commit 6e26fe5 + cfb8590 · 8818 · 34L taper=0.6 [512..2176] · 149.17M (+170 scalars) · x_init=0.965 · S3b · strict 1x LR · 72.0m / 57.9k tok/s / 46.41 GiB · Last20=3.6895 · Wiki=92.19 · Slim=36.35 · LAMBADA=14.22%(733)/512.52 · OW=87.77%(+4.681) · SynthOW=96.9% · 4K=4.1557 · lm_eval(0-shot,bf16): IntIdx(norm)=6.92 (#1, acc 5.24) | HS 26.77% / ARC-E 32.49% / ARC-C 21.76% / PIQA 57.78% (#1)',
+                                                                                      numbers: 'HF归档: architecture-v6-stage-3-plana-init965-34l (原 Iris-1C-v6 Plan A · hf_commit 87f741ef10 · sha256 1aa3d593d3f6) · Commit 6e26fe5 + cfb8590 · 8818 · 34L taper=0.6 [512..2176] · 149.17M (+170 scalars) · x_init=0.965 · S3b · strict 1x LR · 72.0m / 57.9k tok/s / 46.41 GiB · Last20=3.6895 · Wiki=92.19 · Slim=36.35 · LAMBADA=14.22%(733)/512.52 · OW=87.77%(+4.681) · SynthOW=96.9% · 4K=4.1557 · lm_eval(0-shot,bf16): IntIdx(norm)=6.92 (#1, acc 5.24) | HS 26.77% / ARC-E 32.49% / ARC-C 21.76% / PIQA 57.78% (#1)',
                                                                                       docLabel: '打开 Exp 10 完整决战报告 (docs/exp-10-iris-1c-v6-025b.md)',
-                                                                                      docUrl: GEN7_DOC
+                                                                                      docUrl: GEN7_DOC,
+                                                                                      children: [
+                                                                                        {
+                                                                                          id: 'gen8_v6_5layer_mri',
+                                                                                          gen: 'Gen 8 · 五层跨尺度诊断',
+                                                                                          name: 'v6 五层诊断 (0.25B→1B→3B)',
+                                                                                          status: 'eng',
+                                                                                          tag: '🔬 五层诊断',
+                                                                                          cardHyp: '跨3尺度+RWKV1B深挖v6深层缺陷',
+                                                                                          cardEff: '锁定B26–B30五大跨尺度瓶颈!',
+                                                                                          metric: '0.25B→1B→3B 五层法医: synth_ow -10.9% · out_proj<2% · e_hit误关门-40%',
+                                                                                          hypotheses: [
+                                                                                            H('B26（Muon 正交尺度不变性与无门控 out_proj 坍缩）：v6 34L 在 0.25B→1B→3B 跨尺度放大下，无门控直通内容支路 out_proj 是否保持有效能量贡献', 'partial', '🔬 瓶颈定位', 'res_out_scale 从 0.416(0.25B)→0.145(1B)→0.107(3B, L04-12跌至0.0134-0.0473)，8.91M(6.0%) out_proj 在 28/34 层能量占比 <2%，且零重训全删 out_proj 反让 synth_ow_margin 涨 +1.05(1B)/+0.36(3B)'),
+                                                                                            H('B27（H4-7 深层擦除灭绝与 S3b 键盲错位）：S3b 仅看当前内容 u_t 驱动擦除与写强，在跨尺度放大后深层 H4-7 擦除与寻址键是否匹配', 'partial', '🔬 瓶颈定位', 'Stale/Sig 从 2.18×(0.25B)→3.36×(1B)→5.00×(3B)，L10–L33 H4-7 擦除跌至 0.0–2.16% 而 L00 饱和 91.7%；S3b 只看 u_t 盲于 t-1 寻址键，致 beta_SR(停用词键+罕见值 0.372) > beta_RR(0.260) 高 43%，且 beta_old/beta_new=2.39×'),
+                                                                                            H('B28（H0-3 短头 1 槽 DC 符号反转与归一化劫持）：H0-3 短头 1 槽直流旁路在共享 SoftRMSNorm 下是否稳定执行相干背景对消', 'partial', '🔬 瓶颈定位', 'gamma=tanh(...) 反转至 -0.45~-0.991 变为叠加 4×–9× 无寻址 1 槽 EMA，劫持共享 SoftRMSNorm 分母致 S_er_h03 坍缩至 1.4–3.1/64；零重训将 DC 减半（dc_scale_05）即让 3B synth_ow 从 87.50% 飙升至 98.44% (+10.94%)'),
+                                                                                            H('B29（H4-7 K=2 桥接失明与深层 v_first 单词僵化）：H4-7 锐利 K=2 卷积与深层 L00 v_first 锚点是否足以支撑跨停用词多词桥接与高层语义写入', 'partial', '🔬 瓶颈定位', 'H4-7 仅 K=2（写键 95% 看 t-1，读键看 t），跨单停用词桥接（如"Carol is Alice"）失明，双词共享前缀消歧从 85.9%(0.25B)跌至 48.4%(1B)/65.6%(3B)；且 L29–L33 gv_h47=0.78–0.86 导致 80%+ 深层写入值死绑 L00 单 token ctx_0'),
+                                                                                            H('B30（state_energy_proj 序列长度漂移误关门与词表范数爆炸）：原始命中能量 e_hit 驱动 out_gate 与 wd=0 绑定词表在跨尺度及短上下文下是否稳健', 'partial', '🔬 瓶颈定位', 'e_hit 随位置 t=32..96→512..1024 漂移 2.5×–5.0×，在短/中上下文（LAMBADA/MCQA）将 H4-7 out_gate 误关小 -40%（零重训屏蔽 og_no_energy 让 LAMBADA 涨 +5.20% @1B / +5.73% @3B）；绑定词表 we 因 wd=0 范数膨胀 391→789→1193（sv1=687.4, svd_util=0.224）')
+                                                                                          ],
+                                                                                          numbers: '3尺度实测(0.25B/1B/3B) + RWKV-7 1B 272,031 tok配对 · parity<2.9e-5 · L4反事实27组手术 · L5 SVD/梯度/优化器审计',
+                                                                                          docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                          docUrl: GEN8_DOC,
+                                                                                          children: [
+                                                                                            {
+                                                                                              id: 'gen8_s1_v70_base',
+                                                                                              gen: 'Gen 8 · Stage 1 基线',
+                                                                                              name: 'V7_0 (v6 S3_9 统一基线)',
+                                                                                              status: 'promoted',
+                                                                                              tag: '⚓ 基线对齐',
+                                                                                              cardHyp: '基线：v6 12L S3_9 统一前向对照',
+                                                                                              cardEff: 'Wiki 426.50 · Slim 125.30',
+                                                                                              metric: '12L / 57.7M: Wiki 426.50 · Slim 125.30 · LAM 40,067 · 69.26M',
+                                                                                              hypotheses: [
+                                                                                                H('建立 Gen 8 12L / 57.7M tok 严格 1x LR (2e-3) / seed 2027 的 Iris-1C-v6 (S3_9) 统一前向对照基线（FP32 parity 0.000e+00），对齐官方 S3_9=428.23 基准', 'promoted', '⚓ 基线对齐', 'Wiki=426.50（对齐官方 S3_9=428.23）、Slim=125.30 (d9=3.034)、LAMBADA=40,067 (lam_pn=11.666)、ind_rare=5.431、ind_exact=3.726、OW=79.01% (margin 3.417)、synth_ow=64.06%、sp2tok=60.94% (margin 0.643)、ctx4k=5.6495、needle=12.5/25.0%、er_act_h47 L0/deep=5.8%/3.3%')
+                                                                                              ],
+                                                                                              numbers: 'V7_0_v6_base · 12L · 220步/57.7M tok · B=256/mb=16/seq=1024 · seed=2027 · 1x LR=2e-3 · FP32 parity=0.000e+00 · 69.26M · 52,137 tok/s · Wiki=426.50 · Slim=125.30 (d9=3.034) · LAM=40,067 (pn=11.666) · ind_rare=5.431 · ind_exact=3.726 · OW=79.01%(3.417) · synth_ow=64.06% · sp2tok=60.94%(0.643) · ctx4k=5.6495 · needle=12.5/25.0% · er_act_h47 L0/deep=5.8%/3.3%',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC
+                                                                                            },
+                                                                                            {
+                                                                                              id: 'gen8_s1_v71_h71',
+                                                                                              gen: 'Gen 8 · Stage 1 头号冠',
+                                                                                              name: 'V7_1 (H7-1 协同内容门+对称Norm)',
+                                                                                              status: 'promoted',
+                                                                                              tag: '🏆 Stage 1 头号冠',
+                                                                                              cardHyp: 'B26：对称SoftRMSNorm+og协同门',
+                                                                                              cardEff: 'Wiki 416.09(-10.41)·LAM-14%',
+                                                                                              metric: '12L / 57.7M: Wiki 416.09 (-10.41) · Slim 123.11 (-2.19) · LAM 34,470 (-14.0%)',
+                                                                                              hypotheses: [
+                                                                                                H('针对 B26：为 out_proj 引入对称 SoftRMSNorm(SiLU(ctx_h)) 与 og_mid 状态协同内容门控，解救 8.91M (6.0%) out_proj 跨尺度能量坍缩', 'promoted', '🏆 证实（Stage 1 头号冠）', '单因子狂降 -10.41 PPL 至 416.09、Slim 123.11 (-2.19, d9=2.994 -0.040)、LAMBADA 暴降 -14.0% 至 34,470 (lam_pn=11.456)、ind_rare 5.367 (-0.064)、ind_exact 3.677 (-0.049)、OW 79.33% (+0.32%, margin 3.463)、synth_ow=64.06%、sp2tok_margin=0.807 (+0.164)、ctx4k=5.6167 (-0.033)、needle=12.5/12.5%'),
+                                                                                                H('参数量约束与机制拆解：V7_1 新增 +0.59M 超过 +0.30M 预算，其收益究竟来自无参对称 SoftRMSNorm 还是通道门控，需在 Stage 2 严格等参与 LOO 核证', 'promoted', '🏆 Stage 2 等参/LOO 全部核证', 'S2_2 (69.06M, -0.20M 少参反超至 409.68) 排除参数混杂，S2_3 (444.26 +17.76) 反证协同门核心地位，S2_4 轻量头门 (96→8, +0.01M) 达 414.90 以 1/64 参数反杀通道门并最终催生 34L 冠军 Plan A (S2_8)！')
+                                                                                              ],
+                                                                                              numbers: 'V7_1_H7_1_coord_content_gate · 12L · 69.85M (+0.59M) · 46,201 tok/s · FP32 parity=0.000e+00 · Wiki=416.09 (-10.41) · Slim=123.11 (-2.19, d9=2.994 -0.040) · LAM=34,470 (-14.0%, pn=11.456) · ind_rare=5.367 (-0.064) · ind_exact=3.677 (-0.049) · OW=79.33% (+0.32%, 3.463) · synth_ow=64.06% · sp2tok_margin=0.807 (+0.164) · ctx4k=5.6167 (-0.033) · needle=12.5/12.5%',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC,
+                                                                                              children: [
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s21_combo',
+                                                                                                  gen: 'Gen 8 · Stage 2 组合',
+                                                                                                  name: 'S2_1 (V7_1+V7_2 全量正交组合)',
+                                                                                                  status: 'promoted',
+                                                                                                  tag: '🏆 破410核弹',
+                                                                                                  cardHyp: '假设：B26读出协同+B27写擦叠加',
+                                                                                                  cardEff: 'Wiki 409.97(-16.53)·LAM-20%',
+                                                                                                  metric: '12L / 57.7M: Wiki 409.97 (-16.53) · Slim 121.42 (-3.88) · LAM 31,907 (-20.4%)',
+                                                                                                  hypotheses: [
+                                                                                                    H('将 Stage 1 两位冠亚军（V7_1 读出协同内容门 -10.41 与 V7_2 键值双感知软擦写 -10.39）全量正交组合，验证 B26 读出协同与 B27 写擦动力是否正交叠加', 'promoted', '🏆 破410核弹（近100%线性叠加）', '57.7M 预算即砸穿 410 PPL 大关：Wiki=409.97 (-16.53 vs v6 426.50)、Slim=121.42 (-3.88, d9=2.9233 -0.1107)、LAMBADA=31,907 (-20.4%, pn=11.255)、ind_rare=5.265 (-0.166)、ind_exact=3.627 (-0.099)、OW=79.28% (3.470)、synth_ow=60.94%、sp2tok=64.06% (+3.12%, margin 0.810)、ctx4k=5.6214、needle=18.8/18.8%、er_act_h47 L0=0.0%/deep=7.82%')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_1_v71_v72_combo · 12L / 57.7M tok · 69.94M · 34,037 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=409.97 (-16.53 vs v6 426.50) · Slim=121.42 (-3.88, d9=2.9233 -0.1107) · LAM=31,907 (-20.4%, pn=11.255) · ind_rare=5.265 (-0.166) · ind_exact=3.627 (-0.099) · OW=79.28% (3.470) · synth_ow=60.94% · sp2tok=64.06% (+3.12%, margin 0.810) · ctx4k=5.6214 · needle=18.8/18.8% · er_act_h47 L0=0.0%/deep=7.82%',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC,
+                                                                                                  children: [
+                                                                                                    {
+                                                                                                      id: 'gen8_v7_planB',
+                                                                                                      gen: 'Gen 8 · Exp 12 精英亚军 (原 Iris-1C-v7 Plan B · S2_1)',
+                                                                                                      name: 'architecture-v7-stage-3-planb-s21-34l',
+                                                                                                      hfBranch: 'architecture-v7-stage-3-planb-s21-34l',
+                                                                                                      status: 'eliminated',
+                                                                                                      tag: '🥈 精英亚军',
+                                                                                                      cardHyp: '假设：34L 通道门S2_1容量更大能反超',
+                                                                                                      cardEff: '90.82·LAM479/14.17%·针领先',
+                                                                                                      metric: '0.25B: Wiki 90.82 (-1.37) · Slim 35.75 (-0.59) · LAM 14.17%/479.19 · IntIdx 6.32 / 5.63',
+                                                                                                      hypotheses: [
+                                                                                                        H('将 Stage 2 全量通道门组合 S2_1（对称 SoftRMSNorm + 96→512 通道级内容门 + 键值双感知 Softplus4 软擦写 + L0 零擦，+1.96M 至 151.13M）投入 34L/0.25B 严格 1x LR 对决，检验高维通道门在大深度下能否反超 96→8 头级门 Plan A', 'eliminated', '🥈 0.25B 亚军（仍大胜 v6，长距寻针领先）', '相对 Iris-1C-v6 仍全面领先：WikiText-2 90.82 (-1.37, 51/62 篇胜 v6, 8/8 不交桶全胜)、Slim Full Val 35.75 (-0.59, 1,466/2,000 窗胜 v6)、LAMBADA 479.19 PPL (-33.33 vs v6-965) / 14.17% (730)、4K 4.1188，且在 8-Key Needle 长距寻针 d~260..2020 以 65.6%/65.6%/50.0%/34.4% 领先 Plan A；但在 7/8 核心轴上败给少 6.5× 增参的 Plan A（Wiki +0.69 输 39/62 篇、Slim +0.22 输 1,208/2,000 窗、LAMBADA PPL +16.87、OpenSLM strict BF16 IntIdx 6.32 vs 7.11、合成覆写 89.1% vs 98.4%），MRI 证实 96→512 梯度发散仅学出 1.45× 门衰减 (0.525→0.363→0.538) 拖累 res_out 至 0.501，正式定档精英亚军！')
+                                                                                                      ],
+                                                                                                      numbers: 'HF归档: architecture-v7-stage-3-planb-s21-34l (hf_commit 4b9b4d333b · sha256 36700977fbff · 605,115,709 B · 无training_state) · branch feat/iris-1c-v7 · 8819 · 34L taper=0.6 · 151.13M (+1.96M) · mb=16 / 25.12 GiB (同机共存 11,915s; 独立基准 40.51k tok/s -2.43%) · strict 1x LR · Last20=3.6736 · EMA(0.65)=3.5797 · Wiki=90.82 (-1.37) · Slim=35.75 (-0.59, D9=4.5214) · LAMBADA=14.17%(730)/479.19 · OW=87.37%(+4.7135) · SynthOW=89.1%(+2.296) · 4K=4.1188 · Needle d~260..2020=65.6/65.6/50.0/34.4% · lm_eval(0-shot,strict bf16): IntIdx(norm)=6.32 (acc 5.63) | HS 27.13% / ARC-E 31.90% / ARC-C 22.53% / PIQA 56.58%',
+                                                                                                      docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                      docUrl: GEN8_DOC
+                                                                                                    }
+                                                                                                  ]
+                                                                                                },
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s22_isoparam',
+                                                                                                  gen: 'Gen 8 · Stage 2 等参',
+                                                                                                  name: 'S2_2 (V7_1+V7_2 严格等参对照)',
+                                                                                                  status: 'promoted',
+                                                                                                  tag: '🏆 严等参铁证',
+                                                                                                  cardHyp: '等参：d_ff=1296(69.06M)排参干扰',
+                                                                                                  cardEff: 'Wiki 409.68(-16.82)·少0.20M!',
+                                                                                                  metric: '12L / 57.7M: Wiki 409.68 (-16.82) · Slim 121.24 (-4.06) · 69.06M (-0.20M)',
+                                                                                                  hypotheses: [
+                                                                                                    H('将 V7_1 + V7_2 组合的 FFN 维度收紧至 d_ff=1296（总参 69.06M，比 v6 基线 69.26M 还少 0.20M），强制严格等参验证以排除 +0.68M 参数量干扰', 'promoted', '🏆 严等参铁证（反超全参 S2_1）', '比 v6 基线还少 0.20M 参数却狂降 -16.82 PPL 至 409.68（甚至优于全参 S2_1 的 409.97）、Slim 121.24 (-4.06, d9=2.938 -0.096)、LAMBADA 35,682 (-10.9%, acc=0.3%)、ind_rare 5.275 (-0.156)、ind_exact 3.625 (-0.101)、OW 79.17% (margin 3.490)、synth_ow=51.56%、sp2tok_margin=0.995、ctx4k=5.6012 (-0.0483)、needle=12.5/12.5%、er_act L0=0.0%/deep=8.1%，彻底排除参数增量混杂！')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_2_v71_v72_isoparam · 12L / 57.7M tok · d_ff=1296 · 69.06M (-0.20M vs v6) · 34,459 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=409.68 (-16.82 vs v6 426.50) · Slim=121.24 (-4.06, d9=2.938 -0.096) · LAM=35,682 (-10.9%, acc=0.3%) · ind_rare=5.275 (-0.156) · ind_exact=3.625 (-0.101) · OW=79.17% (3.490) · synth_ow=51.56% · sp2tok_margin=0.995 · ctx4k=5.6012 (-0.0483) · needle=12.5/12.5% · er_act L0=0.0%/deep=8.1%',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC
+                                                                                                },
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s23_norm_only',
+                                                                                                  gen: 'Gen 8 · Stage 2 LOO',
+                                                                                                  name: 'S2_3 (V7_1 LOO: 仅对称Norm)',
+                                                                                                  status: 'eliminated',
+                                                                                                  tag: '❌ 证伪无门Norm',
+                                                                                                  cardHyp: 'LOO：仅保留对称SoftRMSNorm',
+                                                                                                  cardEff: '444.26(+17.76)·反证门控核心!',
+                                                                                                  metric: '12L / 57.7M: Wiki 444.26 (+17.76) · Slim 130.28 (+4.98) · LAM 44,327 (+10.6%)',
+                                                                                                  hypotheses: [
+                                                                                                    H('剥离 og_mid 内容门控，仅保留对称 SoftRMSNorm(SiLU(ctx_h)) (69.26M，零增参)，精确拆解 V7_1 -10.41 PPL 中无参对称 Norm 的独立贡献', 'eliminated', '❌ 证伪无门 Norm（反证门控核心）', '仅做 SoftRMSNorm 而不加状态协同门控会致内容幅值恒定满幅轰炸残差流、反淹没记忆回想：Wiki 暴退 +17.76 至 444.26、Slim 130.28 (+4.98, d9=3.130 +0.096)、LAMBADA 44,327 (+10.6%)、ind_rare=5.578、OW=78.56%、ctx4k=5.7022、needle=6.2/12.5%，反证状态协同门控是 B26 不可或缺的核心！')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_3_v71_norm_only · 12L / 57.7M tok · 69.26M · 61,091 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=444.26 (+17.76) · Slim=130.28 (+4.98, d9=3.130 +0.096) · LAM=44,327 (+10.6%) · ind_rare=5.578 · OW=78.56% · ctx4k=5.7022 · needle=6.2/12.5%',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC
+                                                                                                },
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s24_headgate',
+                                                                                                  gen: 'Gen 8 · Stage 2 轻量',
+                                                                                                  name: 'S2_4 (V7_1轻量: 对称Norm+头门)',
+                                                                                                  status: 'promoted',
+                                                                                                  tag: '🏆 60×轻量完胜',
+                                                                                                  cardHyp: '假设：96→8头级门零参替代通道门',
+                                                                                                  cardEff: '414.90(-11.60)·1/64参反杀!',
+                                                                                                  metric: '12L / 57.7M: Wiki 414.90 (-11.60) · Slim 122.30 (-3.00) · LAM acc 0.5% (#1)',
+                                                                                                  hypotheses: [
+                                                                                                    H('将 V7_1 的通道级内容门轻量化为对称 SoftRMSNorm + 96→8 头级内容门 (69.27M, +0.01M)，验证头级门控能否以近零额外参数与零降速替代通道门', 'promoted', '🏆 60×轻量完胜（反杀通道门 V7_1）', '重大架构发现：按头协同门（96→8，仅 +9k 参数、吞吐飙至 58,034 tok/s 比基线更快）契合 Iris 短/长头天然分层对称性，以 1/64 参数正面反杀通道门 V7_1 (-1.19 PPL)：Wiki 414.90 (-11.60 vs v6)、Slim 122.30 (-3.00, d9=2.988 -0.046)、LAMBADA 35,888 (-10.4%, acc=0.5% 全场最高)、ind_rare=5.359、ind_exact=3.672、OW=79.31% (3.478)、synth_ow=62.50%、ctx4k=5.6074 (-0.042)、needle=12.5/18.8%、res_out=0.902–0.970！')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_4_v71_headgate · 12L / 57.7M tok · 69.27M (+0.01M) · 58,034 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=414.90 (-11.60 vs v6; -1.19 vs V7_1) · Slim=122.30 (-3.00, d9=2.988 -0.046) · LAM=35,888 (-10.4%, acc=0.5% #1) · ind_rare=5.359 · ind_exact=3.672 · OW=79.31% (3.478) · synth_ow=62.50% · ctx4k=5.6074 (-0.042) · needle=12.5/18.8% · res_out=0.902–0.970',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC
+                                                                                                },
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s27_sharp_soft',
+                                                                                                  gen: 'Gen 8 · Stage 2 锐化',
+                                                                                                  name: 'S2_7 (V7_1+V7_2 移位锐化软擦)',
+                                                                                                  status: 'eliminated',
+                                                                                                  tag: '❌ 逊于Softplus4',
+                                                                                                  cardHyp: '假设：0.125*sp(8*(el-0.25))压漏11×',
+                                                                                                  cardEff: '410.91(-15.59)·三榜逊S2_1/S2_8',
+                                                                                                  metric: '12L / 57.7M: Wiki 410.91 (-15.59) · Slim 121.81 · LAM 36,363',
+                                                                                                  hypotheses: [
+                                                                                                    H('在 V7_1 + V7_2 组合中用移位锐化软擦除 0.125*softplus(8*(el-0.25)) 替代 0.25*softplus(4*el)，将零点基底泄漏压低 11×，修补 synth_ow 与 needle', 'eliminated', '❌ 淘汰（三榜逊于原版 Softplus4）', 'Wiki=410.91 (-15.59)、Slim=121.81 (d9=2.948)、LAMBADA=36,363、OW=78.94%、synth_ow=60.94% (margin 0.471)、needle=12.5/18.8%、er_act_deep=5.0%；相比 S2_1 (409.97) 与 S2_8 (407.47) 在 Wiki/Slim/LAMBADA 均落败，确认保留原版 0.25*softplus(4*el)')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_7_v71_v72_sharp_softerase · 12L / 57.7M tok · 69.94M · 42,103 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=410.91 (-15.59) · Slim=121.81 (d9=2.948) · LAM=36,363 · OW=78.94% · synth_ow=60.94% (0.471) · needle=12.5/18.8% · er_act_deep=5.0%',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC
+                                                                                                },
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s28_headgate_v72',
+                                                                                                  gen: 'Gen 8 · Stage 2 总冠军 (Plan A)',
+                                                                                                  name: 'S2_8 (轻量头门S2_4 + 全量V7_2)',
+                                                                                                  status: 'promoted',
+                                                                                                  tag: '👑 Stage 2 总冠军',
+                                                                                                  cardHyp: '假设：S2_4+V7_2(+0.10M)全功能叠加',
+                                                                                                  cardEff: '407.47(-19.03!)·横扫全场纪录',
+                                                                                                  metric: '12L / 57.7M: Wiki 407.47 (-19.03!) · Slim 120.43 (-4.87!) · LAM 34,426 (-14.1%)',
+                                                                                                  hypotheses: [
+                                                                                                    H('将轻量头门 S2_4 与全量 V7_2 键值双感知软擦写组合（总增参仅 +0.10M 至 69.36M），验证近零增参全功能组合能否追平甚至反超 S2_1', 'promoted', '👑 Stage 2 总冠军（拟定 Plan A）', '全场绝对第一（34L 仅 +0.28M = 149.45M）：Wiki=407.47 (-19.03 vs v6 426.50!! 较 S2_1 再赢 -2.50 PPL)、Slim=120.43 (-4.87!, d9=2.9158 -0.1182!)、LAMBADA=34,426 (-14.1%, acc=0.3%, pn=11.394)、novel_all=7.2424、ind_rare=5.2512 (-0.1798!)、ind_exact=3.6124 (-0.1134!)、OW=79.27% (margin 3.499 纪录!)、synth_ow=53.12%、sp2tok=60.94%、ctx4k=5.6015 (-0.0480!)、needle=6.2/18.8%、er_act L0=0.0%/deep=7.90%、res_out=0.895–0.964；已在 Stage 3 (feat/iris-1c-v7) 以 Plan A 与 S2_1 (Plan B) 并行完成 34L/0.25B 决战并夺冠！')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_8_v71_headgate_v72 · 12L / 57.7M tok · 69.36M (+0.10M; 34L=149.47M +0.30M) · 44,224 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=407.47 (-19.03 #1) · Slim=120.43 (-4.87, d9=2.9158 -0.1182) · LAM=34,426 (-14.1%, acc=0.3%, pn=11.394) · novel_all=7.2424 · ind_rare=5.2512 (-0.1798) · ind_exact=3.6124 (-0.1134) · OW=79.27% (margin 3.499 #1) · synth_ow=53.12% · sp2tok=60.94% · ctx4k=5.6015 (-0.0480) · needle=6.2/18.8% · er_act L0=0.0%/deep=7.90% · res_out=0.895–0.964',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC,
+                                                                                                  children: [
+                                                                                                    {
+                                                                                                      id: 'gen8_v7_planA',
+                                                                                                      gen: 'Gen 8 · Exp 12 官方总冠军 (原 Iris-1C-v7 Plan A · S2_8)',
+                                                                                                      name: 'architecture-v7-stage-3-plana-s28-34l',
+                                                                                                      hfBranch: 'architecture-v7-stage-3-plana-s28-34l',
+                                                                                                      status: 'promoted',
+                                                                                                      tag: '👑 官方冠军 v7',
+                                                                                                      cardHyp: '假设：34L 头门S2_4+双键软擦V7_2破v6',
+                                                                                                      cardEff: '90.14·Slim35.54·Int7.11!',
+                                                                                                      metric: '0.25B: Wiki 90.14 (-2.05) · Slim 35.54 (-0.81) · LAM 462.32 (#1) · IntIdx 7.11 / 6.44 (#1)',
+                                                                                                      hypotheses: [
+                                                                                                        H('将 Gen 8 Stage 2 总冠军 S2_8（对称 SoftRMSNorm + 96→8 头级状态协同内容门 + 键值双感知 Softplus4 软擦写 + L0 零擦，仅 +0.30M 参数、4 核 0B spills）投入 34L/0.25B 严格 1x LR 全量决战，验证能否正面击败 Iris-1C-v6 与通道门 Plan B', 'promoted', '👑 官方总冠军 (7/8 轴完胜)', '横扫 7/8 核心轴：WikiText-2 90.14 (-2.05 vs v6 92.19, -24.92/-21.66% vs RWKV-7, 48/62 篇胜 v6, 39/62 胜 Plan B, 8/8 不交桶全胜, 配对胜率 51.47% / -0.01997 nats)、SlimPajama Full Val 35.54 (-0.81, 1,627/2,000 窗胜 v6, D9 4.5148)、OpenAI LAMBADA 462.32 PPL 全场历史第一 (-50.20 vs v6-965, -37.10 vs v6-100, LL 胜率 53.27%, Acc 14.01%/722)、OpenSLM 统一 strict BF16 IntIdx(norm)=7.11 (+0.19 vs v6 6.92, 史上首破 7.0! PIQA 57.94% #1) 且 IntIdx(acc)=6.44 同步登顶全 14 模型第一、4K 外推 4.1089 (d129-512=1.9800 史上首破 2.0, d513-1024=2.8462, d1025-2048=3.5472, d2049-4096=3.9277 全部 #1)、合成覆写 98.4% (+3.251 #1)、真实覆写 87.64% (margin +4.7162 #1)！'),
+                                                                                                        H('34L DeepMRI 机理与效率核证：96→8 头级协同门为何以 1/6.5 参数正面碾压 96→512 通道门 Plan B，且零溢出 Triton 融合开销是否可控', 'promoted', '🔬 12.7× 动态关断证实', '完美复现 v6 标量胜向量规律：96→8 集中 Muon 梯度学出 12.7× 中核动态关断（L00 0.342 → L20 0.027 → L33 0.302，9/9 探针层与 e_hit 全部负相关 r=-0.12..-0.33），将 v6 坍缩的 res_out 从 0.416 解放至 0.7604，且 L0=0.0%、L30 er_act_h47 压至健康 0.9%（v6 为 11.9%）；反观 96→512 通道门梯度发散仅学出 1.45× 衰减（0.525→0.363→0.538）反拖累 res_out 至 0.501。独立隔离基准实测仅 +0.30M、41.05k tok/s (-1.13%)、+0.05 GiB！')
+                                                                                                      ],
+                                                                                                      numbers: 'HF归档: architecture-v7-stage-3-plana-s28-34l (hf_commit dba8ea148a · sha256 a58ebe514f18 · 598,465,789 B · 无training_state) · branch feat/iris-1c-v7 · 8818 · 34L taper=0.6 · 149.47M (+0.30M) · mb=16 / 24.57 GiB (同机共存 9,816s; 独立基准 41.05k tok/s -1.13%) · strict 1x LR · Last20=3.6681 · EMA(0.65)=3.5737 · Wiki=90.14 (-2.05) · Slim=35.54 (-0.81, D9=4.5148) · LAMBADA=14.01%(722)/462.32 (#1) · OW=87.64%(+4.7162 #1) · SynthOW=98.4%(+3.251 #1) · 4K=4.1089 (d129=1.9800 #1) · lm_eval(0-shot,strict bf16): IntIdx(norm)=7.11 (#1, acc 6.44 #1) | HS 27.02% / ARC-E 31.78% / ARC-C 22.35% / PIQA 57.94% (#1)',
+                                                                                                      docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                      docUrl: GEN8_DOC,
+                                                                                                      children: [
+                                                                                                        {
+                                                                                                          id: 'gen9_v7_5layer_mri',
+                                                                                                          gen: 'Gen 9 · 五层法医诊断',
+                                                                                                          name: 'v7 五层诊断 (34L L1→L5 因果解剖)',
+                                                                                                          status: 'eng',
+                                                                                                          tag: '🔬 五层诊断',
+                                                                                                          cardHyp: '34L全层MRI+DLA+19组零重训手术深挖v7瓶颈',
+                                                                                                          cardEff: '锁定B32–B35四大结构瓶颈!',
+                                                                                                          metric: 'parity 1.06e-4 · H4-7地板漏35-61% · FFN反杀-1.925 · we sv1=148.3(5.73×)',
+                                                                                                          hypotheses: [
+                                                                                                            H('B32（H4-7 长头 Softplus4 零下地板泄漏）：v7 34L 深层 H4-7 采用 0.25*softplus(4*el) 软擦除在 el<0 区域是否存在严重零下地板泄漏并损伤长程回忆与寻针', 'partial', '🔬 瓶颈定位', 'L2 实测深层 H4-7 中位 el=-1.3..-2.3，却有 35%–61% 擦除质量泄漏在 el<0（L31 61% / L33 60% / L30 52%）；L4 零重训 erase_relu 让 LAMBADA-800 直降 -45.2 PPL (506.6→461.4, Acc +0.88%)、8-Key 寻针 d~1010 飙升 40.6%→62.5%、d~2020 翻倍至 43.8%；而 H0-3 归零即崩（4.04→4.93 / 12,153），铁证 H0-3 需连续软擦而 H4-7 须零地板！'),
+                                                                                                            H('B33（FFN 对记忆命中失明 + 深层 ctx/FFN 反杀 hist + ffnU 塌缩）：占 47% 参数的 FFN 与深层 ctx 在记忆命中时是否与 hist 冲突压回正确召回', 'partial', '🔬 瓶颈定位', 'L3 DLA 实锤在 8-Key 寻针与 LAMBADA n01 失误中，hist 已正确召回（+0.745 / +3.025），却被深层 FFN（-0.458 / -1.925）与 L29–33 失敏重开的 ctx（-0.884 / -0.697, st_feat 2.05→0.39）压回 Rank #2；占 47% 参数的 FFN 对 e_hit/og_mid 完全失明且 ffnU 从 0.245 塌缩至 0.080；L4 cg_zero 零重训即让 LAMBADA Acc +2.88% (13.00%→15.88%)！'),
+                                                                                                            H('B34（绑定词表 we.weight 秩-1 词频锥塌缩）：无 bias 的绑定词表 lm_head 是否被迫将静态词频编码进 we.weight 秩-1 主方向并诱发高频错选', 'partial', '🔬 瓶颈定位', 'L5 实测 we.weight (17.2% 参) sv1=148.3, sv1/sv2=5.734, er=63.6/512 (12.4%)，因 lm_head 无 bias 被迫将静态词频编码进秩-1 主方向；L1 n01 中 87.0% 错选高频词（中位频秩 402 vs 8,095），L4 we_remove_sv1 让 LAMBADA Acc +9.25% (13.00%→22.25%)、Needle d~260 +28.1% (37.5%→65.6%)！'),
+                                                                                                            H('B35（线性 L2 稠密 64 槽串扰与 W_read/W_write 0.90 粘连）：现有中心化线性 L2 寻址在 64 槽上是否存在稠密串扰与读写投影粘连瓶颈', 'partial', '🔬 瓶颈定位', 'L2 实测 r_dir/w_dir 每步稠密铺满 45–55/64 槽而 S_er 仅 10–33/64，L5 W_read/W_write (17.83M) 余弦 0.897，缺少零参奇对称双极槽锐化机制')
+                                                                                                          ],
+                                                                                                          numbers: 'v7_A vs v7_B vs v6_A 全5,153 LAMBADA + 6档Needle + 全34层L2 + L3 DLA + 19组L4手术 + L5全SVD · parity=1.059e-4 (mean 2.74e-6)',
+                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                          docUrl: GEN9_DOC,
+                                                                                                          children: [
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v80_base',
+                                                                                                              gen: 'Gen 9 · Stage 1 基线',
+                                                                                                              name: 'V8_0 (v7 Plan A 统一基线)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: '基线：v7 Plan A 12L统一对照',
+                                                                                                              cardEff: '⏳ 验证中（对齐S2_8=407.47）',
+                                                                                                              metric: '12L / 57.7M tok · 严格 1x LR (2e-3) · seed 2027 · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('建立 Gen 9 12L / 57.7M tok 严格 1x LR (2e-3) / seed 2027 的 Iris-1C-v7 Plan A 统一对照基线，对齐 Gen 8 S2_8 = 407.47 Wiki PPL 基准', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_0 (v7 Plan A 统一基线) · 12L / 57.7M tok · 严格 1x LR (2e-3) · seed 2027 · 对齐 Gen 8 S2_8 = 407.47',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v81_h81a',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_1 (H8-1a H4-7 零地板 STE 软擦)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B32：H4-7前向ReLU+反向sigmoid(4el)',
+                                                                                                              cardEff: '⏳ 验证中（0%地板漏·+0参）',
+                                                                                                              metric: '12L / 57.7M tok · +0 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B32：H0-3 保留 0.25*softplus(4*el)，H4-7 前向精确 ReLU(el)（0% 地板泄漏）+ 反向 sigmoid(4*el) 平滑梯度（+0 参），消除长头零下擦除泄漏同时保留梯度流', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_1 (H8-1a H4-7 零地板 STE 软擦) · 12L / 57.7M tok · +0 参 · 1x LR (2e-3) · seed 2027 · 靶向 B32',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v82_h81b',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_2 (H8-1b H4-7 移位陡峭软擦)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B32：H4-7 0.125*sp(8*(el-0.5))',
+                                                                                                              cardEff: '⏳ 验证中（地板降78×·+0参）',
+                                                                                                              metric: '12L / 57.7M tok · +0 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B32：H0-3 保留 0.25*softplus(4*el)，H4-7 采用严格精确梯度 0.125*softplus(8*(el-0.5))（地板降 78×，+0 参），在不引入 STE 近似下压低零下擦除泄漏', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_2 (H8-1b H4-7 移位陡峭软擦) · 12L / 57.7M tok · +0 参 · 1x LR (2e-3) · seed 2027 · 靶向 B32',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v83_h82a',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_3 (H8-2a 状态协同分头 FFN 门 96→8)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B33：og_mid经96→8门控ffn_out',
+                                                                                                              cardEff: '⏳ 验证中（FFN随命中让路·+0.009M）',
+                                                                                                              metric: '12L / 57.7M tok · +0.009M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B33：复用同层 og_mid 经 96→8 零初始化 2*sigmoid 动态门控 ffn_out（+0.009M 参），让占 47% 参数的 FFN 随记忆命中动态让路/增强', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_3 (H8-2a 状态协同分头 FFN 门 96→8) · 12L / 57.7M tok · +0.009M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v84_h82b',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_4 (H8-2b 状态协同动态残差保持 96→2)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B33：og_mid经96→2调制res_xm/xf',
+                                                                                                              cardEff: '⏳ 验证中（命中压缩旧噪·+0.002M）',
+                                                                                                              metric: '12L / 57.7M tok · +0.002M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B33：以 og_mid 经 96→2 零初始化 1+0.25*tanh 动态调制 res_xm/res_xf（+0.002M 参），实现记忆命中时自适应压缩旧残差噪声', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_4 (H8-2b 状态协同动态残差保持 96→2) · 12L / 57.7M tok · +0.002M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v85_h83',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_5 (H8-3 解耦词频 lm_head_bias)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B34：绑定we下lm_head加词频bias',
+                                                                                                              cardEff: '⏳ 验证中（移出秩1锥·+0.050M）',
+                                                                                                              metric: '12L / 57.7M tok · +0.050M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B34：在保持 we 权重绑定前提下为 lm_head 追加零初始化一维词频偏置（+0.050M 参），把静态词频移出 we 的秩-1 主奇异锥', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_5 (H8-3 解耦词频 lm_head_bias) · 12L / 57.7M tok · +0.050M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B34',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v86_h84',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_6 (H8-4 可学双极槽锐化 p_r/p_w)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B35：sign(z)*|z|^p 奇对称锐化',
+                                                                                                              cardEff: '⏳ 验证中（减64槽串扰·+192标量）',
+                                                                                                              metric: '12L / 57.7M tok · +192 标量 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B35：在中心化 L2 归一化前引入奇对称幂次锐化 sign(z)*|z|^p（初值 p=1.0 等价 v7，+192 标量），减少 64 槽稠密串扰', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_6 (H8-4 可学双极槽锐化 p_r/p_w) · 12L / 57.7M tok · +192 标量 · 1x LR (2e-3) · seed 2027 · 靶向 B35',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v87_h85',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_7 (H8-5 内容-历史一致度 c_hc + cg 直连)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B33：c_hc馈入og_mid+cg直连通路',
+                                                                                                              cardEff: '⏳ 验证中（防深层cg失敏·+0.011M）',
+                                                                                                              metric: '12L / 57.7M tok · +0.011M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B33：引入长度不变逐头点积一致度 c_hc = mean_d(norm_states * ctx_norm) 馈入 og_mid 并为 cg 设 (e_hit, c_hc) 直连通路（+0.011M 参），防止深层 og 淹没 cg', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_7 (H8-5 内容-历史一致度 c_hc + cg 直连) · 12L / 57.7M tok · +0.011M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            },
+                                                                                                            {
+                                                                                                              id: 'gen9_s1_v88_h86',
+                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              name: 'V8_8 (H8-6 FFN SubLN 预归一化)',
+                                                                                                              status: 'running',
+                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              cardHyp: 'B33/B35：SiLU(g)*u与down间RMSNorm',
+                                                                                                              cardEff: '⏳ 验证中（稳taper谱率·+0.016M）',
+                                                                                                              metric: '12L / 57.7M tok · +0.016M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              hypotheses: [
+                                                                                                                H('针对 B33/B35：在 SiLU(gate)*up 与 down_proj 间引入轻量 RMSNorm（+0.016M 参），稳定 taper=0.60 跨宽度 Muon 梯度与深层 FFN 谱利用率', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                              ],
+                                                                                                              numbers: 'V8_8 (H8-6 FFN SubLN 预归一化) · 12L / 57.7M tok · +0.016M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33/B35',
+                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                              docUrl: GEN9_DOC
+                                                                                                            }
+                                                                                                          ]
+                                                                                                        }
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  ]
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              id: 'gen8_s1_v72_h72',
+                                                                                              gen: 'Gen 8 · Stage 1 零参核弹',
+                                                                                              name: 'V7_2 (H7-2 键值双感知软擦写+L0禁擦)',
+                                                                                              status: 'promoted',
+                                                                                              tag: '🏆 Stage 1 零参核弹',
+                                                                                              cardHyp: 'B27：u_t+wh双感知+softplus+L0禁擦',
+                                                                                              cardEff: 'Wiki 416.11(-10.39)·+0.09M',
+                                                                                              metric: '12L / 57.7M: Wiki 416.11 (-10.39) · Slim 123.04 (-2.26) · LAM 34,724 (-13.3%)',
+                                                                                              hypotheses: [
+                                                                                                H('针对 B27：将擦写门升级为 u_t + wh 键值双感知 + 0.25*softplus(4*el) 软擦写并禁用 L00 饱和擦除，治理 Stale/Sig=5.00× 与深层擦除灭绝', 'promoted', '🏆 证实（Stage 1 零参核弹）', '仅 +0.09M (69.35M) 即狂降 -10.39 PPL 至 416.11、Slim 123.04 (-2.26, d9=2.959 -0.075)、LAMBADA 34,724 (-13.3%, lam_pn=11.421)、ind_rare 5.322 (-0.109)、ind_exact 3.658 (-0.068)、OW 79.16% (+0.15%, margin 3.481)、sp2tok_margin=0.841 (+0.198)、ctx4k=5.6221 (-0.027)，且 er_act_h47 L0=0.0% / deep=7.6%（深层擦除成功激活，L0 无效擦除归零）'),
+                                                                                                H('基底微泄漏审计：0.25*softplus(4*el) 在零点存在 0.173 基底微泄漏，是否导致 synth_ow/needle 轻微受损并需 LOO 拆解与锐化修补', 'partial', '🔬 定位微泄漏 → Stage 2 修补', 'synth_ow 略降至 60.94%、needle=6.2/18.8%；Stage 2 已挂载 S2_5/S2_6 做双键与软擦除 LOO 拆解，并在 S2_7 验证移位锐化 0.125*softplus(8*(el-0.25))')
+                                                                                              ],
+                                                                                              numbers: 'V7_2_H7_2_dual_key_content_softerase · 12L · 69.35M (+0.09M) · 36,847 tok/s · FP32 parity=0.000e+00 · Wiki=416.11 (-10.39) · Slim=123.04 (-2.26, d9=2.959 -0.075) · LAM=34,724 (-13.3%, pn=11.421) · ind_rare=5.322 (-0.109) · ind_exact=3.658 (-0.068) · OW=79.16% (+0.15%, 3.481) · synth_ow=60.94% · sp2tok_margin=0.841 (+0.198) · ctx4k=5.6221 (-0.027) · needle=6.2/18.8% · er_act_h47 L0=0.0%/deep=7.6%',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC,
+                                                                                              children: [
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s25_dualkey',
+                                                                                                  gen: 'Gen 8 · Stage 2 LOO',
+                                                                                                  name: 'S2_5 (V7_2 LOO: 仅双键+L0零擦)',
+                                                                                                  status: 'partial',
+                                                                                                  tag: '🔬 LOO拆解',
+                                                                                                  cardHyp: 'LOO：键+内容双投射+L0零擦(ReLU)',
+                                                                                                  cardEff: 'Wiki 418.96(-7.54)·占V7_2 73%',
+                                                                                                  metric: '12L / 57.7M: Wiki 418.96 (-7.54) · Slim 123.40 (-1.90) · LAM 38,186 (-4.7%)',
+                                                                                                  hypotheses: [
+                                                                                                    H('剥离 softplus 软擦除（改回精确零死区 ReLU），仅保留键+内容双投射与 L0 零擦 (69.35M)，独立量化双键投射的净增益', 'partial', '🔬 LOO拆解证实（占73% · 强协同）', '揭示机制：双键投射独自贡献 -7.54 PPL（418.96 vs v6 426.50，约占 V7_2 73%），Slim=123.40 (-1.90, d9=2.981 -0.053)、ind_rare=5.335、OW=79.16%、synth_ow=60.94%、sp2tok_margin=0.903、needle=6.2/25.0%；但缺少平滑软擦除时深层擦除仅 4.08% 且 LAMBADA=38,186 (-4.7%，比 V7_2 少赢 9%)，证实双键投射与软擦除存在强协同')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_5_v72_dualkey_only · 12L / 57.7M tok · 69.35M · 34,533 tok/s · ReLU · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=418.96 (-7.54 vs v6 426.50) · Slim=123.40 (-1.90, d9=2.981 -0.053) · LAM=38,186 (-4.7%) · ind_rare=5.335 · OW=79.16% · synth_ow=60.94% · sp2tok_margin=0.903 · needle=6.2/25.0% · er_act_h47 L0=0.0%/deep=4.08%',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC
+                                                                                                },
+                                                                                                {
+                                                                                                  id: 'gen8_s2_s26_softerase',
+                                                                                                  gen: 'Gen 8 · Stage 2 LOO',
+                                                                                                  name: 'S2_6 (V7_2 LOO: 仅Softplus4+L0零擦)',
+                                                                                                  status: 'eliminated',
+                                                                                                  tag: '❌ 证伪单软擦',
+                                                                                                  cardHyp: 'LOO：仅Softplus4软擦+L0零擦',
+                                                                                                  cardEff: '426.64(+0.14)·需配双键协同',
+                                                                                                  metric: '12L / 57.7M: Wiki 426.64 (+0.14) · Slim 125.95 (+0.65) · LAM 39,037',
+                                                                                                  hypotheses: [
+                                                                                                    H('剥离键投射，仅保留 Softplus4 软擦除与 L0 零擦 (69.25M)，独立验证软擦除激活深层擦除的净增益', 'eliminated', '❌ 证伪单软擦（证实超线性协同）', '单独 softplus4 无效：Wiki=426.64 (+0.14)、Slim=125.95 (+0.65, d9=3.040)、LAMBADA=39,037、ind_rare=5.464、er_act L0=0.0%/deep=8.7%；但与双键投射 (S2_5 -7.54) 结合后产生超线性协同至 -10.39 (V7_2)，证实软擦除的核心价值是打通通向 erase_key_proj 的平滑梯度流')
+                                                                                                  ],
+                                                                                                  numbers: 'S2_6_v72_softerase_only · 12L / 57.7M tok · 69.25M · 36,326 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=426.64 (+0.14) · Slim=125.95 (+0.65, d9=3.040) · LAM=39,037 · ind_rare=5.464 · er_act L0=0.0%/deep=8.7%',
+                                                                                                  docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                                  docUrl: GEN8_DOC
+                                                                                                }
+                                                                                              ]
+                                                                                            },
+                                                                                            {
+                                                                                              id: 'gen8_s1_v73_h73',
+                                                                                              gen: 'Gen 8 · Stage 1 单因子',
+                                                                                              name: 'V7_3 (H7-3 独立Norm有界0.5x短头DC)',
+                                                                                              status: 'eliminated',
+                                                                                              tag: '❌ 淘汰',
+                                                                                              cardHyp: 'B28：s64与dc分Norm+0.5tanh有界',
+                                                                                              cardEff: '429.11(+2.61)·LAM+9.3%证伪',
+                                                                                              metric: '12L / 57.7M: Wiki 429.11 (+2.61) · Slim 126.38 (+1.08) · LAM 43,800 (+9.3%)',
+                                                                                              hypotheses: [
+                                                                                                H('针对 B28：对短头 H0-3 的 64 槽与 1 槽 DC 采用独立归一化 + 0.5×tanh 有界幅值约束，防止共享分母劫持并保护 64 槽有效秩', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 退步 +2.61 至 429.11、Slim 退步 +1.08 至 126.38、LAMBADA 退步 +9.3% 至 43,800、ind_rare=5.482、synth_ow=60.94%；证伪独立 Norm + 0.5*tanh 限幅在 12L 初训收益，反破坏共享 SoftRMSNorm 的短头能量耦合')
+                                                                                              ],
+                                                                                              numbers: 'V7_3_H7_3_splitnorm_bounded_dc · 12L · 69.26M · FP32 parity=0.000e+00 · Wiki=429.11 (+2.61) · Slim=126.38 (+1.08) · LAM=43,800 (+9.3%) · ind_rare=5.482 · synth_ow=60.94%',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC
+                                                                                            },
+                                                                                            {
+                                                                                              id: 'gen8_s1_v74_h74a',
+                                                                                              gen: 'Gen 8 · Stage 1 单因子',
+                                                                                              name: 'V7_4 (H7-4a H4-7全K=4寻址卷积)',
+                                                                                              status: 'eliminated',
+                                                                                              tag: '❌ 淘汰',
+                                                                                              cardHyp: 'B29a：H4-7寻址卷积K=2扩至K=4',
+                                                                                              cardEff: '427.95(+1.45)·确认K=2更优',
+                                                                                              metric: '12L / 57.7M: Wiki 427.95 (+1.45) · Slim 125.56 (+0.26) · LAM 41,627 (+3.9%)',
+                                                                                              hypotheses: [
+                                                                                                H('针对 B29a：将长头 H4-7 寻址卷积从 K=2 扩展至 K=4，打通跨单停用词桥接与双词共享前缀消歧', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 退步 +1.45 至 427.95、Slim 退步 +0.26 至 125.56、LAMBADA 退步 +3.9% 至 41,627（虽 synth_ow=65.62%、sp2tok_margin=0.717 略高）；证伪 H4-7 扩回 K=4 卷积，确认 v5 发现的 K=2 锐利寻址键对长头精确匹配更优')
+                                                                                              ],
+                                                                                              numbers: 'V7_4_H7_4a_full_k4_key_conv · 12L · 69.28M · FP32 parity=0.000e+00 · Wiki=427.95 (+1.45) · Slim=125.56 (+0.26) · LAM=41,627 (+3.9%) · synth_ow=65.62% · sp2tok_margin=0.717',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC
+                                                                                            },
+                                                                                            {
+                                                                                              id: 'gen8_s1_v75_h74b',
+                                                                                              gen: 'Gen 8 · Stage 1 单因子',
+                                                                                              name: 'V7_5 (H7-4b 中层语义值锚点v_mid)',
+                                                                                              status: 'eliminated',
+                                                                                              tag: '❌ 淘汰',
+                                                                                              cardHyp: 'B29b：深层协同融合L00与中层v_mid',
+                                                                                              cardEff: '436.37(+9.87)·稀释v_first',
+                                                                                              metric: '12L / 57.7M: Wiki 436.37 (+9.87) · Slim 127.73 (+2.43) · LAM 43,427 (+8.4%)',
+                                                                                              hypotheses: [
+                                                                                                H('针对 B29b：深层写入值协同融合 L00 v_first 与中层语义值锚点 v_mid，打破深层 80%+ 死绑 L00 单词复制的僵化局限', 'eliminated', '❌ 淘汰（严重证伪）', 'Wiki 暴退 +9.87 至 436.37、Slim 退步 +2.43 至 127.73 (slim_d9=3.092 +0.058)、LAMBADA 退步 +8.4% 至 43,427、needle 跌至 12.5/6.2%；证伪深层混入中层值锚点，稀释纯粹 v_first 词法锚点显著损伤记忆与寻针')
+                                                                                              ],
+                                                                                              numbers: 'V7_5_H7_4b_mid_value_anchor · 12L · 69.26M · FP32 parity=0.000e+00 · Wiki=436.37 (+9.87) · Slim=127.73 (+2.43, d9=3.092 +0.058) · LAM=43,427 (+8.4%) · needle=12.5/6.2%',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC
+                                                                                            },
+                                                                                            {
+                                                                                              id: 'gen8_s1_v76_h75a',
+                                                                                              gen: 'Gen 8 · Stage 1 单因子',
+                                                                                              name: 'V7_6 (H7-5a 长度不变纯64槽命中率门)',
+                                                                                              status: 'eliminated',
+                                                                                              tag: '❌ 淘汰',
+                                                                                              cardHyp: 'B30a：因果EMA相对命中率+逐头对角门',
+                                                                                              cardEff: '428.26(+1.76)·LAM+8.0%证伪',
+                                                                                              metric: '12L / 57.7M: Wiki 428.26 (+1.76) · Slim 125.53 (+0.23) · LAM 43,264 (+8.0%)',
+                                                                                              hypotheses: [
+                                                                                                H('针对 B30a：以因果 EMA 相对命中率 + 逐头对角门替代原始漂移能量 e_hit，消除短/中上下文 LAMBADA/MCQA 误关门 -40% 缺陷', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 退步 +1.76 至 428.26、Slim 退步 +0.23 至 125.53、LAMBADA 退步 +8.0% 至 43,264；证伪去跨头全连接改局部 EMA 命中比，跨头 state_energy_proj 携带不可或缺的跨头竞争信息')
+                                                                                              ],
+                                                                                              numbers: 'V7_6_H7_5a_len_invariant_hit_gate · 12L · 69.25M · FP32 parity=0.000e+00 · Wiki=428.26 (+1.76) · Slim=125.53 (+0.23) · LAM=43,264 (+8.0%)',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC
+                                                                                            },
+                                                                                            {
+                                                                                              id: 'gen8_s1_v77_h75b',
+                                                                                              gen: 'Gen 8 · Stage 1 单因子',
+                                                                                              name: 'V7_7 (H7-5b 绑定词表温和WD=0.01)',
+                                                                                              status: 'eliminated',
+                                                                                              tag: '❌ 淘汰',
+                                                                                              cardHyp: 'B30b：绑定we/lm_head解耦WD=0.01',
+                                                                                              cardEff: '429.26(+2.76)·LAM+5.9%证伪',
+                                                                                              metric: '12L / 57.7M: Wiki 429.26 (+2.76) · Slim 125.99 (+0.69) · LAM 42,422 (+5.9%)',
+                                                                                              hypotheses: [
+                                                                                                H('针对 B30b：对绑定词表 we/lm_head 启用温和解耦权重衰减 WD=0.01，抑制词表范数跨尺度爆炸 (391→1193) 与 sv1=687 词频偏置', 'eliminated', '❌ 淘汰（假设证伪）', 'Wiki 退步 +2.76 至 429.26、Slim 退步 +0.69 至 125.99、LAMBADA 退步 +5.9% 至 42,422（仅 synth_ow=71.88% 偏高，作为诊断参考）')
+                                                                                              ],
+                                                                                              numbers: 'V7_7_H7_5b_tied_emb_mild_wd · 12L · 69.26M · FP32 parity=0.000e+00 · Wiki=429.26 (+2.76) · Slim=125.99 (+0.69) · LAM=42,422 (+5.9%) · synth_ow=71.88%（诊断参考）',
+                                                                                              docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
+                                                                                              docUrl: GEN8_DOC
+                                                                                            }
+                                                                                          ]
+                                                                                        }
+                                                                                      ]
                                                                                     },
                                                                                     {
                                                                                       id: 'gen7_v6_100_025b',
-                                                                                      gen: 'Gen 7 · Exp 10 精英亚军 (8819)',
-                                                                                      name: 'v6-init100 (34L·x=1.0)',
+                                                                                      gen: 'Gen 7 · Exp 10 精英亚军 (原 v6 Plan B · 8819)',
+                                                                                      name: 'architecture-v6-stage-3-planb-init100-34l',
+                                                                                      hfBranch: 'architecture-v6-stage-3-planb-init100-34l',
                                                                                       status: 'eliminated',
                                                                                       tag: '🥈 精英亚军',
                                                                                       cardHyp: '假设：保守x=1.0靠1x后程追平',
@@ -1765,7 +2275,7 @@
                                                                                       hypotheses: [
                                                                                         H('保持 Gen 7 三件套与严格 1x LR 完全一致，仅用保守恒等初值 residual_x_init=1.0 跑满 954 步，检验模型能否靠自然梯度后程追平吸引子初值 v6-init965', 'eliminated', '🥈 0.25B 亚军（LAMBADA & HS 双第一）', '虽同样大胜 v5-A（Wiki 93.09 -3.30、Slim 36.62 -1.19、OW 87.38%）并创下 Iris 史上首个 OpenAI LAMBADA Sub-500 PPL (14.73% / 759 / 499.42, z=+10.52 vs RWKV-7, z=+1.46 vs init965)、HellaSwag 27.17% 全 12 模型第一与 d~2020 寻针 37.5%，但在 6/8 核心轴上惜败于 v6-init965（Wiki +0.90 输 45/62 篇、Slim +0.28 输 1,237/2,000 窗、IntIdx 6.36 vs 6.92）；且其终态 5 标量与 init965 几乎重合（res_xm=0.9736, res_xf=0.9433），从反面印证早期吸引子初值红利！')
                                                                                       ],
-                                                                                      numbers: 'Commit 6e26fe5 + cfb8590 · 8819 · 34L taper=0.6 [512..2176] · 149.17M (+170 scalars) · x_init=1.0 · S3b · strict 1x LR · 69.1m / 60.4k tok/s / 46.41 GiB · Last20=3.6969 · Wiki=93.09 · Slim=36.62 · LAMBADA=14.73%(759)/499.42 (#1) · OW=87.38%(+4.628) · SynthOW=90.6% · 4K=4.1649 · Needle d~2020=37.5% · lm_eval(0-shot,bf16): IntIdx(norm)=6.36 (acc 6.05) | HS 27.17% (#1) / ARC-E 32.20% / ARC-C 21.84% / PIQA 56.75%',
+                                                                                      numbers: 'HF归档: architecture-v6-stage-3-planb-init100-34l (原 v6 Plan B · hf_commit 9b5a3edc0d · sha256 6e08c99434c9) · Commit 6e26fe5 + cfb8590 · 8819 · 34L taper=0.6 [512..2176] · 149.17M (+170 scalars) · x_init=1.0 · S3b · strict 1x LR · 69.1m / 60.4k tok/s / 46.41 GiB · Last20=3.6969 · Wiki=93.09 · Slim=36.62 · LAMBADA=14.73%(759)/499.42 (#1) · OW=87.38%(+4.628) · SynthOW=90.6% · 4K=4.1649 · Needle d~2020=37.5% · lm_eval(0-shot,bf16): IntIdx(norm)=6.36 (acc 6.05) | HS 27.17% (#1) / ARC-E 32.20% / ARC-C 21.84% / PIQA 56.75%',
                                                                                       docLabel: '打开 Exp 10 双方案决战报告 (docs/exp-10-iris-1c-v6-025b.md)',
                                                                                       docUrl: GEN7_DOC
                                                                                     }
@@ -1810,8 +2320,9 @@
                                           children: [
                                             {
                                               id: 'gen6_v5b_025b',
-                                              gen: 'Gen 6 · Exp 09 决战亚军',
-                                              name: 'v5 Plan B (S2_15 · 34L)',
+                                              gen: 'Gen 6 · Exp 09 决战亚军 (原 v5 Plan B)',
+                                              name: 'architecture-v5-stage-3-planb-s215-34l',
+                                              hfBranch: 'architecture-v5-stage-3-planb-s215-34l',
                                               status: 'eliminated',
                                               tag: '🥈 决战落选',
                                               cardHyp: '假设：极简纯洁三件套S2_15在0.25B泛化反超',
@@ -1820,7 +2331,7 @@
                                               hypotheses: [
                                                 H('不加 H4–7 稀疏擦写与槽偏置，仅靠极简三件套 S2_15（分频卷积 + 状态感知门 + H0–3 1槽）能否在 34L/0.25B 反超 Plan A', 'eliminated', '❌ 决战落选（长程回想退步）', '虽在 SlimPajama (37.67, 赢 A 1144/2000 窗)、4K 位置 NLL 与 OpenSLM IntIdx(norm)=6.71 夺冠，但无 H4–7 稀疏擦写致长头擦除在 L05/L20/L30 塌缩至 0.0–0.1%，引起 LAMBADA PPL 暴退至 549.0 (+37.9 vs v4-P2, 败于 Plan A z=-3.29)、真实覆写退至 87.01%、寻针落后 18%–13%，正式落选！')
                                               ],
-                                              numbers: 'Commit a571f8f · 34L · 149.14M · mb=32 (58.8G, 42.3k) · Wiki=96.58 · Slim=37.67 · LAMBADA=13.45%/549.0 · OW=87.01% · lm_eval(0-shot,bf16): IntIdx(norm)=6.71 (acc 5.98) | HS 27.14% / ARC-E 33.00% / ARC-C 22.53% / PIQA 56.80%',
+                                              numbers: 'HF归档: architecture-v5-stage-3-planb-s215-34l (原 v5 Plan B · hf_commit 63d4c2c1d9 · sha256 c1ea10220577) · Commit a571f8f · 34L · 149.14M · mb=32 (58.8G, 42.3k) · Wiki=96.58 · Slim=37.67 · LAMBADA=13.45%/549.0 · OW=87.01% · lm_eval(0-shot,bf16): IntIdx(norm)=6.71 (acc 5.98) | HS 27.14% / ARC-E 33.00% / ARC-C 22.53% / PIQA 56.80%',
                                               docLabel: '打开 Exp 09 双方案对决分析 (docs/exp-09-iris-1c-v5-025b.md)',
                                               docUrl: GEN6_DOC
                                             },
@@ -1909,7 +2420,7 @@
       ]
     };
 
-    const NODE_W = 286;
+    const NODE_W = 340;
     const NODE_H = 92;
     const COL_GAP = 54;
     const ROW_GAP = 14;
@@ -2011,8 +2522,20 @@
       }));
       g.appendChild(createSVG('rect', { x: 0, y: 0, width: 5, height: NODE_H, rx: 2, fill: col }));
 
-      const tName = createSVG('text', { x: 13, y: 21, fill: 'var(--foreground)', 'font-size': '12.5', 'font-weight': '700' });
-      tName.textContent = clipText(n.name, 19);
+      const titleEl = createSVG('title');
+      titleEl.textContent = n.name;
+      g.appendChild(titleEl);
+
+      const isLongName = n.name.length > 26;
+      const tName = createSVG('text', {
+        x: 13,
+        y: isLongName ? 20 : 21,
+        fill: 'var(--foreground)',
+        'font-size': isLongName ? '9' : '12.5',
+        'font-weight': '700',
+        ...(isLongName ? { 'font-family': 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' } : {})
+      });
+      tName.textContent = isLongName ? clipText(n.name, 42) : clipText(n.name, 22);
       g.appendChild(tName);
 
       const tTag = createSVG('text', { x: NODE_W - 10, y: 21, 'text-anchor': 'end', fill: col, 'font-size': '12', 'font-weight': '700' });
@@ -2022,11 +2545,11 @@
       g.appendChild(createSVG('line', { x1: 12, y1: 29, x2: NODE_W - 10, y2: 29, stroke: 'var(--border)', 'stroke-width': '1' }));
 
       const tHyp = createSVG('text', { x: 13, y: 50, fill: 'var(--foreground)', 'font-size': '12' });
-      tHyp.textContent = clipText(n.cardHyp, 23);
+      tHyp.textContent = clipText(n.cardHyp, 27);
       g.appendChild(tHyp);
 
       const tEff = createSVG('text', { x: 13, y: 74, fill: col, 'font-size': '12', 'font-weight': '600' });
-      tEff.textContent = clipText(n.cardEff, 24);
+      tEff.textContent = clipText(n.cardEff, 28);
       g.appendChild(tEff);
 
       g.addEventListener('click', (e) => {
@@ -2103,6 +2626,20 @@
       link.textContent = n.docLabel + ' ↗';
       document.getElementById('d-path').textContent = n.docUrl;
 
+      const hfLink = document.getElementById('d-hf-link');
+      const hfPath = document.getElementById('d-hf-path');
+      if (n.hfBranch) {
+        const hfUrl = 'https://huggingface.co/Xiaoyan97/iris-v2/tree/' + n.hfBranch;
+        hfLink.href = hfUrl;
+        hfLink.textContent = `🤗 HF Checkpoint 分支 (${n.hfBranch}) ↗`;
+        hfLink.style.display = 'block';
+        hfPath.textContent = hfUrl;
+        hfPath.style.display = 'block';
+      } else {
+        hfLink.style.display = 'none';
+        hfPath.style.display = 'none';
+      }
+
       // Lineage Breadcrumb
       const chain = [];
       let cur = n;
@@ -2113,7 +2650,8 @@
         const sp = document.createElement('button');
         sp.type = 'button';
         sp.className = 'lineage-btn';
-        sp.textContent = c.name.split(' ')[0];
+        sp.textContent = c.hfBranch ? c.name : c.name.split(' ')[0];
+        sp.title = c.name;
         sp.onclick = () => selectNode(c.id, true);
         linEl.appendChild(sp);
         if (idx < chain.length - 1) {
@@ -2193,11 +2731,11 @@
       setTimeout(() => { didDrag = false; }, 0);
     });
 
-    // Default focus on official 0.25B Gen 7 champion Iris-1C-v6 (v6-init965), scrolled to Gen 7 right end
-    selectNode('gen7_v6_965_025b', false);
-    const focusNode = byId['gen7_v6_965_025b'];
+    // Default focus on Gen 8 Official Champion (Iris-1C-v7 Plan A / S2_8)
+    selectNode('gen8_v7_planA', false);
+    const focusNode = byId['gen8_v7_planA'];
     if (focusNode) {
-      wrap.scrollLeft = Math.max(0, (focusNode._x + NODE_W) * zoom - wrap.clientWidth + 40);
+      wrap.scrollLeft = Math.max(0, (focusNode._x + NODE_W / 2) * zoom - wrap.clientWidth / 2);
       wrap.scrollTop = Math.max(0, (focusNode._y + NODE_H / 2) * zoom - wrap.clientHeight / 2);
     } else {
       wrap.scrollLeft = wrap.scrollWidth;

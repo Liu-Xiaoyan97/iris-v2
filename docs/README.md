@@ -1,6 +1,6 @@
 # Iris-v2 实验研究与架构演进总览
 
-本目录系统归档了 `iris-v2` 从初始单槽基线（Commit `e06890b`，WikiText-2 `162.68`）演进至 **Iris-1C-v3**（`6d91fd2`，`105.16`）、**A800 全栈核融合引擎**（`5a6801c`）、**Iris-1C-v4**（`b44a167`，双方案破百 `99.13 / 97.89`）、**Iris-1C-v5**（`a571f8f` + Phase-2 `02c033c` + Phase-3 S5 `cfb8590`，`96.39 / 37.81 / 14.46%`）直至最新官方冠军 **Iris-1C-v6**（Gen 7，架构 Commit **`6e26fe5`** + Phase-3 S5 **`cfb8590`**，**`v6-init965`**：WikiText-2 **`92.19`** / Slim Full Val **`36.35`** / OpenSLM $\text{Int Index}_{\text{no-AM}}$ **`6.92`（12 模型历史第一）** / OpenAI LAMBADA `14.22% / 512.52`［亚军 **`v6-init100`** 创史上首个 Sub-500 **`14.73% / 499.42`** 与 HellaSwag **`27.17%`**］，正面甩开 RWKV-7 native **`-22.87` WikiText PPL** 与 **`+0.98` OpenSLM `IntIdx`**；单卡 A800 34L `mb=32, rc=0` 全程实训仅 **`72.0 min / 57.9k tok/s`**［`v6-init100` **`69.1 min / 60.4k tok/s`**］、峰值显存 **`46.41 GiB`**，35 Triton 核 / 424 特化 `0` spills、`0` atomics、`0` host syncs）的完整实验记录、法医级机理诊断与瓶颈追溯账本。
+本目录系统归档了 `iris-v2` 从初始单槽基线（Commit `e06890b`，WikiText-2 `162.68`）演进至 **Iris-1C-v3**（`6d91fd2`，`105.16`）、**A800 全栈核融合引擎**（`5a6801c`）、**Iris-1C-v4**（`b44a167`，双方案破百 `99.13 / 97.89`）、**Iris-1C-v5**（`a571f8f` + Phase-2 `02c033c` + Phase-3 S5 `cfb8590`，`96.39 / 37.81 / 14.46%`）、**Iris-1C-v6**（Gen 7，`6e26fe5`，`92.19 / 36.35 / IntIdx 6.92`）直至最新官方冠军 **Iris-1C-v7**（Gen 8，隔离分支 **`feat/iris-1c-v7`**，HF 分支 **`architecture-v7-stage-3-plana-s28-34l`**：WikiText-2 **`90.14`** / Slim Full Val **`35.54`** / OpenAI LAMBADA **`462.32` PPL (`14.01%`)** / 严格 `torch.bfloat16` OpenSLM $\text{Int Index}_{\text{no-AM}}$ **`7.11`（`acc_norm` 与 `acc_raw=6.44` 双创 14 模型历史第一，首次破 `7.0+`）** / 4K 外推 **`4.1089`** / 合成覆写 **`98.4%`**，较 `v6` 仅增 **`+0.30M` 参数**，4 个新增/扩展 Triton 核全部 **`0B spills / 0 PTX .local`**）的完整实验记录、法医级机理诊断与瓶颈追溯账本。
 
 ---
 
@@ -23,19 +23,19 @@
 
 所有 0.25B 主实验严格锁死同一套数据、种子、优化器与评测协议（参见 [`train.py`](../train.py)、[`evaluate.py`](../evaluate.py) 与 [`evaluation/protocol.json`](../evaluation/protocol.json)）：
 
-- **训练语料与超参**：SlimPajama `data-025b`（数据前缀 SHA-256 `8be0853792c27c1c...`），共 `250,085,376` tokens，`954` 步，`effective_batch = 256`，上下文 `T = 1024`，`seed = 2027`，`CountedMuon` + Warmup-Cosine（`peak_lr=2e-3, warmup=50`，`v6` 全程严格 `1x LR`），训练精度 `bf16_amp`（扫描与门控全程 FP32）。
+- **训练语料与超参**：SlimPajama `data-025b`（数据前缀 SHA-256 `8be0853792c27c1c...`），共 `250,085,376` tokens，`954` 步，`effective_batch = 256`，上下文 `T = 1024`，`seed = 2027`，`CountedMuon` + Warmup-Cosine（`v6` 34L 主实验为 `peak_lr=2e-3, warmup=25`，残差标量使用 `1x LR`），训练精度 `bf16_amp`（扫描与门控全程 FP32）。
 - **核心语言建模与长程理解三榜（FP32）**：
   - **WikiText-2 `word_ppl`**：`62` 篇文档、`241,335` 词、`297` 窗口、`272,031` 目标 token，严格校验分词器与数组 SHA-256。
   - **SlimPajama Full Val `token_ppl`**：`slim_eval_shards3_4.npz`，`2,000` 窗口 × `1,023` = `2,046,000` 目标 token（诊断对比中的 `Slim200` 为前 `200` 窗）。
   - **OpenAI LAMBADA `acc / word_ppl`**：官方 `lambada_test.jsonl` 全部 `5,153` 篇故事尾词预测（`6,573` 个目标 token，`max_seq_len = 225` 零截断，SHA-256 `4aa8d02cd17c719165fc8a7887fddd641f43fcafa4b1c806ca8abc31fabdb226`），FP32 前向 + `float64` `log_softmax`（已合入 [`evaluate.py`](../evaluate.py) `--lambada`）。
 - **下游常识与科学推理四榜 + OpenSLM $\text{Int Index}_{\text{no-AM}}$（统一 `lm_eval` 0-shot, `dtype=bfloat16`, `batch_size=32`）**：
-  - 对全部 **12 个 0.25B 模型**统一评测 `hellaswag`（chance `25%`）、`arc_easy`（`25%`）、`arc_challenge`（`25%`）、`piqa`（`50%`），所有表格严格**独立分列 `ARC-Easy` 与 `ARC-Challenge`**；
+  - 对全部 **14 个 0.25B 模型**统一评测 `hellaswag`（chance `25%`）、`arc_easy`（`25%`）、`arc_challenge`（`25%`）、`piqa`（`50%`），所有表格严格**独立分列 `ARC-Easy` 与 `ARC-Challenge`**；
   - OpenSLM 综合智力指数（无 Arithmetic/MMLU 项故记为 `no-AM`；以 `acc_norm` 为主口径并附 `acc` 参考，均基于未舍入原始浮点精度计算）：
     $$N(s, c) = 100 \times \frac{s - c}{100 - c}, \qquad \text{Int Index}_{\text{no-AM}} = \frac{N(H, 25) + N\!\left(\frac{E + C}{2}, 25\right) + N(P, 50)}{3} = \frac{4H + 2E + 2C + 6P - 500}{9}$$
 
 ---
 
-## 三、0.25B 全代际 12 模型六榜 + OpenSLM 总榜（Leaderboard）
+## 三、0.25B 全代际 14 模型六榜 + OpenSLM 总榜（Leaderboard）
 
 | 模型版本 | Commit | 架构配置 | 参数量 | Last-20 Loss | Slim Full Val ↓ | **WikiText-2 ↓** | **OpenAI LAMBADA `acc ↑ / ppl ↓`** | HS (`norm`) | ARC-E (`norm`) | ARC-C (`norm`) | PIQA (`norm`) | **OpenSLM `IntIdx` (`norm`) ↑** | `IntIdx` (`acc`) | 详述 |
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -51,7 +51,13 @@
 | **Gen 6: Iris-1C-v5 Plan B** (`S2_15`) | `a571f8f` | 34L 渐变, 分频卷积 + 短头 1 槽 DC + 状态门 | `149.14M` | `3.7246` | `37.67` | `96.58` | `13.45% / 549.01` | `27.14%` | **`33.00%`** | **`22.53%`** | `56.80%` | `6.71` | `5.98` | [Exp 09](exp-09-iris-1c-v5-025b.md) |
 | **Gen 6: Iris-1C-v5 Plan A** (`S2_12`) | `a571f8f` / `cfb8590` | 34L 渐变, v5 完整五件套（含 `H4–7` 稀疏擦写） | `149.17M` | `3.7267` | `37.81` | `96.39` | `14.46% / 513.68` | `27.08%` | `32.62%` | `22.44%` | `56.20%` | `6.18` | `6.05` | [Exp 09](exp-09-iris-1c-v5-025b.md) |
 | **Gen 7: `v6-init100`**（亚军 / LAMBADA & HS 特化） | `6e26fe5` | 34L `taper=0.6`, 5 标量(`x=1.0`) + `S3b`, 1x LR (`60.4k / 46.4G`) | `149.17M` | `3.6969` | `36.62` | `93.09` | **`14.73% / 499.42` 🏆** | **`27.17%` 🏆** | `32.20%` | `21.84%` | `56.75%` | `6.36` | `6.05` | [Exp 10](exp-10-iris-1c-v6-025b.md) |
-| **👑 Gen 7: `Iris-1C-v6` (`v6-init965` 官方冠军)** | **`6e26fe5` + `cfb8590`** | **34L `taper=0.6` `[512..2176]`, 5 标量(`x=0.965`) + `S3b`, 1x LR (`57.9k / 46.4G`)** | **`149.17M`** | **`3.6895`** | **`36.35` 🏆** | **`92.19` 🏆** | `14.22% / 512.52` | `26.77%` | `32.49%` | `21.76%` | **`57.78%` 🏆** | **`6.92` 🏆** | `5.24` | [Exp 10](exp-10-iris-1c-v6-025b.md) |
+| **Gen 7: `Iris-1C-v6` (`v6-init965` 官方 v6)** | `6e26fe5` + `cfb8590` | 34L `taper=0.6` `[512..2176]`, 5 标量(`x=0.965`) + `S3b`, 1x LR (`57.9k / 46.4G`) | `149.17M` | `3.6895` | `36.35` | `92.19` | `14.22% / 512.52` | `26.77%` | `32.49%` | `21.76%` | `57.78%` | `6.92` | `5.24` | [Exp 10](exp-10-iris-1c-v6-025b.md) |
+| **🥈 Gen 8: `v7 Plan B` (`architecture-v7-stage-3-planb-s21-34l`)** | `feat/iris-1c-v7` | 34L `taper=0.6`, 通道 `96→512` 内容门 + 双键软擦 + `L0` 零擦, 1x LR (BF16) | `151.13M` | `3.6736` | `35.75` | `90.82` | `14.17% / 479.19` | `27.13%` | `31.90%` | **`22.53%`** | `56.58%` | `6.32` | `5.63` | [Exp 12](exp-12-iris-1c-v7-025b.md) |
+| **👑 Gen 8: `Iris-1C-v7` (`architecture-v7-stage-3-plana-s28-34l` 官方冠军)** | **`feat/iris-1c-v7`** | **34L `taper=0.6`, 分头 `96→8` 内容门 + 双键软擦 + `L0` 零擦, 1x LR (BF16)** | **`149.47M`** | **`3.6681` 🏆** | **`35.54` 🏆** | **`90.14` 🏆** | `14.01%` / **`462.32` 🏆** | `27.02%` | `31.78%` | `22.35%` | **`57.94%` 🏆** | **`7.11` 🏆** | **`6.44` 🏆** | [Exp 12](exp-12-iris-1c-v7-025b.md) |
+
+> 历史常识评测中，8819 的 6 个模型实际加载为 FP32，8818 的 6 个模型（含 `v6-init965`）为 BF16。精度核验见[归档 Exp 11](archive/2026-12-27-v6-lr-bisection-void/exp-11-v6-tuning-and-scaling.md)（旧调优记录已作废，仅历史存档）。
+
+> 旧 Exp 11（v6 12L/34L 峰值 LR 二分调优与 1B/3B 放大）已于 2026-12-27 按用户指令**作废归档**，不参与当前决策；见[归档说明](archive/2026-12-27-v6-lr-bisection-void/VOID.md)与当前[交接文档](HANDOFF-v6-tuning-and-scaling.md)。
 
 > **工程效率里程碑（`5a6801c` → `b44a167` → `a571f8f` → `02c033c` → `cfb8590` → `6e26fe5`）**：Phase-2（`02c033c`）将 34L `v5 Plan A` 实训拉升至 `48.2k–52.5k tok/s`（`56.88 GiB`）；**Phase-3 S5（`cfb8590`）**进一步落地在线 Softmax FP32 CE + `50257→50304` 词表对齐 + 68 对 Residual+LN 融合 + 零拷贝打包 SwiGLU（53 核 / 201 特化 `0` spills），将 `mb=32` 推至 **`59.0k tok/s`（`-11.44 GiB` 至 `45.44 GiB`）**、`mb=52` 达 **`61.7k tok/s`**；**`Iris-1C-v6`（`6e26fe5`）**将 5 标量与零参 `S3b` 直接零溢出融合（35 核 / 424 特化 `0` spills、`0` atomics、`0` host syncs），完整 0.25B 954 步实训 **`v6-init965` 仅 `72.04 min / 57.9k tok/s / 46.41 GiB`**、**`v6-init100` 仅 `69.14 min / 60.4k tok/s / 46.41 GiB`**（较 `v5-A` 首版提速 **`+41.9% ~ +48.1%`**、省 **`12.30 GiB`** 显存！）。
 
@@ -87,7 +93,11 @@
 | **B22** | [Exp 10](exp-10-iris-1c-v6-025b.md) (`v5-A` L2–L4 尸检) | 34L Pre-Norm 残差方差膨胀 + `out/hist/ffn` 支路幅值失衡 + 浅层 FFN 过剩（`drop_ffn_L0_10` 反升 LAMBADA） | 恒等残差无深度遗忘收缩，各支路共享固定 `1.0` 增益，`taper=1/3` 浅层偏宽 | [Exp 10](exp-10-iris-1c-v6-025b.md) (`6e26fe5`) | **5 标量解耦残差流（`+170` 标量，`x_init=0.965`）+ `taper=0.60`（严格 `1x LR`）**：12L 暴降 **`-240.60 PPL (1.562×)`**；0.25B 全 34 层 `h_out_rms` 锁稳 `[0.805, 1.261]`，Wiki **`92.19 (-4.20)`**、Slim **`36.35 (-1.47)`**、OpenSLM **`6.92`** 全历史第一！ | **已彻底解决** |
 | **B23** | [Exp 10](exp-10-iris-1c-v6-025b.md) (`v5-A` L2 尸检) | 短头 `dc_over_s64 = 1.5×–7.4×`，拟测后置 RMSNorm / $\sqrt{M}$ 重标定 | 怀疑 64 槽与 1 槽归一化前量纲不匹配 | [Exp 10](exp-10-iris-1c-v6-025b.md) 消融封盘 | `V6_5 / S2_4 / S2_7 / S2_15` 全部系统证伪（LAMBADA 退 `+6.5k..+10.8k`，`S2_15` Wiki `+24.74`），证实原版 `v5` 归一化前对消不可动 | **已证伪并封盘** |
 | **B24** | [Exp 10](exp-10-iris-1c-v6-025b.md) (`v5-A` L5 剖析) | Phase-2 后核心 64 槽扫描仅占 `8.33%`，外围 `V=50257` Turing GEMM / `copy_` / `LayerNorm` / `CE` 吞掉主要算力与 `11+ GiB` | `V=50257` 非对齐退化、全量 logits CE、68 对未融合 LN、双 GEMM SwiGLU | [Exp 10](exp-10-iris-1c-v6-025b.md) (`cfb8590`) | **Phase-3 S5 无损提速**：53 核 / 201 特化 `0` spills；34L `mb=32` `48.2k → 59.0k (+22.4%)`、显存 **`56.88 → 45.44 GiB (-11.44 GiB)`**，`mb=52` 达 **`61.7k`**；`v6` 实训达 `57.9k–60.4k / 46.41 GiB` | **已彻底解决** |
-| **B25** | [Exp 10](exp-10-iris-1c-v6-025b.md) (`v6` 完训 MRI) | ① `v6-init965` 极远距 `d~2020` 寻针回落至 `18.8%`（`L30 er_act_h47=11.9%`）且 steps 10–20 有短暂梯度尖峰（`9.89–10.19`）；② `IntIdx(acc) 5.24` vs `IntIdx(acc_norm) 6.92` 长度偏置，且 `v6` 全程锁死严格 `1x LR` 未做优化器调优 | ① 均匀 `0.965` 初始 `0.965^68≈0.089` 阻尼与末层擦除偏激进；② `ARC-C` 短选项先验及未释放 LR/调度器空间 | 下一阶段（LR 调优 + `v7`） | 已定位完训 34L 分层剖面（浅层 `1.00–1.07`、中层 `0.94–0.97`、末层 `0.78`），为按层初值、末层长头保护与独立 LR/调度器优化指明路线 | **开放（LR 调优 & `v7` 蓝图）** |
+| **B25** | [Exp 10](exp-10-iris-1c-v6-025b.md) (`v6` 完训 MRI) | ① `v6-init965` 极远距 `d~2020` 寻针回落至 `18.8%`（`L30 er_act_h47=11.9%`）；② `IntIdx(acc) 5.24` vs `IntIdx(acc_norm) 6.92` 长度偏置，且严格 `1x LR` 优化器空间未释放 | 末层长头擦除过激 + 静态 `res_out` 挤压致短选项校准偏置 | [Exp 12](exp-12-iris-1c-v7-025b.md) (`feat/iris-1c-v7`) | `v7 Plan A` 将 `L30 er_act_h47` 从 `11.9%` 压回 `0.9%`（`d~2020` 回升至 `21.9%`，Plan B `34.4%`），且 **`IntIdx(acc)` 从 `5.24` 飙升至 `6.44`（14 模型第一）**，与 `IntIdx(norm)=7.11` 双破纪录！ | **架构项已解决（LR 另轨调优）** |
+| **B26** | [Exp 12](exp-12-iris-1c-v7-025b.md) (`v6` 0.25B–3B 诊断) | `res_out_scale` 跨尺度坍缩 `0.416 → 0.145 → 0.107`，`8.91M` `out_proj` 闲置失能 | 无门控内容通路与历史记忆静态抢占残差流 | [Exp 12](exp-12-iris-1c-v7-025b.md) (`feat/iris-1c-v7`) | 对称 `SoftRMSNorm(SiLU(ctx_h))` + 分头 `96→8` 状态协同门控：`res_out` 解放至 `0.760`，中核动态关断比 **`12.7×`**（9/9 层 `r(cg,e_hit)<0`），12L 独降 `-11.60 PPL` | **已彻底解决** |
+| **B27** | [Exp 12](exp-12-iris-1c-v7-025b.md) (`v6` 0.25B–3B 诊断) | 深层 `H4–7` 擦除灭绝（`0–2.2%`）、`L00` 饱和 `91.7%`，`S3b` 键盲致 `Stale/Sig=5.00×` | 擦写门仅看 `u_t` 盲于 `t-1` 寻址键 + ReLU 死区切断梯度 | [Exp 12](exp-12-iris-1c-v7-025b.md) (`feat/iris-1c-v7`) | `u_t+wh` 键值双感知 + `0.25*softplus(4*el)` + `L0` 严零擦：12L 独降 `-10.39 PPL`（超线性协同 `-2.85`）；0.25B 4K `d513-1024` 暴降 `-0.146` 至 `2.846`、合成覆写 **`98.4%`** | **已彻底解决** |
+| **B28–B30** | [Exp 12](exp-12-iris-1c-v7-025b.md) (`v6` 0.25B–3B 诊断) | `H0–3` DC 符号反转 (`B28`)、`H4–7 K=2` 桥接与 `v_first` 僵化 (`B29`)、`e_hit` 漂移与词表范数爆炸 (`B30`) | 共享 Norm 耦合、锐利键 vs 桥接权衡与跨头竞争信息 | [Exp 12](exp-12-iris-1c-v7-025b.md) 消融证伪 | `V7_3..V7_7` 全部 5 项单因子在 12L 严控快筛中退步（`+1.45..+9.87 PPL`, LAM `+3.9%..+9.3%`），确证现有原版设计最优并封盘 | **已证伪并封盘** |
+| **B31** | [Exp 12](exp-12-iris-1c-v7-025b.md) (`v7` 完训 MRI) | ① `v7 Plan A` 合成 8-Key 寻针中短距回落（`L01/L05 er_act_h47=25.9%/24.2%`）；② LAMBADA PPL 历史最低 `462.32` 但 Exact Acc `14.01%` 未超 `v6-100 14.73%` | 浅层软擦除偏激进 + `softplus` 零点微泄漏与残差总保持率 `0.0399` | 下一阶段 (`v8` & 放大) | 已记录 `Plan A` vs `Plan B` 完训剖面与遥测对照，待 `v8` 诊断与独立 LR/放大调优释放 | **开放（`v8` 蓝图）** |
 
 ---
 
@@ -104,7 +114,8 @@
 | 07 | **[Exp 07: Iris-1C-v4 纯原生消融与 12 篇架构调研](exp-07-iris-1c-v4-ablations-and-survey.md)** | v4 消融（已定稿） | Stage 1 + Stage 2 + Plan B 消融：永久否决 RWKV shift（`S2_1` 赢 `S2_3`）与合并投影（`V6 +90.6`），锁死 **`v4` 三件套（按头分层 + 融合槽擦除 + 渐变 FFN & `vg64/og96`）** |
 | 08 | **[Exp 08: Iris-1C-v4 双方案 0.25B 突破百点](exp-08-iris-1c-v4-025b-breakthrough.md)** | `b44a167` | 按头分层 `1..2048` + Triton 融合纯对角槽擦除 + 等参数渐变 FFN；**v4-P1 (`99.13 / 38.49`, `72.0m`) 与 v4-P2 (`97.89 / 38.17`, `81.1m`, `-17.17` vs RWKV-7)** 双双打穿 100 PPL 大关 |
 | 09 | **[Exp 09: Iris-1C-v5 纯原生五件套 0.25B 决战与全代际 LAMBADA 验收](exp-09-iris-1c-v5-025b.md)** | `a571f8f` / `02c033c` | 五层深挖 `B16–B19` + 25 组纯原生消融 + Phase-2 SM80 核融合提速（`02c033c`: `48.2k–52.5k`, `0` spills）；**Plan A (`S2_12`) 登基官方 v5：Wiki `96.39` / Slim `37.81` / LAMBADA `14.46%` (`z=+9.95` vs RWKV-7) / 8-Key `84%/62%/41%`** |
-| 10 | **[Exp 10: Iris-1C-v6 解耦 5 标量残差流、Phase-3 提速与 12 模型六榜 OpenSLM 验收](exp-10-iris-1c-v6-025b.md)** | **`cfb8590` / `6e26fe5`** | 五层法医定位 `B20–B24` + **Phase-3 S5 无损提速（`cfb8590`：`59.0k–61.7k`, `-11.44 GiB`, `0` spills）** + **38 组纯原生消融（12L 严格 `1x LR` `S3_9` 暴降 `-240.60 PPL / 1.562×`）** + 34L 稳态吸引子物理发现；**`v6-init965` 6/8 轴完胜登基官方 `Iris-1C-v6`（Wiki `92.19` / Slim `36.35` / OpenSLM `IntIdx 6.92` 12 模型第一 / 覆写 `87.77%` / 合成覆写 `96.9%` / 4K `4.1557` / `72.0m / 57.9k / 46.41 GiB`）；亚军 `v6-init100` 首破 LAMBADA 500 PPL (`14.73% / 499.42`) & HellaSwag `27.17%` 第一！** |
+| 10 | **[Exp 10: Iris-1C-v6 解耦 5 标量残差流、Phase-3 提速与 12 模型六榜 OpenSLM 验收](exp-10-iris-1c-v6-025b.md)** | `cfb8590` / `6e26fe5` | 五层法医定位 `B20–B24` + Phase-3 S5 无损提速（`59.0k–61.7k`, `-11.44 GiB`）+ 38 组纯原生消融；`v6-init965` 登基官方 `Iris-1C-v6`（Wiki `92.19` / Slim `36.35` / OpenSLM `IntIdx 6.92`）；亚军 `v6-init100` 首破 LAMBADA 500 PPL (`14.73% / 499.42`) |
+| 12 | **[Exp 12: Iris-1C-v7 状态协同分头内容门与键值双感知软擦写（0.25B 14 模型同精度六榜验收）](exp-12-iris-1c-v7-025b.md)** | **`feat/iris-1c-v7`** | 跨尺度 (`0.25B/1B/3B`) 五层诊断 `B26–B30` + 16 组严格 `1x LR` 消融 + 4 核 `0B spill` Triton 融合 + Gate 3A `VERIFIER-PASS`；**Plan A (`architecture-v7-stage-3-plana-s28-34l`, `+0.30M`) 7/8 轴登基官方 `Iris-1C-v7`：Wiki `90.14 (-2.05)` / Slim `35.54 (-0.81)` / LAMBADA `462.32 PPL` 历史新低 / 严格 BF16 OpenSLM `IntIdx(norm) 7.11` & `IntIdx(acc) 6.44` 双创 14 模型第一 / 4K `4.1089` / 合成覆写 `98.4%` / 12.7× 动态内容门关断**；双决赛模型均已完成 HF 独立分支归档与 verify-then-prune |
 
 ---
 
@@ -115,4 +126,4 @@
 - **前馈网络与 Phase-3 零拷贝打包 SwiGLU**：[`models/utils/denseSwiGLU.py`](../models/utils/denseSwiGLU.py)（[`_FusedSiLUMul`](../models/utils/denseSwiGLU.py#L137)、[`_FusedGateUpSiLUMul`](../models/utils/denseSwiGLU.py#L168)、[`DenseSwiGLU`](../models/utils/denseSwiGLU.py#L290)）
 - **批量 Muon 与严格 `1x LR` 优化器分组**：[`training/muon.py`](../training/muon.py)（`_newton_schulz_batched`, `Muon`）、[`training/core.py`](../training/core.py)（`CountedMuon`, [`make_optimizer`](../training/core.py#L34) 含 `is_v5_adam` + 5 标量严格 `1x LR` `wd=0.0` 路由 [`#L61-L97`](../training/core.py#L61-L97), `lr_at`, `micro_plan`）
 - **训练与评测入口**：[`train.py`](../train.py)（含 `--use-decoupled-residual-stream`, `--residual-x-init`, `--use-content-aware-write-erase` [`#L100-L102`](../train.py#L100-L102)）、[`training/engine.py`](../training/engine.py)、[`evaluate.py`](../evaluate.py)、[`evaluation/inputs.py`](../evaluation/inputs.py)、[`evaluation/protocol.json`](../evaluation/protocol.json)
-- **交接文档**:[HANDOFF-v6-tuning-and-scaling.md](HANDOFF-v6-tuning-and-scaling.md)(v6 超参调优与 1B/3B tokens 放大)
+- **交接文档**:[HANDOFF-v6-tuning-and-scaling.md](HANDOFF-v6-tuning-and-scaling.md)(μP d_model=128 × 1B token × 7 次 LR 快筛；旧 12L/34L 二分已作废归档)
