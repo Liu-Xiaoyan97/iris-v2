@@ -73,6 +73,7 @@ def make_optimizer(model, p):
                 "res_ffn_scale",
                 "res_hist_scale",
                 "res_out_scale",
+                "content_norm_weight",
             )
             or name.endswith(
                 (
@@ -86,6 +87,7 @@ def make_optimizer(model, p):
                     ".res_ffn_scale",
                     ".res_hist_scale",
                     ".res_out_scale",
+                    ".content_norm_weight",
                 )
             )
         )

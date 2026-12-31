@@ -121,6 +121,10 @@ def arguments():
     cli.add_argument("--use-decoupled-residual-stream", action="store_true")
     cli.add_argument("--residual-x-init", type=float, default=1.0)
     cli.add_argument("--use-content-aware-write-erase", action="store_true")
+    # Iris-1C-v7 opt-in enhancements (all default False / "head" for v3..v6 backward compatibility)
+    cli.add_argument("--coord-content-gate", action="store_true")
+    cli.add_argument("--coord-content-gate-mode", choices=("head", "channel"), default="head")
+    cli.add_argument("--dual-key-softerase", action="store_true")
 
     args = cli.parse_args()
     if args.min_lr is not None and args.min_lr_ratio is not None:
@@ -183,6 +187,9 @@ def arguments():
         use_decoupled_residual_stream=args.use_decoupled_residual_stream,
         residual_x_init=args.residual_x_init,
         use_content_aware_write_erase=args.use_content_aware_write_erase,
+        use_coord_content_gate=args.coord_content_gate,
+        coord_content_gate_mode=args.coord_content_gate_mode,
+        use_dual_key_softerase=args.dual_key_softerase,
     )
 
     p = dict(
