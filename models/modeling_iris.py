@@ -49,6 +49,7 @@ if _HAS_TRITON:
     @triton.jit
     def _ce_online_softmax_fwd_kernel(
         logits_ptr,
+        bias_ptr,
         targets_ptr,
         lse_ptr,
         loss_ptr,
@@ -57,6 +58,7 @@ if _HAS_TRITON:
         STRIDE_V,
         IGNORE_INDEX: tl.constexpr,
         NEG_INF: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
         BLOCK_V: tl.constexpr,
     ):
         """Zero-spill online-softmax FP32 cross-entropy forward directly from BF16/FP16/FP32 logits."""
@@ -70,6 +72,9 @@ if _HAS_TRITON:
             offs_0 = tl.arange(0, BLOCK_V)
             mask_0 = offs_0 < V
             x0 = tl.load(row_ptr + offs_0, mask=mask_0, other=NEG_INF).to(tl.float32)
+            if HAS_BIAS:
+                b0 = tl.load(bias_ptr + offs_0, mask=mask_0, other=0.0).to(tl.float32)
+                x0 = tl.where(mask_0, x0 + b0, NEG_INF)
             m = tl.max(x0, axis=0)
             diff0 = tl.where(mask_0, x0 - m, NEG_INF)
             d = tl.sum(tl.exp(diff0), axis=0)
@@ -77,6 +82,9 @@ if _HAS_TRITON:
                 offs_v = v_start + tl.arange(0, BLOCK_V)
                 mask_v = offs_v < V
                 x = tl.load(row_ptr + offs_v, mask=mask_v, other=NEG_INF).to(tl.float32)
+                if HAS_BIAS:
+                    bv = tl.load(bias_ptr + offs_v, mask=mask_v, other=0.0).to(tl.float32)
+                    x = tl.where(mask_v, x + bv, NEG_INF)
                 block_m = tl.max(x, axis=0)
                 m_new = tl.maximum(m, block_m)
                 alpha = tl.exp(tl.where(m == m_new, 0.0, m - m_new))
@@ -86,6 +94,8 @@ if _HAS_TRITON:
             lse = m + tl.log(d)
             valid_tgt = (target >= 0) & (target < V)
             x_tgt = tl.load(row_ptr + target, mask=valid_tgt, other=0.0).to(tl.float32)
+            if HAS_BIAS:
+                x_tgt = x_tgt + tl.load(bias_ptr + target, mask=valid_tgt, other=0.0).to(tl.float32)
             loss = lse - x_tgt
             tl.store(lse_ptr + row, lse)
             tl.store(loss_ptr + row, loss)
@@ -93,6 +103,7 @@ if _HAS_TRITON:
     @triton.jit
     def _ce_online_softmax_bwd_kernel(
         logits_ptr,
+        bias_ptr,
         targets_ptr,
         lse_ptr,
         grad_scale_ptr,
@@ -100,6 +111,7 @@ if _HAS_TRITON:
         V,
         STRIDE_V,
         IGNORE_INDEX: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
         BLOCK_V: tl.constexpr,
     ):
         """Zero-spill, zero-atomic in-place CE backward writing d_logits in logits' native dtype."""
@@ -120,6 +132,9 @@ if _HAS_TRITON:
                 mask_v = offs_v < V
                 mask_store = offs_v < STRIDE_V
                 x = tl.load(row_ptr + offs_v, mask=mask_v, other=0.0).to(tl.float32)
+                if HAS_BIAS:
+                    bv = tl.load(bias_ptr + offs_v, mask=mask_v, other=0.0).to(tl.float32)
+                    x = x + bv
                 p = tl.exp(x - lse)
                 dx = tl.where(
                     mask_v, tl.where(offs_v.to(tl.int64) == target, p - 1.0, p) * gscale, 0.0
@@ -797,13 +812,14 @@ def _ce_chunk_plan(batch_size: int, end: int, chunk_size: int) -> tuple[str, int
 
 
 class _FusedChunkedLinearCE(torch.autograd.Function):
-    """Fused chunked linear projection + online-softmax FP32 CE with zero FP32 logit materialization."""
+    """Fused chunked linear projection (+ optional bias) + online-softmax FP32 CE with zero FP32 logit materialization."""
 
     @staticmethod
     def forward(
         ctx,
         hidden_states: torch.Tensor,
         weight: torch.Tensor,
+        bias: torch.Tensor | None,
         labels: torch.Tensor,
         chunk_size: int,
         labels_shifted: bool,
@@ -818,19 +834,25 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
         V = weight.size(0)
         offset = 0 if labels_shifted else 1
         end = T - offset
+        has_bias = bias is not None
 
         if B == 0:
             loss = torch.zeros((), device=hidden_states.device, dtype=torch.float32)
             ctx.empty = True
+            ctx.has_bias = has_bias
             ctx.hidden_shape = hidden_states.shape
             ctx.hidden_dtype = hidden_states.dtype
             ctx.weight_shape = weight.shape
             ctx.weight_dtype = weight.dtype
+            ctx.bias_shape = bias.shape if has_bias else ()
+            ctx.bias_dtype = bias.dtype if has_bias else torch.float32
             return loss
 
         mode, step, max_n = _ce_chunk_plan(B, end, chunk_size)
         block_v = 2048 if V >= 2048 else max(16, triton.next_power_of_2(V))
         nw = 8 if block_v >= 2048 else 4
+        dummy = hidden_states.new_empty(1)
+        b_c = bias.contiguous() if has_bias else dummy
 
         with torch.autocast(device_type="cuda", enabled=False):
             h_valid = hidden_states[:, :end, :].to(gemm_dtype).contiguous()
@@ -854,6 +876,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                     torch.mm(h_c, w_gemm.t(), out=logits_c)
                     _ce_online_softmax_fwd_kernel[(n_len,)](
                         logits_c,
+                        b_c,
                         t_c,
                         lse_all[n0 : n0 + n_len],
                         losses_buf[:n_len],
@@ -862,6 +885,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                         v_pad,
                         IGNORE_INDEX=-100,
                         NEG_INF=_CE_NEG_INF,
+                        HAS_BIAS=has_bias,
                         BLOCK_V=block_v,
                         num_warps=nw,
                     )
@@ -877,6 +901,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                     torch.mm(h_c, w_gemm.t(), out=logits_c)
                     _ce_online_softmax_fwd_kernel[(n_len,)](
                         logits_c,
+                        b_c,
                         t_c,
                         lse_all[n_cursor : n_cursor + n_len],
                         losses_buf[:n_len],
@@ -885,6 +910,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                         v_pad,
                         IGNORE_INDEX=-100,
                         NEG_INF=_CE_NEG_INF,
+                        HAS_BIAS=has_bias,
                         BLOCK_V=block_v,
                         num_warps=nw,
                     )
@@ -894,6 +920,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
             loss = ce_sum / n_valid.clamp_min(1).to(torch.float32)
 
         ctx.empty = False
+        ctx.has_bias = has_bias
         ctx.T = T
         ctx.offset = offset
         ctx.end = end
@@ -903,7 +930,8 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
         ctx.gemm_dtype = gemm_dtype
         ctx.hidden_dtype = hidden_states.dtype
         ctx.weight_dtype = weight.dtype
-        ctx.save_for_backward(h_valid, weight, t_valid, lse_all, n_valid)
+        ctx.bias_dtype = bias.dtype if has_bias else torch.float32
+        ctx.save_for_backward(h_valid, weight, b_c, t_valid, lse_all, n_valid)
         return loss
 
     @staticmethod
@@ -919,9 +947,14 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                 if ctx.needs_input_grad[1]
                 else None
             )
-            return dh, dw, None, None, None
+            db = (
+                torch.zeros(ctx.bias_shape, device=grad_out.device, dtype=ctx.bias_dtype)
+                if (ctx.has_bias and ctx.needs_input_grad[2])
+                else None
+            )
+            return dh, dw, db, None, None, None
 
-        h_valid, weight, t_valid, lse_all, n_valid = ctx.saved_tensors
+        h_valid, weight, b_c, t_valid, lse_all, n_valid = ctx.saved_tensors
         B, end, H = h_valid.shape
         V = weight.size(0)
         T = ctx.T
@@ -932,9 +965,10 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
         gemm_dtype = ctx.gemm_dtype
         need_dh = ctx.needs_input_grad[0]
         need_dw = ctx.needs_input_grad[1]
+        need_db = ctx.has_bias and ctx.needs_input_grad[2]
 
-        if not need_dh and not need_dw:
-            return None, None, None, None, None
+        if not need_dh and not need_dw and not need_db:
+            return None, None, None, None, None, None
 
         block_v = 2048 if V >= 2048 else max(16, triton.next_power_of_2(V))
         nw = 8 if block_v >= 2048 else 4
@@ -974,6 +1008,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                 dh_buf = None
 
             dw_acc = None
+            db_acc = None
             dw_chunk_buf = (
                 torch.empty((v_pad, H), device=h_valid.device, dtype=gemm_dtype)
                 if (need_dw and gemm_dtype != torch.float32)
@@ -992,6 +1027,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                     torch.mm(h_c, w_gemm.t(), out=logits_c)
                     _ce_online_softmax_bwd_kernel[(n_len,)](
                         logits_c,
+                        b_c,
                         t_c,
                         lse_all[n0 : n0 + n_len],
                         grad_scale_1d,
@@ -999,9 +1035,16 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                         V,
                         v_pad,
                         IGNORE_INDEX=-100,
+                        HAS_BIAS=ctx.has_bias,
                         BLOCK_V=block_v,
                         num_warps=nw,
                     )
+                    if need_db:
+                        db_chunk = logits_c[:, :V].sum(dim=0, dtype=torch.float32)
+                        if db_acc is None:
+                            db_acc = db_chunk
+                        else:
+                            db_acc.add_(db_chunk)
                     if need_dh:
                         if direct_dh:
                             torch.mm(logits_c, w_gemm, out=d_hidden[b0:b1].view(n_len, H))
@@ -1036,6 +1079,7 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                     torch.mm(h_c, w_gemm.t(), out=logits_c)
                     _ce_online_softmax_bwd_kernel[(n_len,)](
                         logits_c,
+                        b_c,
                         t_c,
                         lse_all[n_cursor : n_cursor + n_len],
                         grad_scale_1d,
@@ -1043,9 +1087,16 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
                         V,
                         v_pad,
                         IGNORE_INDEX=-100,
+                        HAS_BIAS=ctx.has_bias,
                         BLOCK_V=block_v,
                         num_warps=nw,
                     )
+                    if need_db:
+                        db_chunk = logits_c[:, :V].sum(dim=0, dtype=torch.float32)
+                        if db_acc is None:
+                            db_acc = db_chunk
+                        else:
+                            db_acc.add_(db_chunk)
                     if need_dh:
                         torch.mm(logits_c, w_gemm, out=dh_buf[:n_len])
                         if scale_in_fp32:
@@ -1077,12 +1128,23 @@ class _FusedChunkedLinearCE(torch.autograd.Function):
             else:
                 d_weight = None
 
-        return d_hidden, d_weight, None, None, None
+            if need_db:
+                if db_acc is not None:
+                    if scale_in_fp32:
+                        db_acc = db_acc * grad_scale_val
+                    d_bias = db_acc.to(ctx.bias_dtype).contiguous()
+                else:
+                    d_bias = torch.zeros((V,), device=h_valid.device, dtype=ctx.bias_dtype)
+            else:
+                d_bias = None
+
+        return d_hidden, d_weight, d_bias, None, None, None
 
 
 def _fused_chunked_linear_ce_no_grad(
     hidden_states: torch.Tensor,
     weight: torch.Tensor,
+    bias: torch.Tensor | None,
     labels: torch.Tensor,
     chunk_size: int,
     labels_shifted: bool,
@@ -1100,9 +1162,12 @@ def _fused_chunked_linear_ce_no_grad(
     if B == 0:
         return torch.zeros((), device=hidden_states.device, dtype=torch.float32)
 
+    has_bias = bias is not None
     mode, step, max_n = _ce_chunk_plan(B, end, chunk_size)
     block_v = 2048 if V >= 2048 else max(16, triton.next_power_of_2(V))
     nw = 8 if block_v >= 2048 else 4
+    dummy = hidden_states.new_empty(1)
+    b_c = bias.contiguous() if has_bias else dummy
 
     with torch.autocast(device_type="cuda", enabled=False):
         h_valid = hidden_states[:, :end, :].to(gemm_dtype).contiguous()
@@ -1125,6 +1190,7 @@ def _fused_chunked_linear_ce_no_grad(
                 torch.mm(h_c, w_gemm.t(), out=logits_c)
                 _ce_online_softmax_fwd_kernel[(n_len,)](
                     logits_c,
+                    b_c,
                     t_c,
                     lse_buf[:n_len],
                     losses_buf[:n_len],
@@ -1133,6 +1199,7 @@ def _fused_chunked_linear_ce_no_grad(
                     v_pad,
                     IGNORE_INDEX=-100,
                     NEG_INF=_CE_NEG_INF,
+                    HAS_BIAS=has_bias,
                     BLOCK_V=block_v,
                     num_warps=nw,
                 )
@@ -1147,6 +1214,7 @@ def _fused_chunked_linear_ce_no_grad(
                 torch.mm(h_c, w_gemm.t(), out=logits_c)
                 _ce_online_softmax_fwd_kernel[(n_len,)](
                     logits_c,
+                    b_c,
                     t_c,
                     lse_buf[:n_len],
                     losses_buf[:n_len],
@@ -1155,6 +1223,7 @@ def _fused_chunked_linear_ce_no_grad(
                     v_pad,
                     IGNORE_INDEX=-100,
                     NEG_INF=_CE_NEG_INF,
+                    HAS_BIAS=has_bias,
                     BLOCK_V=block_v,
                     num_warps=nw,
                 )
@@ -1200,6 +1269,7 @@ except ImportError:
             return cls.from_dict(json.loads(path.read_text(encoding="utf-8")), **kwargs)
 
 from .utils import DenseSwiGLU, Mixer
+from .utils.causalKernelMixer import _fused_ec_bus_step
 
 
 def _validate_positive_int(name: str, value: Any):
@@ -1281,6 +1351,13 @@ class IrisConfig(PretrainedConfig):
         use_coord_content_gate: bool = False,
         coord_content_gate_mode: str = "head",
         use_dual_key_softerase: bool = False,
+        # Iris-1C-v8 opt-in pure-Iris enhancements (all default False for v3..v7 compatibility)
+        use_h47_steep_shifted_erase: bool = False,
+        use_lm_head_bias: bool = False,
+        use_agree_sym_skips: bool = False,
+        use_cross_layer_control_bus: bool = False,
+        use_ec_cumulative_bus: bool = False,
+        use_leaky_silu_slot: bool = False,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -1392,9 +1469,52 @@ class IrisConfig(PretrainedConfig):
             ("use_content_aware_write_erase", use_content_aware_write_erase),
             ("use_coord_content_gate", use_coord_content_gate),
             ("use_dual_key_softerase", use_dual_key_softerase),
+            ("use_h47_steep_shifted_erase", use_h47_steep_shifted_erase),
+            ("use_lm_head_bias", use_lm_head_bias),
+            ("use_agree_sym_skips", use_agree_sym_skips),
+            ("use_cross_layer_control_bus", use_cross_layer_control_bus),
+            ("use_ec_cumulative_bus", use_ec_cumulative_bus),
+            ("use_leaky_silu_slot", use_leaky_silu_slot),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}")
+        if use_h47_steep_shifted_erase and (
+            not use_dual_key_softerase or not use_h47_sparse_coupled_erase
+        ):
+            raise ValueError(
+                "use_h47_steep_shifted_erase=True requires use_dual_key_softerase=True "
+                "and use_h47_sparse_coupled_erase=True"
+            )
+        if use_leaky_silu_slot and (not use_h47_sparse_coupled_erase or num_slots == 1):
+            raise ValueError(
+                "use_leaky_silu_slot=True requires use_h47_sparse_coupled_erase=True and num_slots > 1"
+            )
+        if use_agree_sym_skips and (
+            not use_coord_content_gate
+            or coord_content_gate_mode != "head"
+            or not use_state_aware_out_gate
+            or num_slots == 1
+            or out_gate_rank == 0
+        ):
+            raise ValueError(
+                "use_agree_sym_skips=True requires use_coord_content_gate=True "
+                "(coord_content_gate_mode='head'), use_state_aware_out_gate=True, "
+                "num_slots > 1, and out_gate_rank > 0"
+            )
+        if use_cross_layer_control_bus and (
+            not use_agree_sym_skips
+            or not use_bandsplit_conv
+            or decay_lora_rank == 0
+            or not use_value_residual
+            or not use_dual_key_softerase
+        ):
+            raise ValueError(
+                "use_cross_layer_control_bus=True requires use_agree_sym_skips=True, "
+                "use_bandsplit_conv=True, decay_lora_rank > 0, use_value_residual=True, "
+                "and use_dual_key_softerase=True"
+            )
+        if use_ec_cumulative_bus and not use_cross_layer_control_bus:
+            raise ValueError("use_ec_cumulative_bus=True requires use_cross_layer_control_bus=True")
         if coord_content_gate_mode not in ("head", "channel"):
             raise ValueError(
                 f"coord_content_gate_mode must be 'head' or 'channel', got {coord_content_gate_mode!r}"
@@ -1524,6 +1644,12 @@ class IrisConfig(PretrainedConfig):
         self.use_coord_content_gate = use_coord_content_gate
         self.coord_content_gate_mode = coord_content_gate_mode
         self.use_dual_key_softerase = use_dual_key_softerase
+        self.use_h47_steep_shifted_erase = use_h47_steep_shifted_erase
+        self.use_lm_head_bias = use_lm_head_bias
+        self.use_agree_sym_skips = use_agree_sym_skips
+        self.use_cross_layer_control_bus = use_cross_layer_control_bus
+        self.use_ec_cumulative_bus = use_ec_cumulative_bus
+        self.use_leaky_silu_slot = use_leaky_silu_slot
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -1614,27 +1740,63 @@ class Block(nn.Module):
         use_cache: bool = False,
         value_first: torch.Tensor | None = None,
         return_value_first: bool = False,
+        prev_ec: torch.Tensor | None = None,
+        prev_ec_bus: torch.Tensor | None = None,
+        prev_og: torch.Tensor | None = None,
+        return_bus_state: bool = False,
+        prev_ec_in: torch.Tensor | None = None,
     ):
         ln1_x = (
             _fused_layernorm(x, self.ln1.weight, self.ln1.bias, self.ln1.eps)
             if _ln_is_fusable(self.ln1, x)
             else self.ln1(x)
         )
-        mixed = self.mixer(
-            ln1_x,
-            past_key_value=past_key_value,
-            use_cache=use_cache,
-            value_first=value_first,
-            return_value_first=return_value_first,
-        )
+        if (
+            return_bus_state
+            or prev_ec is not None
+            or prev_ec_bus is not None
+            or prev_ec_in is not None
+            or prev_og is not None
+        ):
+            mixed = self.mixer(
+                ln1_x,
+                past_key_value=past_key_value,
+                use_cache=use_cache,
+                value_first=value_first,
+                return_value_first=return_value_first,
+                prev_ec=prev_ec,
+                prev_ec_bus=prev_ec_bus,
+                prev_og=prev_og,
+                return_bus_state=return_bus_state,
+                prev_ec_in=prev_ec_in,
+            )
+        else:
+            mixed = self.mixer(
+                ln1_x,
+                past_key_value=past_key_value,
+                use_cache=use_cache,
+                value_first=value_first,
+                return_value_first=return_value_first,
+            )
         cache = None
         next_value_first = value_first
-        if use_cache and return_value_first:
-            mixed, cache, next_value_first = mixed
-        elif use_cache:
-            mixed, cache = mixed
-        elif return_value_first:
-            mixed, next_value_first = mixed
+        bus_state = None
+        if return_bus_state:
+            if use_cache and return_value_first:
+                mixed, cache, next_value_first, bus_state = mixed
+            elif use_cache:
+                mixed, cache, bus_state = mixed
+            elif return_value_first:
+                mixed, next_value_first, bus_state = mixed
+            else:
+                mixed, bus_state = mixed
+        else:
+            if use_cache and return_value_first:
+                mixed, cache, next_value_first = mixed
+            elif use_cache:
+                mixed, cache = mixed
+            elif return_value_first:
+                mixed, next_value_first = mixed
         if isinstance(self.resid_drop, nn.Identity) and _ln_is_fusable(self.ln2, x) and mixed.is_cuda:
             x, ln2_x = _fused_residual_layernorm(
                 x,
@@ -1650,6 +1812,14 @@ class Block(nn.Module):
             x = _scaled_residual_add(x, self.resid_drop(mixed), self.res_xm_scale, None)
             ffn_out = self.resid_drop(self.ffn(self.ln2(x)))
             x = _scaled_residual_add(x, ffn_out, self.res_xf_scale, self.res_ffn_scale)
+        if return_bus_state:
+            if use_cache and return_value_first:
+                return x, cache, next_value_first, bus_state
+            if use_cache:
+                return x, cache, bus_state
+            if return_value_first:
+                return x, next_value_first, bus_state
+            return x, bus_state
         if use_cache and return_value_first:
             return x, cache, next_value_first
         if use_cache:
@@ -1674,7 +1844,11 @@ class IrisForCausalLM(nn.Module):
             [Block(config, layer_id=i) for i in range(config.num_hidden_layers)]
         )
         self.norm_before_lm_head = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
-        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+        self.lm_head = nn.Linear(
+            config.hidden_size,
+            config.vocab_size,
+            bias=bool(getattr(config, "use_lm_head_bias", False)),
+        )
 
         self._init_rwkv7_weights()
         if config.tie_word_embeddings:
@@ -1691,6 +1865,8 @@ class IrisForCausalLM(nn.Module):
             vocab_size, hidden_size = self.config.vocab_size, self.config.hidden_size
             scale = 0.5 * math.sqrt(vocab_size / hidden_size) if vocab_size > hidden_size else 0.5
             nn.init.orthogonal_(self.lm_head.weight, gain=scale)
+        if self.lm_head.bias is not None:
+            nn.init.zeros_(self.lm_head.bias)
 
         for block in self.block:
             # FFN (analogous to RWKV-7 CMix: input projs orthogonal, output proj zero).
@@ -1789,6 +1965,29 @@ class IrisForCausalLM(nn.Module):
                 nn.init.orthogonal_(block.mixer.content_gate_up.weight, gain=0.1)
                 nn.init.constant_(block.mixer.content_gate_up.bias, 0.5)
 
+            # Initialize Iris-1C-v8 opt-in modules to exact zero (consumes zero RNG when off).
+            mx = block.mixer
+            for attr in (
+                "agree_energy_proj",
+                "cg_direct_skip",
+                "og_direct_skip",
+                "prev_ec_beta_proj",
+                "prev_ec_erase_proj",
+                "prev_ec_og_proj",
+                "prev_ec_decay_proj",
+                "prev_ec_vg_proj",
+                "prev_ec_og_skip",
+                "prev_ec_cg_skip",
+                "prev_og_highway_proj",
+                "prev_og_beta_proj",
+                "prev_og_erase_proj",
+            ):
+                mod = getattr(mx, attr, None)
+                if mod is not None:
+                    nn.init.zeros_(mod.weight)
+            if getattr(mx, "ec_bus_alpha", None) is not None:
+                nn.init.zeros_(mx.ec_bus_alpha)
+
     def tie_weights(self):
         self.lm_head.weight = self.we.weight
 
@@ -1810,7 +2009,13 @@ class IrisForCausalLM(nn.Module):
             and hidden_states.is_cuda
             and self.lm_head.weight.is_cuda
             and labels.is_cuda
-            and self.lm_head.bias is None
+            and (
+                self.lm_head.bias is None
+                or (
+                    self.lm_head.bias.is_cuda
+                    and self.lm_head.bias.dtype in (torch.float32, torch.bfloat16, torch.float16)
+                )
+            )
             and not self.lm_head._forward_hooks
             and not self.lm_head._forward_pre_hooks
             and not self.lm_head._backward_hooks
@@ -1820,12 +2025,15 @@ class IrisForCausalLM(nn.Module):
             and self.lm_head.weight.dtype in (torch.float32, torch.bfloat16, torch.float16)
         ):
             need_grad = torch.is_grad_enabled() and (
-                hidden_states.requires_grad or self.lm_head.weight.requires_grad
+                hidden_states.requires_grad
+                or self.lm_head.weight.requires_grad
+                or (self.lm_head.bias is not None and self.lm_head.bias.requires_grad)
             )
             if need_grad:
                 return _FusedChunkedLinearCE.apply(
                     hidden_states,
                     self.lm_head.weight,
+                    self.lm_head.bias,
                     labels,
                     self.config.ce_chunk_size,
                     bool(labels_shifted),
@@ -1833,6 +2041,7 @@ class IrisForCausalLM(nn.Module):
             return _fused_chunked_linear_ce_no_grad(
                 hidden_states,
                 self.lm_head.weight,
+                self.lm_head.bias,
                 labels,
                 self.config.ce_chunk_size,
                 bool(labels_shifted),
@@ -1900,13 +2109,20 @@ class IrisForCausalLM(nn.Module):
 
         cache = [] if use_cache else None
         use_value_residual = bool(self.config.use_value_residual) and self.config.num_slots > 1
+        use_control_bus = bool(getattr(self.config, "use_cross_layer_control_bus", False))
+        use_ec_bus = bool(getattr(self.config, "use_ec_cumulative_bus", False)) and use_control_bus
         value_first = None
+        prev_ec = None
+        prev_ec_bus = None
+        prev_ec_in = None
+        prev_og = None
         num_blocks = len(self.block)
         pre_ln1: torch.Tensor | None = None
         final_norm_done = False
 
         for i, block in enumerate(self.block):
             past_key_value = past_key_values[i] if past_key_values is not None else None
+            bus_state = None
             if self._block_can_chain_fused_ln(block, x):
                 ln1_x = (
                     pre_ln1
@@ -1914,21 +2130,45 @@ class IrisForCausalLM(nn.Module):
                     else _fused_layernorm(x, block.ln1.weight, block.ln1.bias, block.ln1.eps)
                 )
                 pre_ln1 = None
-                mixed = block.mixer(
-                    ln1_x,
-                    past_key_value=past_key_value,
-                    use_cache=use_cache,
-                    value_first=value_first,
-                    return_value_first=use_value_residual,
-                )
-                if use_cache and use_value_residual:
-                    mixed, block_cache, value_first = mixed
-                    cache.append(block_cache)
-                elif use_cache:
-                    mixed, block_cache = mixed
-                    cache.append(block_cache)
-                elif use_value_residual:
-                    mixed, value_first = mixed
+                if use_control_bus:
+                    mixed = block.mixer(
+                        ln1_x,
+                        past_key_value=past_key_value,
+                        use_cache=use_cache,
+                        value_first=value_first,
+                        return_value_first=use_value_residual,
+                        prev_ec=(None if use_ec_bus else prev_ec),
+                        prev_ec_bus=None,
+                        prev_og=prev_og,
+                        return_bus_state=True,
+                        prev_ec_in=(prev_ec_in if use_ec_bus else None),
+                    )
+                    if use_cache and use_value_residual:
+                        mixed, block_cache, value_first, bus_state = mixed
+                        cache.append(block_cache)
+                    elif use_cache:
+                        mixed, block_cache, bus_state = mixed
+                        cache.append(block_cache)
+                    elif use_value_residual:
+                        mixed, value_first, bus_state = mixed
+                    else:
+                        mixed, bus_state = mixed
+                else:
+                    mixed = block.mixer(
+                        ln1_x,
+                        past_key_value=past_key_value,
+                        use_cache=use_cache,
+                        value_first=value_first,
+                        return_value_first=use_value_residual,
+                    )
+                    if use_cache and use_value_residual:
+                        mixed, block_cache, value_first = mixed
+                        cache.append(block_cache)
+                    elif use_cache:
+                        mixed, block_cache = mixed
+                        cache.append(block_cache)
+                    elif use_value_residual:
+                        mixed, value_first = mixed
 
                 x_mid, ln2_x = _fused_residual_layernorm(
                     x,
@@ -1974,7 +2214,30 @@ class IrisForCausalLM(nn.Module):
                     )
             else:
                 pre_ln1 = None
-                if use_value_residual:
+                if use_control_bus:
+                    out = block(
+                        x,
+                        past_key_value=past_key_value,
+                        use_cache=use_cache,
+                        value_first=value_first,
+                        return_value_first=use_value_residual,
+                        prev_ec=(None if use_ec_bus else prev_ec),
+                        prev_ec_bus=None,
+                        prev_og=prev_og,
+                        return_bus_state=True,
+                        prev_ec_in=(prev_ec_in if use_ec_bus else None),
+                    )
+                    if use_cache and use_value_residual:
+                        x, block_cache, value_first, bus_state = out
+                        cache.append(block_cache)
+                    elif use_cache:
+                        x, block_cache, bus_state = out
+                        cache.append(block_cache)
+                    elif use_value_residual:
+                        x, value_first, bus_state = out
+                    else:
+                        x, bus_state = out
+                elif use_value_residual:
                     out = block(
                         x,
                         past_key_value=past_key_value,
@@ -1994,6 +2257,23 @@ class IrisForCausalLM(nn.Module):
                         cache.append(block_cache)
                     else:
                         x = out
+
+            if use_control_bus and bus_state is not None:
+                cur_ec, cur_og = bus_state
+                if use_ec_bus:
+                    if i + 1 < num_blocks:
+                        if prev_ec_bus is None:
+                            prev_ec_bus = cur_ec
+                            prev_ec_in = torch.cat((cur_ec, cur_ec), dim=-1)
+                        else:
+                            prev_ec_bus, prev_ec_in = _fused_ec_bus_step(
+                                prev_ec_bus,
+                                cur_ec,
+                                self.block[i + 1].mixer.ec_bus_alpha,
+                            )
+                else:
+                    prev_ec = cur_ec
+                prev_og = cur_og
 
         if not final_norm_done:
             if _ln_is_fusable(self.norm_before_lm_head, x):

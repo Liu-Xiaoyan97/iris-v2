@@ -125,6 +125,13 @@ def arguments():
     cli.add_argument("--coord-content-gate", action="store_true")
     cli.add_argument("--coord-content-gate-mode", choices=("head", "channel"), default="head")
     cli.add_argument("--dual-key-softerase", action="store_true")
+    # Iris-1C-v8 opt-in enhancements (all default False for v3..v7 backward compatibility)
+    cli.add_argument("--h47-steep-shifted-erase", action="store_true")
+    cli.add_argument("--lm-head-bias", action="store_true")
+    cli.add_argument("--agree-sym-skips", action="store_true")
+    cli.add_argument("--cross-layer-control-bus", action="store_true")
+    cli.add_argument("--ec-cumulative-bus", action="store_true")
+    cli.add_argument("--leaky-silu-slot", action="store_true")
 
     args = cli.parse_args()
     if args.min_lr is not None and args.min_lr_ratio is not None:
@@ -190,6 +197,12 @@ def arguments():
         use_coord_content_gate=args.coord_content_gate,
         coord_content_gate_mode=args.coord_content_gate_mode,
         use_dual_key_softerase=args.dual_key_softerase,
+        use_h47_steep_shifted_erase=args.h47_steep_shifted_erase,
+        use_lm_head_bias=args.lm_head_bias,
+        use_agree_sym_skips=args.agree_sym_skips,
+        use_cross_layer_control_bus=args.cross_layer_control_bus,
+        use_ec_cumulative_bus=args.ec_cumulative_bus,
+        use_leaky_silu_slot=args.leaky_silu_slot,
     )
 
     p = dict(
@@ -258,20 +271,46 @@ def enable_recompute(model, n):
             use_cache=False,
             value_first=None,
             return_value_first=False,
+            prev_ec=None,
+            prev_ec_bus=None,
+            prev_og=None,
+            return_bus_state=False,
+            prev_ec_in=None,
             _forward=original,
         ):
             if torch.is_grad_enabled() and not use_cache and past_key_value is None:
-                if value_first is None:
-                    return checkpoint(
-                        lambda x_: _forward(x_, None, False, None, return_value_first),
-                        x,
-                        use_reentrant=False,
-                        preserve_rng_state=True,
+                opt_names = []
+                opt_vals = []
+                for nm, val in (
+                    ("value_first", value_first),
+                    ("prev_ec", prev_ec),
+                    ("prev_ec_bus", prev_ec_bus),
+                    ("prev_og", prev_og),
+                    ("prev_ec_in", prev_ec_in),
+                ):
+                    if val is not None:
+                        opt_names.append(nm)
+                        opt_vals.append(val)
+
+                def _fn(x_, *extras):
+                    kw = dict(zip(opt_names, extras))
+                    return _forward(
+                        x_,
+                        past_key_value=None,
+                        use_cache=False,
+                        value_first=kw.get("value_first"),
+                        return_value_first=return_value_first,
+                        prev_ec=kw.get("prev_ec"),
+                        prev_ec_bus=kw.get("prev_ec_bus"),
+                        prev_og=kw.get("prev_og"),
+                        return_bus_state=return_bus_state,
+                        prev_ec_in=kw.get("prev_ec_in"),
                     )
+
                 return checkpoint(
-                    lambda x_, vf_: _forward(x_, None, False, vf_, return_value_first),
+                    _fn,
                     x,
-                    value_first,
+                    *opt_vals,
                     use_reentrant=False,
                     preserve_rng_state=True,
                 )
@@ -281,6 +320,11 @@ def enable_recompute(model, n):
                 use_cache=use_cache,
                 value_first=value_first,
                 return_value_first=return_value_first,
+                prev_ec=prev_ec,
+                prev_ec_bus=prev_ec_bus,
+                prev_og=prev_og,
+                return_bus_state=return_bus_state,
+                prev_ec_in=prev_ec_in,
             )
 
         block.forward = recompute
