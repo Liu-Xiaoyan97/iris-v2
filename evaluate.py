@@ -23,9 +23,10 @@ def score(model, arrays, batch_size, device):
         mask = labels.ne(-100)
         ll = torch.zeros_like(labels, dtype=torch.float64)
         # 分块算词表投影，避免整批保留 50257 维 logits。
+        project = getattr(model, "project_logits", model.lm_head)
         parts = []
         for a, b in zip(h[mask].split(256), labels[mask].split(256)):
-            logp = torch.log_softmax(model.lm_head(a), dim=-1, dtype=torch.float64)
+            logp = torch.log_softmax(project(a), dim=-1, dtype=torch.float64)
             parts.append(logp.gather(1, b[:, None]).squeeze(1))
         ll[mask] = torch.cat(parts)
         np.add.at(scores, unit[sl], ll.sum(1).cpu().numpy())
@@ -57,11 +58,12 @@ def score_lambada(model, arrays, batch_size, device):
         h, _ = model.forward_hidden(inputs)
         mask = labels.ne(-100)
         # 仅对目标 token 位置做词表投影，显存占用低且支持大批量评测。
+        project = getattr(model, "project_logits", model.lm_head)
         target_h = h[mask]
         target_y = labels[mask]
         logp_parts, pred_parts = [], []
         for a, b in zip(target_h.split(256), target_y.split(256)):
-            logits = model.lm_head(a)
+            logits = project(a)
             logp = torch.log_softmax(logits, dim=-1, dtype=torch.float64)
             logp_parts.append(logp.gather(1, b[:, None]).squeeze(1))
             pred_parts.append(logits.argmax(dim=-1))

@@ -287,6 +287,28 @@ def test_v9_strict_causality_after_step_and_cache_cpu(plan: str):
         gen = m.generate(x1[:1, :4], max_new_tokens=3, temperature=0.0)
         assert gen.shape == (1, 7)
 
+        # Verify evaluate.py score / score_lambada match forward() via model.project_logits()
+        import numpy as np
+        import evaluate as eval_mod
+
+        h1, _ = m.forward_hidden(x1)
+        assert (m.project_logits(h1) - y1).abs().max().item() < 1e-6
+        y_lbl = torch.roll(x1, -1, dims=1)
+        y_lbl[:, -1] = -100
+        res_score = eval_mod.score(
+            m,
+            (x1.numpy(), y_lbl.numpy(), np.array([0, 1]), np.array([15, 15])),
+            batch_size=2,
+            device=torch.device("cpu"),
+        )
+        ref_nll = F.cross_entropy(
+            y1[:, :-1].reshape(-1, cfg.vocab_size).double(),
+            y_lbl[:, :-1].reshape(-1).long(),
+        ).item()
+        assert abs(math.log(res_score["ppl"]) - ref_nll) < 1e-6, (
+            f"evaluate.score mismatch ({plan}): {math.log(res_score['ppl'])} vs {ref_nll}"
+        )
+
 
 @pytest.mark.parametrize("plan", ["plan_a", "plan_b"])
 def test_v9_init_optimizer_routing_and_recompute_cpu(plan: str):

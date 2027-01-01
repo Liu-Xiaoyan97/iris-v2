@@ -2451,6 +2451,11 @@ class IrisForCausalLM(nn.Module):
             self.tied_lm_head_norm_mode,
         )
 
+    def project_logits(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        if self.tied_lm_head_norm_mode == "none":
+            return self.lm_head(hidden_states)
+        return F.linear(hidden_states, self._effective_lm_head_weight(), self.lm_head.bias)
+
     def _chunked_cross_entropy(
         self,
         hidden_states: torch.Tensor,
@@ -2779,10 +2784,7 @@ class IrisForCausalLM(nn.Module):
             )
 
         kept = x if logits_to_keep == 0 else x[:, -logits_to_keep:]
-        if self.tied_lm_head_norm_mode == "none":
-            logits = self.lm_head(kept)
-        else:
-            logits = F.linear(kept, self._effective_lm_head_weight(), self.lm_head.bias)
+        logits = self.project_logits(kept)
         return IrisCausalLMOutput(
             loss=None,
             logits=logits,
