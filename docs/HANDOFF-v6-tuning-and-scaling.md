@@ -1,219 +1,231 @@
-# 交接文档:Iris-1C-v6 超参调优与 1B/3B tokens 放大
+# 交接操作手册 / 完整控制流程：Iris-1C-v6 全流程与 d128 μP 3B LR 快筛
 
-> 面向:接手的 LLM 工程师(GPT)。基于 `HEAD=9530a38`。数字/行号已对照 `train.py`、`training/core.py`、`training/engine.py`、`training/muon.py`、`models/modeling_iris.py`、`models/utils/causalKernelMixer.py` 与 [Exp 10](exp-10-iris-1c-v6-025b.md) 核实;第二轮核查(服务器 8818 实测 + 读码)已将原"未验证"标注全部消解为实测/出处;仍无法确证的事项集中列于文末"仍无法确证"。"1B/3B"指训练 token 量(模型不放大)。本文档只含文档改动,未改任何代码。
+> 依据：2026-12-28 用户新指令“将整个控制流程写入 handoff 文件”；本文为正式、自包含、可接手的 runbook（已独立核验 PASS；取代此前 ≤70 行精简限制，无冗余历史长日志）。
+> **2026-12-29 11:03 CST Antigravity 交接与 D2 PASS 同步**：主控独立 D2 诊断（`runs/mup10b-plan/evidence/ops-20261229-010-d2-fixed-hmma.txt`，默认 `sm70_volta_hmma`）已跑至 **step 199**（300s 正常退出 exit 124，`loss_scale` 恒定 `1024.0` 零溢出，无 Nonfinite/OOM），独立 Verifier `20261229-104336` 已 **VERIFIER-PASS**，`runs/mup10b-plan/RUNS.json` 已更新为 `ready-to-resume-after-hmma-fix`；**Antigravity 完整接管手册见 [docs/HANDOFF-ANTIGRAVITY-20261229.md](HANDOFF-ANTIGRAVITY-20261229.md)**。
+> **2026-12-29 10:35 CST 增量同步（HMMA 修复提交与 3B 全宽脚本核验）**：（1）**10B 基线更新为 commit `e905c226d005136b7a3afbf9e20b1cceb5b4c27b`（短 `e905c22`，parent `1621602`，2026-12-29 10:25:19 CST）**，仅改动 `models/utils/causalKernelMixer.py`（新 SHA `b7c0d8d22b1991a3ede07bbac5db16cef1585832622ac640a48f0c5bca51efdd`），在 `_volta_scaled_dot_fp16` 加入 `min_scale=1e-36` 防 subnormal 倒数 NaN 并保持 `A_buf` 为 FP32；10B 流水线脚本已锚定 `e905c22` 并通过本地测试，`runs/mup10b-plan/RUNS.json` 状态更新为 `paused-awaiting-hmma-fix-validation`（新增 `hmma_fix_validation` 门禁 `pending`，主控正在 gpu02 运行独立 D2 fixed-HMMA 300s 诊断，**结果未出、不预写 D2 或正式 10B 结果，不新增 10B 执行请求**），正式 10B 保持锁定 `fp16_amp` + `sm70_volta_hmma` + FP16 Muon NS（不再需要 `IRIS_SCAN_BACKEND=ieee`）；（2）**8818/8819 当前运行的 3B 两自适应点（`mup3b_l3_4p453125` / `mup3b_l3_4p609375`，`OPS-20261229-010`/`011`）保持运行不动**；（3）**3B 全宽脚本 `runs/fullwidth-3b-20261229/` 已实现并通过独立 Verifier `20261229-102439` PASS**，待 3B 7/7 锁定 `best_lr_3b_final` 后再走白名单写入、W0 smoke 与启动流程（不预写结果）。
+> **2026-12-29 10:01 CST 最新权威状态同步**（以下为当前实时权威状态；下方保留历史 00:05 CST 快照供审计追踪）：**（1）3B L1 四点已全部 `EVALUATED`（有效 4/7），且两自适应点已双机启动运行中（status=`mup3b-l3-running-both-adaptive`，8818/8819 均运行 3B）**：8819 `mup3b_l1_3p75`（LR `0.00375`）已于 `2026-12-29 04:23:27 CST` `EVALUATED`（11444/11444，`6h42m03s`，`124,581.87 tok/s`，Wiki PPL `83.039`、LAMBADA `16.398%`、IntIdx `7.0274`、Needle d~2020 `28.1%`/六距均值 `61.45%`、overwrite `88.23%`、synth `68.8%`、4K `4.0362`、Slim 仅诊断 `32.492`；`OPS-20261229-002`/`004` `done`，`mup3b-metrics.csv` 5 行 SHA `cad55b4fcab88b27d13d0f53bd4b81869265dd0493224e36298d29f8c766f322`）；4 候选 L1 综合重算（`runs/mup3b-plan/comprehensive-4candidate-l1.{json,csv}`）排名：**#1 `mup3b_l1_4p53125`（`65.2778`）**、#2 `mup3b_l1_3p75`（`59.7222`）、#3 `mup3b_l1_4p6875`（`41.6667`）、#4 `mup3b_l1_4p375`（`33.3333`）；`CONFIRMED_BRACKET = [0.004375, 0.0046875]`，剩余预算 `3` 次；经独立 Verifier `20261229-095453` PASS，双机并行自适应点已于 `2026-12-29 09:58 CST` 启动运行中（未预写评测结果）：`OPS-20261229-010`（`receipt`，8818 `mup3b_l3_4p453125`，LR `0.004453125`，`trial.sh`，09:58:27 CST 启动，PID `930920`，09:59/10:00 首检 step 28 PASS，`peak=72.63GiB`，`tok/s=122032`，ETA `408.7min`/~6.8h）与 `OPS-20261229-011`（`receipt`，8819 `mup3b_l3_4p609375`，LR `0.004609375`，`official.sh`，09:58:28 CST 启动，PID `465855`，09:59/10:00 首检 step 56 PASS，`peak=72.63GiB`，`tok/s=123883`，ETA `401.6min`/~6.7h）；剩余第 7 点待本轮完成后动态计算（总有效 7，不追加第 8 次）；巡检计划：09:59/10:00 启动首检 PASS → ~10:15/~10:40 初期两次 SLA 巡检 → 中段暂停 → 结束前 15–20 分钟重开至 `EVALUATED`。**（2）10B 已暂停等待 HMMA 扫描修复（`paused-awaiting-hmma-scan-fix`，gpu02 空闲，有效预算 `0/7`）**：`OPS-20261229-009`（D1 诊断，强制 `IRIS_SCAN_BACKEND=ieee`，FP16 Muon NS）已 `done`（`D1_EXIT_CODE=124`，step `183`，`loss_scale` 恒定 `1024.0` 零溢出，无 `Nonfinite gradient`，~207k tok/s，`18.56 GiB`，证据 `runs/mup10b-plan/evidence/ops-20261229-009-d1-ieee.txt`，仅诊断不计预算），锁定根因为 **H2（Volta HMMA scan FP16 溢出）**；**用户 2026-12-29 ~09:34 CST 裁决**：不批准 `IRIS_SCAN_BACKEND=ieee` 用于正式 10B，等待 HMMA 修复；此前失败的 `mup10b_l1_3p75`（`OPS-20261229-008`）按平台算子溢出作废（`void`、`failed_platform_kernel_overflow`），**不计入 7 次预算**（有效 `0/7`）；不创建任何新 10B 执行请求。
+> 快照基准：**2026-12-29 ~00:05 CST**（状态快照；2026-12-29 01:30–02:20 CST 同步最新用户授权、OPS-006 入账与 10B 搜索域指令：gpu02 解禁用于 10B μP 快筛、commit `16216024ea2b357f32ded4aa57e7593b62e19076`（简写 `1621602`）成为统一代码基线、3B 全宽已获授权；**2026-12-29 02:20 用户新指令解除 10B 等待 3B 7/7，直接锁定 1B 区间 `[1e-3, 5e-3]`（L1 `1.75e-3 / 2.5e-3 / 3.75e-3`）并允许前瞻**；`runs/mup3b-plan/RUNS.json` 当前 SHA `b31efffbe1633145a837a1551eb56bc83e0ae9ec066fe4bcac8ec509593f27f2`，status `mup3b-l1-3p75-running-fullwidth-4p375-running`，3/7 evaluated、8819 3p75 running、8818 fullwidth 4p375 running、3B 自适应暂停、4p84375 void；`runs/fullwidth-1b-plan/RUNS.json` 当前 SHA `7ea21318479c9307eec214689a3bdad5a56f0a9ab1c1f0bce853aca7226bd855`（第二 run running 状态已写入、结果未预写；metrics 仍仅首 run 一行）；`runs/mup10b-plan/RUNS.json` 已建初始台账 `status: "not_started"`、`data.survey_status: "done"`（`gates[0]` 已由独立 Verifier `20261229-020143` PASS 入账，`search_domain` 锁定 `[1e-3, 5e-3]` 不等待 3B，不预写训练结果）；8818/8819 仍按 `OPS-20261229-001~005` 守候，`OPS-20261229-006` 已 `done`（ledger 完成）；`runs/v6-tune-20261227/verify_docs.py` 已适配最新状态并实际运行 PASS（当前 SHA 以文件实算为准）；后续实时进度/结果以已同步 RUNS + 实时日志为准；若快照与后续台账更新不一致，以已同步 RUNS + 实际日志为准并更新本手册）。
+> 最新执行事实（快照 2026-12-29 ~00:05 CST）：**3B 有效已评 3/7（4p6875 15:45:15、4p375 19:36:42、4p53125 22:39:15 EVALUATED）；8818 `mup3b_l1_4p53125` 22:39:15 EVALUATED 后，ops 于 22:39:47 CST 启动全宽第二 run `full_1b_mup_4p375` running（PID/PGID/SID 787690/train 787769/workers 788226/788227；LR0.004375；前期核对/显存/速度通过；ETA 训练 ~12-29 03:12、EVALUATED ~03:18；初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开）**；8819 `mup3b_l1_3p75` 运行中（21:36:41 启动，PID/PGID 309255/train 309303；0.00375；ETA 训练 12-29 04:17–04:18、评测 04:25–04:45；初期巡检 ~21:49/22:12 已完成，中段暂停，临近 ~04:00–04:10 重开）；**3B 自适应暂停；4p84375 void**。
+> 最新范围决定（2026-12-28 晚，用户“3.75好了”）：搜索域改为 **[3.75e-3,5.0e-3]**；L1 有效四点 = `mup3b_l1_3p75`(3.75e-3，新左界)、`mup3b_l1_4p375`、`mup3b_l1_4p53125`、`mup3b_l1_4p6875`；原 `mup3b_l1_4p84375` 已按用户范围调整 21:30:39 TERM 停止并归档 `aborted_user_scope_mup3b_l1_4p84375` void（历史保留、不计7/不入 metrics/无 EVALUATED）；总有效仍 7=4 L1+3 自适应、不追加第8次；4.375e-3 现为内点，5.0 仍未测理论右界。
+> **最新用户指令（2026-12-28 晚 + 2026-12-29 01:30 CST 授权更新）**：全宽第二确认 run `full_1b_mup_4p375`（LR=0.004375）已于 8818 22:39:47 CST 启动 running（8818 trial.sh；PID/PGID/SID 787690/train 787769/workers 788226/788227；前期核对/显存/速度通过；ETA 训练 ~12-29 03:12、EVALUATED ~03:18；初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开至 EVALUATED 后停；若 8819 更早空出且 8818 仍忙的 official.sh 备选未使用）；全宽运行期间不打断/不并行新 3B（8819 既有 `3p75` 运行不中断，但不启新 3B 点；**3B 自适应暂停**）；全宽 EVALUATED+收尾完成后按恢复触发（Gemini 生成下一阶段综合重算/自适应点队列请求，经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发）恢复 3B 自适应队列（暂不自动启新 3B 点）；**2026-12-29 机器与新阶段授权**：**gpu02 已解禁授权专门用于 10B μP LR 快筛**（4×Tesla V100-SXM2-32GB SM70/NVLink，强制 4 卡 DDP，数据 `/share/home/liuxiaoyan/SlimPajama-10B`，环境 `/share/home/liuxiaoyan/.conda/envs/dsfm/bin/python3`，远端工作区 `/share/home/liuxiaoyan/iris-v2-v100/` 与 commit `1621602` 字节一致；评测统一 FP32，不与 A800 BF16 混比）；**8818/8819 仅用于 1B 全宽、3B d128 快筛及已授权的 3B 全宽，严禁把任何 10B 任务分配到 8818/8819**；**3B 全宽已获授权**，待 3B 7/7 完成并选出综合最优 LR 后按新计划/独立核验/W0 smoke 流程启动；本任务不自动使用 gpu01/8821（gpu01/8821 并非永久禁用设备，当前空闲 8×V100-32GB / 2×A100-80GB，若用户/主控明确授权改用，需另行评估环境/架构（V100/A100 vs A800）/编译/显存/软件栈并重新核验，不能直接沿用当前 A800 计划）。详见 `runs/fullwidth-1b-plan/PLAN.md` §8、`runs/mup10b-plan/PLAN.md`、`runs/fullwidth-3b-plan/PLAN.md` 与本文 §7。
+> 旧 12L/34L 峰值 LR 二分等旧记录已作废，仅归档历史（[归档说明 VOID.md](archive/2026-12-27-v6-lr-bisection-void/VOID.md)）；d128 1B/全宽 1B/RWKV-7 MRI 均为只读历史/参考。
 
-## (a) 现状与官方复现命令
+---
 
-官方模型 `v6-init965`(Gen 7,34L,`149,171,802` 参数,严格 `1x LR`),详见 Exp 10。
+## 1. 总目标与当前状态快照
 
-服务器脚本 `/home/sl/iris-v2/runs/launch_1c_v6_planA_34l.sh`(已于 8818 读取全文;本仓库内无此脚本)训练段完整 flags:
+**总目标**：完成 Iris-1C-v6 体系从 μP 缩宽筛选、全宽验证到 3B 长程 LR 筛选的完整闭环，并以 2026-12-28 新“综合水平”标准而非 Slim 单一指标作结论。当前主线是 **d128 μP × 3B tokens 峰值 LR 快筛（3/7 已评）与 8818 全宽第二 run `full_1b_mup_4p375` running（22:39:47 CST 启动）**；3B 自适应暂停待全宽 EVALUATED+收尾完成（恢复触发：Gemini 生成下一阶段综合重算/自适应点队列请求，经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发）；前一阶段全宽 1B 首 run 与 RWKV-7 native 1B MRI 对照均已完成，旧 d128 1B 7 点筛选仅作只读历史/参考。
 
-```
-python -u train.py --data $DATA(data-025b) --output $OUT --steps 954 --warmup-steps 25 \
-  --effective-batch 256 --microbatch 32 --seq-len 1024 --seed 2027 --save-every 200 --keep-checkpoints 2 --workers 2 \
-  --n-layer 34 --hidden-size 512 --num-heads 8 --expansion 1 --num-slots 64 --intermediate-size 1344 \
-  --ffn-taper-ratio 0.6 --retention-prior-mode head_stratified --slot-erase --readout-mode read_before_write \
-  --gate-granularity head --state-norm-eps 0.25 --decay-lora-rank 64 --out-gate-rank 96 --value-gate-rank 64 \
-  --bandsplit-conv --kernel-slot-bias --h47-sparse-coupled-erase --short-dc-scan --state-aware-out-gate \
-  --use-decoupled-residual-stream --residual-x-init 0.965 --use-content-aware-write-erase
-```
-
-随后脚本依次跑 `evaluate.py`(WikiText-2 FP32 bs4、Slim bs4、LAMBADA bs32)与 `export_hf_for_lmeval.py` + `lm_eval`(hellaswag,arc_easy,arc_challenge,piqa;0-shot;bf16;bs32)。核对:该脚本的 flags 与 Exp 10 所述 v6-init965 配置(34L、d512、H8、M64、inter1344、taper0.6、x_init0.965、S3b、严格 1x LR)一致;用这些 flags 在 meta device 构造 `IrisConfig`+`IrisForCausalLM` 实测 `count_params` = **149,171,802**(= Exp 10 的 149.17M ✓)。
-
-`train.py` 默认值(已核实):`--steps 954`、`--warmup-steps 25`(L51)、`--effective-batch 256`、`--seq-len 1024`、`--seed 2027`、`--peak-lr 0.002`、`--min-lr-ratio 0.03`、`--weight-decay 0.1`、`--hidden-lr-multiplier 2.0`、`--num-slots 64`、`--local-kernel-size 4`、`--out-gate-rank 96`、`--value-gate-rank 64`、`--decay-lora-rank 64`、`--residual-x-init 1.0`;`--microbatch` 必填。`train.py` L462-463 关闭 TF32。
-
-### 基线表(0.25B,全部取自 Exp 10)
-
-| 模型 | Wiki2 word_ppl | Slim Val | LAMBADA acc/PPL | HS | ARC-E | ARC-C | PIQA | IntIdx(acc_norm) |
-|---|---|---|---|---|---|---|---|---|
-| **v6-init965(官方)** | **92.19** | **36.35** | 14.22% / 512.52 | 26.77 | 32.49 | 21.76 | 57.78 | **6.92** |
-| v6-init100 | 93.09 | 36.62 | 14.73% / 499.42 | 27.17 | 32.20 | 21.84 | 56.75 | 6.36 |
-| v5 Plan A | 96.39 | 37.81 | 14.46% / 513.68 | 27.08 | 32.62 | 22.44 | 56.20 | 6.18 |
-| RWKV-7 native | 115.06 | —(Exp 10 亦无) | 10.44% / 772.73 | 26.73 | 32.37 | 21.33 | 56.53 | 5.94 |
-
-数值取自 Exp 10 L212-227 总表,并与 `lmeval_history_12models.json` 的 `acc_norm` 逐项对齐(12 模型全部吻合;IntIdx 复算亦吻合)。唯一的"—"(RWKV-7 native 的 Slim Val)在 Exp 10 总表中本身即为 "—",无数据。用 HS/E/C/P 复算 v6-init965:(4·26.77+2·32.49+2·21.76+6·57.78−500)/9 = 6.918 ✓。未归一化 `IntIdx(acc)` 为 5.24(ARC-C acc 16.38% vs acc_norm 21.76%),故主口径用 acc_norm。
-
-## (b) 超参调优计划
-
-**现状(已核实,`training/core.py`、`training/engine.py`):**
-- 优化器 `CountedMuon`(Muon + AdamW),`make_optimizer` 在 core.py L34。momentum 0.95、nesterov、ns_steps 5 为 `Muon` 默认(`training/muon.py` L93-95);实际取值由 `p["optimizer"]` 传入。
-- param groups(core.py):`hidden_muon`(lr_scale=`hidden_lr_multiplier`=2,wd,`muon_chunks=1`)、`gate_muon`(同 lr_scale,`muon_chunks=gate_chunks`,`decay_lora_rank>0` 时 2 否则 3,L43)、`local_muon`(lr_scale 1,wd)、`adamw`(lr_scale 1,**wd=0**)。embedding / lm_head、retention_prior 及 v5/v6 标量(`r_bias, w_bias, replenish_scale_h47, state_gate_w, state_energy_proj.weight, res_xm/xf/ffn/hist/out_scale`)走 Adam 路径、严格 1x LR、wd 0(具体归组请读 core.py L43-100)。`optimizer_groups_cover_all` 检查:每参数恰在一组。
-- 调度 `lr_at`:线性 warmup `low+(peak-low)(step+1)/warmup`,随后余弦至 `peak*min_lr_ratio`。peak 0.002、min_lr_ratio 0.03、warmup 25、wd 0.1。
-- 梯度裁剪(engine.py L99-101):`ema=0.9*ema+0.1*norm`;`clip = 5.0`(step<warmup),否则 `min(5, max(1, 2*ema))`。**注意(以代码为准)**:warmup=25,steps 10–20 属 warmup 内,实际 clip=**5.0**(raw_grad_norm≈10 被截到 5);Exp 10 L338 "由 `clip=1.0` 安全截断"与 engine.py L100 不符,疑为 Exp 10 文字笔误(本次未改 Exp 10,仅在此注明并报告;步级日志未逐行复核,故不断言历史 run 的实际 clip 值,但代码逻辑确定)。
-- v6 **严格 1x LR 从未调过**(`S2_18` 仅在 12L 上探过标量 15x)。Exp 10 记载 `v6-init965` 在 warmup 的 steps 10–20 `raw_grad_norm≈9.89–10.19`,随后回落 ~0.4(取自 Exp 10 L338,未独立复算)。
-
-**token 放大提示**:(b) 的筛选在 0.25B 上进行,结论需按 (c.5) 分阶段外推到 1B/3B tokens,最优 LR/WD 可能漂移。
-
-**调参顺序**(一次只改一个因素):peak LR → warmup → min_lr_ratio → weight_decay → 分组 LR 倍率(hidden_lr_multiplier 等) → 标量组 LR → 动量 / NS 步数 → batch。
-
-**流程:**
-1. 先用 12L 短筛(220 步)。**纠正**:"57.7M"是 **tokens**(220×256×1024≈57.7M,Exp 10 L76/78 写作 `12L / 57.7M tokens`),不是参数量。12L(d512,H8,M64,inter1344)参数量经 meta device 实测 = **69,257,308 ≈ 69.26M**(与 Exp 10 一致;`ffn_taper_ratio` 取 1/3、0.5、0.6 均为等参,同为 69,257,308)。
-2. 有希望者再上 34L / 0.25B(954 步)确认。
-3. **控制组**:每轮重跑 `v6-init965` 同 seed/数据/日程。
-4. 评判:6 数据集 + Slim + OpenSLM + Deep MRI;**ARC-E 与 ARC-C 分列**,不合并。
-5. 调参中不混入结构变更。
-
-## (c) token 预算放大到 1B / 3B tokens
-
-> **澄清**:此处"1B/3B"指**训练 token 量**,模型保持 v6-init965(34L,`149,171,802` 参数)不变,**不放大参数**。参数放大的旧调研已压缩到文末"附录:参数放大(非当前目标)"。
-
-### c.1 步数与数据量换算(已核算)
-
-`effective_batch 256 × seq_len 1024 = 262,144 tok/step`;每行样本 = 1 个 1024 token 窗口(shard 中 `input_ids` 长 1025,含 label 位),故 **行数 = steps × 256**。
-
-| 目标 | steps(= tokens / 262,144) | 实际 tokens | 所需 shard 行数(steps×256) | token/param(÷149.17M) |
-|---|---|---|---|---|
-| 0.25B(现状) | 954 | 250.1M | 244,224(现有 245,000 行) | ≈1.7 |
-| 1B | ≈3815(3814.7) | 1.0001B | ≈976,640(≈97.7 万) | ≈6.7 |
-| 3B | ≈11444(11444.1) | 3.0000B | ≈2,929,664(≈293 万) | ≈20.1 |
-
-`RankBatchSampler`(training/core.py L162-175)要求 `total ≥ steps*global_batch`,否则断言失败;逐步取 `range(step*256 + rank*local, …)`,即严格顺序、无 shuffle、不回绕。
-
-### c.2 吞吐与时长(**估算**,非实测)
-
-依据:v6 0.25B 单卡实测 57.9–60.4k tok/s、峰值 46.4 GiB(Exp 10)。线性外推(假设 tok/s 不随训练长度变化、不含 eval/保存开销):
-
-- 1B:1e9/60.4k ≈ 16,556 s ≈ **4.6 h**;/57.9k ≈ 17,271 s ≈ **4.8 h**。
-- 3B:≈ **13.8–14.4 h**。
-- 显存与 0.25B 相同(模型/批不变),约 46.4 GiB,无需 recompute。
-
-**两卡用法**:A800×2(8818、8819)**不是 DDP**,而是 A/B 两臂并行,各跑一个配置(例如 1B 阶段 A=基线、B=调参候选),互不通信。严禁触碰 gpu02。
-
-### c.3 数据(只读核查结果,2026-12-27)
-
-- 现训练集 `/home/sl/rwkv7-2027-train/coral-review-20261216/data-025b/train`:245 个 parquet、共 245,000 行(每文件 1000 行)= 0.25B tokens。三个抽样文件(part-000000/000100/000244)与 `/home/sl/SlimPajama-10B/train` 同名文件 `cmp` 完全一致,说明它是后者的前 245 个 shard(仅抽样验证,未逐文件比对)。
-- **8818 上已有更大的同源数据**:`/home/sl/SlimPajama-10B/train`(约 49G;已读 `part-000000.parquet`:1000 行,列 `input_ids`,长 1025,与 025b 同格式;`ls train` 计 32196 项,但 `find -type f` 总数 31274,且遍历时见到 `train-000295.parquet` 这类不同命名,**文件数/命名不一致未查清**)。按 1000 行×1025 token 粗算远超 3B 需求,但**未核对每个文件行数、重复/损坏与 `meta.json`(该目录下无 meta.json)**。8819 上未找到此目录(只读搜索,未深入);其磁盘 111G 剩余,需要时用 8818 的数据或拷贝前先确认空间。
-- 1B 需前 ≥977 个 shard(≥976,640 行),3B 需前 ≥2930 个。建议用 `part-000000…` 的**连续前缀**建 `data-1b` / `data-3b`(符号链接或拷贝,保持 `sorted(glob)` 即文件名顺序;`ChunkDataset` 按 `sorted(*.parquet)` + 累计行数 bisect 定位,训练 `global_index` 顺序采样并校验 `expected_start`)。**若 025b 确为其前缀(目前仅为抽样推断),则 0.25B→1B→3B 为嵌套前缀**,可比性最好。**建 data-1b/data-3b 前须对前 245 个 shard 逐文件 cmp/哈希核对**,并核对各 shard 行数。
-- **要求**:`training/data.py` 的 `manifest_hash/manifest_prefix_hash`(L146-181)按"相对路径:行数"计算,resume 依赖它;shard 命名必须保持排序稳定、已用 shard 不得改动/重排。样本不得重复。
-- **严禁**:数据不够时用循环/回绕/重复同一样本凑步数而不标注(Sampler 本身会断言拒绝;不得绕过)。如必须多 epoch,须在实验文档显式标注"重复数据",且不与单 epoch 结果混比。
-- 未核:SlimPajama-10B 内 shard 间是否已去重、是否与评测集(Slim Val、WikiText 等)无泄漏;该目录 `validation` 为空。
-
-### c.4 调度与长跑运维
-
-- **LR 日程**:`lr_at`(core.py L147-152)按**总 steps** 余弦:warmup 线性到 peak,随后余弦降到 `peak*min_lr_ratio`。放大 token 时**必须重设 `--steps`**(日程随之整体拉伸),不能用 954 步日程截断续跑。
-- **warmup**:现为 25 步(≈2.6% 总步数)。1B/3B 按比例会是 100/300 步;但"按比例"还是"固定步数"是待筛选的超参(warmup 内 clip=5.0,steps 10–20 raw_grad_norm≈10),建议在 0.25B 上筛 25/50/100,1B 起固定为所选值的绝对或比例并写入文档。**未验证最优**。
-- **min_lr_ratio**:默认 0.03;token 增大后末段更长,是否需保持/提高待筛选。
-- **checkpoint**:`--save-every`(默认 200)、`--keep-checkpoints`(默认 2,终步 ckpt 额外保留,train.py L388-419)。1B(3815 步)建议 `--save-every 250–500`,3B(11444 步)建议 500;`--keep-checkpoints` ≥3(3B 单次中途失败损失小时数)。每个 checkpoint 含 FP32 权重+优化器,磁盘按 149M×(权重+动量)估算,仍需确认 8818/8819 剩余空间(147G/111G)。
-- **resume**:train.py L285-312 校验 `policy.json`,除源码哈希外**全部相等**(含 `steps`、`warmup`、`peak_lr`、数据 manifest 前缀哈希),否则报 diffs;故**不能中途改 steps/LR 日程再续跑**;仅 `--allow-code-change` 可忽略源码哈希。引擎记录 `rank_input_sha256`,续跑校验 `global_index`。故障恢复:从最近 ckpt `--resume`(以 train.py 实际参数名为准)后,与不中断的同 seed 小步数对比 loss 逐位一致作为回归门(Exp 02/03 已做过 4 步 vs checkpoint-2 bit-exact)。
-- **长跑稳定性监控**:每步日志含 `raw_grad_norm`、`max_abs_grad`、`clip_threshold`、`grad_norm_ema`、`lr`、`loss`。(i) grad guard:`hard_raw_grad_norm=hard_max_abs_grad=1000`(train.py L178-179),超限/非有限即 `error_if_nonfinite` 中止;(ii) spike:关注 raw_grad_norm 相对 EMA 突增(clip 上限 5)与 loss 突升,记录步号;(iii) `res_xm/xf/ffn/hist/out_scale` 标量每 N 步汇总各层均值(同 Exp 10 `scalar_summary`),看是否漂出 0.94–0.96 吸引子、层间失衡;(iv) `h_out_rms`(隐状态输出 RMS)若有记录须监控其漂移——**我未在 train.py/training/ 中找到该字段的日志实现**,需实现者确认其出处,缺失则只能事后用探针计算。
-- **长度外推**:训练长 seq 仍为 1024,不变。
-
-### c.5 LR 调参与 token 放大的关系
-
-- 最优 peak LR / WD / warmup 通常随 token 预算变化(更长训练倾向更低 LR、WD 的作用更强),**0.25B 的最优值不保证适用于 1B/3B**,这是推断,不是已证事实。
-- 分阶段:**0.25B**(按 (b) 做 LR/warmup/wd 筛选,先 12L 短筛后 34L)→ 取 1–2 个候选外推到 **1B**(A/B 两臂各一)→ 胜者上 **3B**。每阶段结束均做**全 6 数据集评测 + Deep MRI**,并持续监控 **Needle d~2020** 与 **IntIdx(acc)**(注意 IntIdx 主口径 acc_norm,见 (e);此处按委托方要求同时看 acc)。
-- 每阶段保留 `v6-init965` 同日程控制组(同 seed、数据前缀、steps 重设)。
-
-### c.6 红线(沿用 (d),并加)
-
-token 放大时**不得改架构、改评测协议、改数据顺序假设**(顺序采样、global_index 校验、前缀嵌套、不重复);不得为凑数据循环重复样本而不标注;调参与结构变更不混。
-
-## (d) 红线
-
-**Iris 四原则**
-1. 纯对角多槽递推;**不得**引入 RWKV token-shift、Householder、DeltaNet、attention、key EMA(H4–7 RBW 均值 EMA)。
-2. 严格 `read_before_write`。
-3. `out_proj` 与 `history_proj` 严格解耦(合并已证伪,+90.6 PPL)。
-4. `CausalSplitProjection` 三返回值契约;核心模块名稳定。
-
-**兼容性**:所有新 flag 必须 opt-in,默认值保持 v6/v5/v4/v3 checkpoint 兼容。**不得破坏现有 v6 代码路径与官方命令结果;改动前后同 seed 小步数 loss 逐位一致作为回归门。**
-
-**已证伪、不重试**(出处核对;exp-07/09/10 均为 `docs/` 下文件):
-- Soft-LayerNorm:Exp 09 `V5_1`(L74)、结论表 L111。
-- 全 8 头 1 槽 DC:Exp 09 `V5_1`(L74,+10.79 PPL)。
-- softplus erase:Exp 09 `V5_3b`(L76)、L113。
-- 删/缩 decay_lora:Exp 09 `V5_3a`/`V5_5b`/`S2_2`/`S2_6`(L72-73,L114)。
-- 跨头稠密 state gate:Exp 09 `S2_2`/`S2_6`(L85,L115)。
-- out_gate_rank 128:Exp 09 `S2_9`(L90,700.37 劣于基线)与 `V5_5b`(L72)——证据为 "og128 未带来收益"(与 vg/taper 等同变),非孤立单因素判决。
-- bipolar 128 槽:Exp 09 `V5_2`/`S2_5`(L75,L92,L117)。
-- value_gate_rank>64:Exp 09 `S3_2/3/4`(L98,L105,L118)。
-- x_init=0.78:Exp 10 `S3_10`(L140,L156);key_ema:Exp 10 `V6_3`(L91)、Stage 2 一票否决(L97)。
-- **本次在 Exp 07–10 中找不到出处**:`x0_anchor`(全文无此词)、"删 S3b"(Exp 10 仅 `S3_2` 为"无 S3b"的对照,L132,不是被证伪的"删除"假设)。这两项仅来自委托方清单,如实标注为"出处待补"。
-
-**引擎不变量**(逐条对照代码):
-- FP32 参数:`training/core.py` 要求 FP32(见 core.py fingerprint 与 optimizer 构造);BF16 AMP 且 `loss_scale=1.0`:engine.py L25-26;无 TF32:train.py L462-463;优化器在 autocast 外:engine.py L102-103。
-- 顺序采样 + `global_index` 校验:engine.py L55-61(`expected_start=step*effective_batch+rank*local`,`indices_ok`);数据清单哈希:training/data.py L146-181(`manifest_hash`/`manifest_prefix_hash`)。
-- **label shift 在模型内**:引擎传 `labels=input_ids`(engine.py L59 校验 `x==y` 且 `y[:,1:]` 无 -100),模型 `labels_shifted=False` → `offset=1`(modeling_iris.py L819、L1078、L1734)。✓
-- **resume 哈希**:train.py L285-312 读取 `policy.json`,除 `source`(源码哈希)外必须与当前 policy 完全相等,否则报 diffs;仅 `--allow-code-change`(L43)可忽略源码哈希差异;engine.py L142 记录 `rank_input_sha256`;core.py `fingerprint`(L9-15)为参数 SHA-256。✓
-- **"无 host sync"需限定范围**:Exp 10 L191 的"0 host syncs"指 **Triton 核/模型前向内部**(模型 forward 与 causalKernelMixer 内 grep 无 `.item()/.cpu()/synchronize`)。**引擎本身每步有同步**:engine.py L48/51/128/161 `cuda.synchronize`,L70 `valid=...item()`、L87-88 `norm/maximum .item()`、L134 `loss_sum.item()`。勿把"无 host sync"理解为训练循环无同步。
-- `optimizer_groups_cover_all`、确定性、无 spill 回退:前者见 core.py(每参数恰一组);spill 数据见 Exp 10 L191(35 核/424 特化 0 spills)。
-
-**token 放大(1B/3B tokens)追加红线**:不得改架构、评测协议、数据顺序假设;数据不足不得无标注重复样本。
-
-**流程**:调参与结构变更不混;同数据/seed/schedule;/tmp 卫生;不 push `.github/workflows`;代码改动走 实现者 → 独立审查 PASS;文档走 写作 → 审查 PASS;推送走代理 `127.0.0.1:7890`。
-
-## (e) 评测协议
-
-- token 放大各阶段(0.25B/1B/3B)均用同一协议评测(6 数据集 + Deep MRI,监控 Needle d~2020 与 IntIdx),不得更换口径。
-- 6 数据集:WikiText-2、Slim Val、LAMBADA、HellaSwag、ARC-E/C、PIQA 等,口径见 Exp 10(Wiki 62 篇、Slim 2000 窗、LAMBADA 5153 篇 FP32)。
-- OpenSLM:`IntIdx_no-AM = (4H + 2E + 2C + 6P − 500)/9`,**acc_norm 为主、acc 为参考**(已按 v6-init965 数据复算吻合)。
-- lm_eval 命令:
-
-```
-lm_eval --model hf --model_args pretrained=<repo>,trust_remote_code=True,dtype=bfloat16 \
-  --tasks hellaswag,arc_easy,arc_challenge,piqa --num_fewshot 0 --batch_size 32
-```
-
-- 文档 / Pages 同步:更新 `docs/exp-*.md` 时同步 `docs/index.html`、`docs/README.md`、`README.md` 表格。核实结果:`docs/index.html` 为 Pages 站点(README 徽章指向 liu-xiaoyan97.github.io/iris-v2;`index.html` 含 Exp 10 链接与 v6-init965 KPI 卡,L451-470);`docs/README.md` 有 Gen 7 行(L54)与 B20–B24 条目(L80-89);历史提交信息明确写 "sync Pages"(9530a38、a571f8f)。仓库无 `.github/workflows`(无 Actions 部署),Pages 来源分支/目录设置(推测 main:/docs)在仓库外的 GitHub 设置里,本地无法核实。
-
-## 附录:参数放大(非当前目标)
-
-> 以下是把**模型参数**放大到约 1B/3B 的旧调研(用户已澄清当前目标是放大训练 token 量,非参数);数据保留备查。其中"数据"一节以 c.3 为准。
-
-**保持不变**:`head_dim=64`、`num_slots=64`(SM80 tile 已验证)。
-
-**Triton fast path 限制(已核实):**
-- `num_slots ≤ 128` 且 `head_dim ≤ 128`(causalKernelMixer.py L8895-8896、L9907-9908)。
-- `local_kernel_size` 在 1..8(L9297、L9917)。
-- 融合 LN 需 hidden ≤ 4096(modeling_iris.py L708/728/762)。
-
-**配置约束:** `mixer_dim % heads == 0`(head_dim 一致性检查,modeling L1306-1310);v5 相关开关要求偶数头(L1388/1401/1411 `heads % 2`);`use_state_aware_out_gate` 要求 `out_gate_rank>0` 且 `out_gate_rank % heads == 0`(L1418-1424);`muon_chunks` 须整除对应参数第 0 维(core.py L93 `shape[0] % gate_chunks == 0`)。
-
-**retention prior**:`head_stratified` 的分带表**只在 8 头硬编码**(causalKernelMixer.py L9625),1 头特殊,其他头数走 generic 公式(`log_span=ln2048*min(0.75,1.5/heads)` 起)。换头数 = **新的设计决策**,须单独消融。
-
-**residual_x_init 深度律**:0.965^(2·34)=exp(−2.42)≈0.0887(Exp 10 同值),即 `x_init=exp(−2.42/(2L))`**这是设计假设,不是已证规律**。现有全部数据点(Exp 10 + 服务器 `runs/probe_34l_xscale.py` 与 `v6_s*_88xx.jsonl` 中无其他深度的 x_init 扫描):① 34L 双向探针:x_init=1.0 → 954 步后收敛到 0.972;x_init=e^(−3.8/68)≈0.9457 → 回弹到 0.961;完训 5 标量均值≈0.94–0.96;② 12L(220 步)冠军 x_init=0.85(0.85^24=e^(−3.9)),0.78 过阻尼变差(+62 PPL),**未测 0.90/0.95**。由②,12L 的"最优总保持率"≈e^(−3.9),而 34L 采用 e^(−2.42),二者常数不同,故 `exp(−2.42/(2L))`(给 12L 会得 0.904,与 12L 已测的 0.85 不一致/未被测过)**不能当规律用**。**若要在新深度上定初值,需重新探针(具体步骤)**:(i) 固定 `--residual-x-init` 候选 {1.0, exp(−2.4/(2L)), exp(−3.9/(2L)), 0.85},用目标深度/宽度的真实 LR 日程跑完整 schedule(或 ≥25% 步数)、严格 1x LR;(ii) 记录完训 `res_xm/xf` 各层均值(同 Exp 10 `scalar_summary`)——自然吸引子 s_x 即最优初值参考;(iii) 以 Wiki/Slim/LAMBADA 选优,并保留 1.0 对照;(iv) 上界(1.0)与下界探针都要跑。换深度需重做双向探针(x_init 偏高/偏低都测,Exp 10 已见 0.78 过阻尼 U 型谷)。
-
-**各 rank**(decay_lora、out_gate、value_gate 等)随宽度缩放需重新决定;`value_gate_rank>64` 已证伪(见 d),不要盲目放大。
-
-**候选配置(2026-12-27 于 8818 用 `IrisConfig`+meta device 实测 `count_params`;其余 flag 同 v6-init965,tied embedding,V=50257)**:
-
-| 目标 | 配置 | 参数量 |
+| 阶段 | 状态（快照） | 关键结果 / 指针 |
 |---|---|---|
-| ~1B(推荐) | 32L, d1536, H24, inter4096, og96 | **1,084,746,144** |
-| ~1B | 36L, d1536, H24, inter4096 | 1,210,714,068 |
-| ~1B | 32L, d1536, H24, inter4608 / 6144 | 1,160,243,616 / 1,386,736,032 |
-| ~3B(推荐 A) | 36L, d2560, H**40**, inter6912, **og160** | **3,283,857,044**(og120:3,276,334,484) |
-| ~3B(推荐 B) | 28L, d3072, H48, inter6144, og96 | **3,111,628,620** |
-| ~3B | 32L, d3072, H48, inter6144, og96 | 3,534,146,208 |
-| 偏大 | 32L d3072 H48 inter8192 / 36L d2560 H40 inter8192 og160 | 4,138,125,984 / 3,637,751,444 |
+| d128 μP 1B LR 快筛 | **已完成**（7/7 有效点，final） | 综合 #1 `mup_l2_4p375`=4.375e-3（73.611111/100），#2 `mup_l3_4p6875`=4.6875e-3（72.222222/100，旧 Slim 最优/仅诊断）；**`bracket=(4.375e-3,4.84375e-3), CONFIRMED_BRACKET` 是历史 Slim 主判据 best=4.6875e-3 的最终 bracket**；综合重排 #1=4.375、#2=4.6875 是独立后置结论，不与旧 bracket 混用（若写综合 bracket 必须按综合 S 重新定义并注明来源）；详见 `runs/comprehensive-eval/README.md`、`1b-d128-comprehensive.csv/.json`、`runs/mup-plan/PLAN.md` §12、`runs/mup-plan/RUNS.json` |
+| 全宽 d512 1B 训练+完整评测 | **首 run 已完成 + 第二确认 run running（2026-12-28 22:39:47 CST 启动）** | 首 run `full_1b_mup_4p6875`（8819，LR4.6875e-3，params149,171,802，Slim诊断PPL22.24284；训练4h29m42s/评测~5.5min/总墙钟~4h35m）已完成；**第二 run `full_1b_mup_4p375`（LR=0.004375，配置/日程/评测同首 run，预期 initial SHA 02190a37…d00f4c，脚本白名单/多-run report 已核验上传；已于 8818 22:39:47 CST 启动 running，PID/PGID/SID 787690/train 787769/workers 788226/788227；前期核对/显存/速度通过；ETA 训练 ~12-29 03:12、EVALUATED ~03:18；初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开）**：运行期间不启新3B，3B自适应暂停；`runs/fullwidth-1b-plan/RUNS.json` 当前 SHA `7ea21318…`（running 状态已写入、结果未预写；metrics 仍仅首 run 一行）；详见 `runs/fullwidth-1b-plan/PLAN.md` §8、`fullwidth-1b-plan/HANDOFF-draft.md` |
+| RWKV-7 native 1B DeepMRI 对照 | **已完成**（独立核验 PASS） | 同口径 Wiki+DeepMRI 公共段对照；Wiki PPL 54.1001 vs 50.1212，Needle d~2020 3.1% vs 31.2%，六距离均值 48.43 vs 65.10，paired 45.85%/+0.06777；不计算四域综合分；详见 §5、`runs/rwkv7-mri-plan/RUNS.json`、`runs/rwkv7-mri-20261228/README.md` |
+| 3B d128 μP LR 快筛（当前主线） | **进行中**（3/7 evaluated；新范围 L1 有效四点） | 有效已评：4p6875（15:45:15 CST）、4p375（19:36:42 CST，6h42m19s）、4p53125（22:39:15 CST EVALUATED）；**8818 运行全宽第二 run `full_1b_mup_4p375`（22:39:47 CST 启动，running；PID/PGID/SID 787690/train 787769/workers 788226/788227；LR0.004375；ETA 训练 ~12-29 03:12、EVALUATED ~03:18）**；**8819 运行 `mup3b_l1_3p75`（21:36:41 启动；PID/PGID309255/train309303；0.00375；0.00375 脚本核验 PASS/上传8819；ETA 训练 12-29 04:17–04:18、评测 04:25–04:45）**；新 L1 有效四点：3p75(运行中)、4p375(已评)、4p53125(已评 22:39:15)、4p6875(已评)；3B 自适应暂停；新搜索域 `[3.75e-3,5.0e-3]`；4p84375 历史 void 不计7/不入metrics；历史临时2候选综合仅历史，当前 S 3 点，待新点齐重算；指针 `runs/mup3b-plan/RUNS.json`（当前 SHA `b31efffb…`） |
 
-**重要约束(实测发现)**:H=40 时 `out_gate_rank` 必须被 40 整除,默认 96 会在构造时报错(`use_state_aware_out_gate ... out_gate_rank divisible by num_attention_heads`),须改 og=120/160;H=48 时 96 可用。1B 候选的 inter=4096 约为 2.67d(34L 基线为 2.63d)。注意 `ffn_taper_ratio` 为等参重分配,不改总参数量(12L 实测)。
+**当前运行快照（2026-12-29 ~00:05 CST 实测；后续会推进）**
+| 主机/run | PID/PGID（启动） | 快照进度/资源 | ETA（CST） | 巡检 |
+|---|---|---|---|---|
+| **8818** `mup3b_l1_4p53125` 已 EVALUATED；当前 `full_1b_mup_4p375`（全宽第二 run，LR0.004375，trial.sh） | `full_1b_mup_4p375` PID/PGID/SID **787690**，train **787769**，workers **788226/788227**（**22:39:47** 启动）；4p53125 原 PID/PGID 683909/train683964（已结束） | 4p53125 **22:39:15 CST EVALUATED**（有效已评 3/7）；fullwidth 22:39:47 启动 running，前期核对/显存/速度通过；3B 自适应暂停 | fullwidth 训练 ~**12-29 03:12**；EVALUATED ~**03:18**（快照 ~00:05） | fullwidth 初期 22:50–22:55/23:10–23:25 已完成；中段暂停；临近 ~**03:00–03:05** 重开至 EVALUATED 后停 |
+| **8819** `mup3b_l1_3p75`（3.75e-3，official.sh，新版脚本，运行中） | PID/PGID **309255**，train **309303**（**21:36:41** 启动） | 启动核对全过（params/state/基准SHA/peak_lr0.00375/mb128/group_lrs/data-3b）；前43步 finite 无 OOM/skip；alloc **72.626**/reserved **75.721**/free **3.008** GiB；稳态 ~**2.082s/step**、**125.9k tok/s**；`official.sh run mup3b_l1_3p75 11444 0.00375`；运行中 | 训练完成 ~**12-29 04:17–04:18**；+评测 ~**04:25–04:45** | 初期巡检 ~**21:49/22:12** 已完成；中段暂停；临近完成 ~**04:00–04:10** 重开至 EVALUATED 后停 |
+| **8819** `mup3b_l1_4p375`（4.375e-3，official.sh，已完成） | 原 PID/PGID 188191，train188255（12:49:37 启动） | **19:36:42 CST EVALUATED**；training elapsed 6h42m19s、tok/s ~124.5k、alloc72.626/res75.723、last_lr1.00001015e-05；结果见 §5.4 | 已结束/巡检已停 | 已停止 |
+| **8818** `mup3b_l1_4p6875`（已完成） | 原 PID 523719/523798（08:45:21 启动） | 15:45:15 CST `EVALUATED`；训练 elapsed 6h55m05s、tok/s 122,551、alloc 72.626/res 75.721、last_lr 1.00001087875e-05 | 已结束/巡检已停 | 已停止 |
+| **8819** `aborted_user_scope_mup3b_l1_4p84375`（历史 void） | 原 PID/PGID **283172**，train **283220**（19:37:14 启动） | **2026-12-28 21:30:39 CST** 用户范围调整 TERM 停止（step **3224/11444**）；归档 `aborted_user_scope_mup3b_l1_4p84375{,.run.log,.run.pid}`；partial/checkpoints 保留；**void、不计7、不入 metrics、无 EVALUATED** | 已取消；不再启动 | 巡检已取消/停止（不在 active） |
 
-**核函数可行性实测(单卡 A800 GPU0,空闲 17MiB;FP32 权重 + BF16 autocast;mb=4,T=1024;仅 L=2/4 层级 fwd+bwd,每步 3 次均值)**:全部命中 `use_v5_band_fast` Triton 路径——运行期 wrap `CausalSplitProjection._project_band_fast`,每个前向调用数 = 层数(L=2→2,L=4→4),无回退、无报错、loss 有限(10.825)。
+**巡检定时器约定**：8818 `4p53125` 已于 22:39:15 EVALUATED，巡检已停；8818 fullwidth `full_1b_mup_4p375` 初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开至 EVALUATED 后停；8819 `3p75` 初期巡检 ~21:49/22:12 已完成，中段暂停，临近 ~04:00–04:10 重开至 EVALUATED 后停；`4p375`/`4p84375` 已停/取消；后续 3B 自适应点（全宽第二 run 完成/EVALUATED+收尾且按恢复触发（全宽 EVALUATED+收尾完成后 Gemini 生成下一阶段综合重算/自适应点队列请求（经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发））后）按同 SLA 新建定时器。不因本草稿/文档更新而中断/重置现役定时器。
 
-| 配置 | L | 参数量 | 峰值显存 | step | tok/s |
-|---|---|---|---|---|---|
-| 1B (d1536,H24,i4096) | 2 | 139,986,714 | 2.27 GiB | 0.039 s | 105,455 |
-| 1B | 4 | 202,970,676 | 3.52 GiB | 0.065 s | 63,268 |
-| 3B-A (d2560,H40,i6912,og160) | 2 | 303,644,538 | 4.12 GiB | 0.061 s | 67,219 |
-| 3B-A | 4 | 478,951,156 | 6.55 GiB | 0.091 s | 44,901 |
-| 3B-B (d3072,H48,i8192,og96) | 2 | 403,013,034 | 5.22 GiB | 0.078 s | 52,765 |
-| 3B-B | 4 | 652,020,564 | 8.30 GiB | 0.119 s | 34,337 |
+**时间基准与只读历史指针**：本快照记录于 2026-12-29 ~00:05 CST；有效已评 3/7（4p6875 15:45:15、4p375 19:36:42、4p53125 22:39:15 EVALUATED）；8818 运行全宽第二 run `full_1b_mup_4p375` running（22:39:47 CST 启动，PID/PGID/SID 787690/train 787769/workers 788226/788227；ETA 训练 ~12-29 03:12、EVALUATED ~03:18；初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开）；8819 3p75 运行中（21:36:41启动，PID/PGID309255/train309303；ETA 训练 12-29 04:17–04:18、评测 04:25–04:45；初期巡检 ~21:49/22:12 已完成，中段暂停，临近 ~04:00–04:10 重开）；0.00375 脚本修改独立核验 PASS，更新后 4 文件已上传 8819（SHA 一致）；3B 自适应暂停；4p84375 已用户范围取消/void；新范围左区点 3.75e-3 已由用户确认并在跑；d128 1B 7点、全宽 1B 首 run、RWKV-7 native 1B MRI 均已完成且只读（全宽第二 run running）。历史细节：`runs/mup-plan/PLAN.md` / `RUNS.json`、`runs/fullwidth-1b-plan/PLAN.md` / `RUNS.json`、`runs/rwkv7-mri-plan/PLAN.md` / `RUNS.json`、`runs/comprehensive-eval/README.md`、`runs/v6-tune-20261227/`（只读）、`docs/archive/2026-12-27-v6-lr-bisection-void/`（旧 12L/34L 二分 VOID 归档）。
 
-(3B-B 实测用 inter8192(层更重,每层≈1.5 GiB/21 ms),推荐 B 用 inter6144 会略轻。1B 4L = 2L + 2 层:每层增量 ≈0.63 GiB / 13 ms;3B-A 每层 ≈1.2 GiB / 15 ms,均为 mb=4 的前向+反向,**不含优化器、数据加载与 DDP**。)
+---
 
-**外推(仅为估算,未整模型实测)**:1B 32L 整模型 mb=4 约 0.4–0.45 s/step(≈9–10k tok/s/卡,未含 optimizer);3B-A 36L 约 0.55–0.65 s/step。**显存**:3B 的 FP32 权重+梯度+Muon 动量 ≈ 3.28B×12 B ≈ 39 GB(Adam 标量/AdamW 另计),加激活(≈1.2 GiB/层/mb4 ×36 ≈ 43 GiB)后单卡 80 GB 非常紧,需 `--recompute-blocks`、更小微批;若采用 DDP 则权重全复制(无 ZeRO/FSDP),3B 全量训练的显存须实际整模型测试。**未测**:spill/占用(寄存器)的编译器级审计、三向 parity、整模型显存。
+## 2. 角色分工与治理流程（控制协议）
 
-**数据**:现仅有 0.25B tokens 的 shards,1B/3B 需要新数据 shards(`RankBatchSampler` 要求 `total ≥ steps*global_batch`,core.py)。
+| 角色 | 权限/职责边界 |
+|---|---|
+| **监督（主控）** | 只做调度、路线/预算/口径决策与升级裁决；**不直接改源码/脚本/证据**；通过 Planner/核验/运维执行。 |
+| **规划（Planner）** | 编写/修订 PLAN、分析文档与 handoff 草稿；只读核对资产/状态；不运行改变状态的命令、不改源码/正式 handoff。 |
+| **实施（Implementer）** | 只在批准的新目录新增 runner/脚本/断言/测试；**禁止**改模型架构 `models/**`、训练引擎/优化器 core/engine/muon、评测协议 `evaluate.py`/`evaluation/**`、数据顺序/去重、旧脚本/证据/归档、正式 handoff；不得改正在运行的脚本。 |
+| **独立核验（Verifier）** | 与实施独立；逐行确认无模型架构/评测协议/数据顺序/裁剪规则修改、脚本断言与 SHA 正确、smoke 方案可行、旧资产未动；负责计划核验、实施核验、结果复算核验；**未 PASS 不得上传/启动/更新正式 handoff**。 |
+| **运维（Ops）** | 仅在核验 PASS 后上传/预检/启动/巡检/收集证据/故障暂停；按队列操作 GPU；不得擅自改配置、微批次、参数或重跑未授权实验；**gpu02 已解禁授权专用于 10B μP LR 快筛（4×V100 DDP，须先完成只读勘察 OPS-20261229-006 + 独立核验 + W0 smoke 才可启动）**；**8818/8819 A800 专用于 1B 全宽 / 3B d128 快筛 / 3B 全宽，严禁把任何 10B 任务分配到 8818/8819**；本任务不自动使用 gpu01/8821（gpu01/8821 并非永久禁用设备，当前空闲 8×V100-32GB / 2×A100-80GB，若用户/主控明确授权改用，需另行评估环境/架构（V100/A100 vs A800）/编译/显存/软件栈并重新核验，不能直接沿用当前 A800 计划，见红线）；2026-12-29 最大化委托+质量保证：远端执行由 Claude Code 监督/远程运维桥接按 Gemini 的 `GEMINI-OPS-QUEUE.md` 请求执行，见 §2.1。 |
+| **台账（Ledger）** | 按 `EVALUATED`/核验结果更新 `RUNS.json`、`metrics.csv`、证据、新报告/README；仅在独立核验 PASS 后合并更新正式 handoff；不预填未实测结果。 |
 
-**系统**:DDP、`--recompute-blocks`(默认 0)、微批大小均需按显存重估。仅有 A800×2(端口 8818、8819);**严禁触碰 gpu02**。
+**标准控制流（Stage Gates）**：
+1. 用户/主控决定 → Planner 出/改 PLAN 与草稿 → 独立核验（计划）PASS。
+2. 实施在批准的新目录实现（不改旧资产）→ 独立核验（实现，逐行+静态/自测）PASS → 运维上传到新目录。
+3. 新阶段必须先 W0 smoke（4 步等）PASS + 登记 `EXPECTED_INITIAL_SHA`；正式 run 只能由 ops 在 smoke/核验 PASS 后启动。
+4. 训练结束自动跑完整原评测协议并打印 `EVALUATED <name>` → ops/台账 collect + report 全量断言 → 独立核验（结果复算/provenance/红线）PASS → 台账写 RUNS/metrics/报告 → 只有此时才可由台账更新正式 handoff。
+5. **错误回环**：ops 发现异常/非零退出/无 `EVALUATED` → 保留日志/证据、诊断、上报主控 → 主控定级/决策 → 若需改脚本由实施仅在新目录修改 → **独立核验 PASS** → ops 重新上传/按 resume 协议续跑（或经授权重跑）。任何人不得跳过核验直接热修运行中目录或旧资产；监督不直接改源码。
+6. **红线**：**gpu02 已解禁授权专用于 10B μP LR 快筛（4×V100 DDP，V100 评测统一 FP32，不把 V100 checkpoint 搬到 SM80，不与 A800 BF16 混比）**；**8818/8819 A800 专用于 1B 全宽、3B d128 快筛及已授权的 3B 全宽，严禁把任何 10B 任务分配到 8818/8819**；本任务不自动使用 gpu01/8821（gpu01 已用于完成的 RWKV-7 MRI，工作区 `$G=/share/home/liuxiaoyan/iris-rwkv7-mri-20261228`）；gpu01/8821 并非永久禁用设备（当前空闲 8×V100-32GB / 2×A100-80GB），若用户/主控明确授权改用，需另行评估环境/架构（V100/A100 vs A800）/编译/显存/软件栈并重新核验，不能直接沿用当前 A800 计划；8818 当前运行全宽 `full_1b_mup_4p375`（已核验白名单脚本，不中断/不改运行中脚本）与 8819 运行中 `3p75`；4p53125 已 22:39:15 EVALUATED/已释放，不再运行；不自动跑用户未授权新实验/LR/对照；**不 git commit/push**（除非用户明确授权）；不改正式 handoff 直到核验 PASS。
+7. **正式 handoff 与文档校验（必须，不可跳过）**：正式 handoff 已写入最新状态、已核验规则、最大化委托/质量保证/队列协议、commit `1621602` 基线、gpu02 10B 快筛规划与 3B 全宽授权，并同步当前 RUNS SHA（`runs/mup3b-plan/RUNS.json` `b31efffb…`；`runs/fullwidth-1b-plan/RUNS.json` `7ea21318…`；`runs/mup10b-plan/RUNS.json` `not_started`）；`runs/v6-tune-20261227/verify_docs.py` 已同步适配最新 handoff 结构/内容、3/7、4p53125、8818 fullwidth running、8819 3p75 running、最大化委托/质量协议/commit `1621602` 基线/10B 规划/3B 全宽授权/μP 迁移/IntIdx 观察等并实际运行 PASS（当前 SHA 以文件实算为准）。每次更新正式 handoff 后必须实际运行 `python3 runs/v6-tune-20261227/verify_docs.py` 确认通过；不得跳过核验/文档校验。
 
-**分阶段**:150M → 400M → 1B → 3B。1B/3B 内核:已实测 fast path 在 d1536/2560/3072 下可触发、fwd+bwd 无报错(见上表);寄存器 spill/占用与三向 parity(串行、chunkwise、融合)仍未审计,训练前须先做。
+### 最大化委托 Gemini + 质量保证：角色与工作分配（2026-12-29 用户要求）
 
-## 仍无法确证(核查后剩余)
+| 角色/工作 | Gemini App（沙箱内，无 SSH/无外网/无 .ssh）可胜任 | Claude Code 监督/宿主机远程运维桥接执行（Gemini 不能直接做） |
+|---|---|---|
+| 规划 Planner | 维护 PLAN/决策树/搜索域/ETA/候选坐标/文档；只读检查仓库文件与证据；本地计算/汇总（综合评分脚本、合成自测）；生成完整远程命令队列（含验收命令） | — |
+| 实施 Implementer | 修改/新增本地仓库脚本、断言、docs、CPU 分析（不碰服务器运行中脚本，不改 models/** 等红线）；运行本地 bash -n/compile/单测/fixture/CPU 校验；产出 diff/SHA；提交独立 Gemini verifier 会话复核 | — |
+| 独立核验 Verifier | **必须由新开的独立 Gemini 会话/独立上下文执行，不得由实施同一会话自证**；输出 VERIFY-PASS/FAIL 清单；逐行 SHA/断言/fixture 验证、核对新证据与台账一致性；关键脚本/台账更新独立复核并运行 verify_docs.py/fixture | — |
+| 台账 Ledger | 宿主机桥接返回证据后运行 report.py（本地）、更新 metrics CSV/RUNS.json/正式 handoff（核验 PASS 后）、适配并运行 verify_docs.py（本地）；只有 verifier PASS 后才写 RUNS/metrics/handoff，不预写未完成结果 | — |
+| 远程执行 | 不能直接 SSH 8818/8819/gpu02 巡检/查看/启动/停止/kill/collect.sh（需 SSH/scp）、GPU 操作/显存检查/训练评测运行、服务器脚本上传；负责把需远端执行的精确命令/时机/预期输出/验收命令写入 `runs/mup3b-plan/GEMINI-OPS-QUEUE.md`（含 10B gpu02 只读勘察 `OPS-20261229-006`） | Claude 监督/远程运维桥接仅按队列精确执行 SSH/collect/report/启动/停止/续跑并回写 stdout/日志/证据；只保留安全红线把关（8818/8819 不跑 10B、gpu02 仅按 10B 核验计划执行、保护文件、运行中脚本、不预写结果、无核验不启动）与用户沟通；不重做 Gemini 的规划/分析/台账判断，保证 token 成本低；用户保留最终决策 |
 
-1. GitHub Pages 的来源设置(分支/目录)——仅存在于 GitHub 仓库设置。
-2. `x0_anchor`、"删 S3b" 两项证伪的原始出处(Exp 07–10 无)。
-3. Exp 10 L338 "clip=1.0" 是否为笔误(代码逻辑确定为 5.0;历史 run 的逐步 clip 日志未复核)。
-4. 1B/3B tokens 的实际吞吐/时长(仅为线性估算)、SlimPajama-10B 的逐文件行数/去重/泄漏/文件数不一致、`h_out_rms` 日志出处、1B/3B 最优 LR/WD/warmup(未实验);另:参数放大(附录)的整模型显存、spill/占用、三向 parity 仍未测。
-5. 深度律:除 12L 与 34L 外无其他深度数据,按上文步骤重探针。
+**远程运维队列协议（最大化委托 + 审计链）**：Gemini 在 `runs/mup3b-plan/GEMINI-OPS-QUEUE.md` 写请求，字段：请求时间、目标主机、目的、精确命令、执行时机/依赖、预期输出、验收命令/验收标准、状态（pending/done/failed）、结果/日志路径；Claude 监督/桥接仅按队列精确执行 SSH/collect/report/启动/停止/续跑，回写 stdout/日志/证据（只认原始日志/证据文件），不预写未执行结果；队列审计链 `request → executed → receipt → ledger`。当前两 run 临近完成监测由桥接按 SLA 执行（8818 `full_1b_mup_4p375` ~03:12/03:18；8819 `mup3b_l1_3p75` ~04:17–04:18/04:25–04:45），把证据交 Gemini 入账。正式 handoff 已写入最大化委托/质量保证/队列协议并核验 PASS；`verify_docs.py` 已适配并实际运行 PASS（当前 SHA 以文件实算为准）。
+
+**质量保证协议（最大化委托 Gemini + 质量保证）**：每个任务必须有明确目标/范围/验收命令/`result.md`（PASS/FAIL + 实测输出 + 文件 SHA）；关键脚本/台账更新由**新开的独立 Gemini verifier 会话/独立上下文**复核（不得由实施同一会话自证，输出 VERIFY-PASS/FAIL 清单）并运行 `verify_docs.py`/fixture；桥接执行结果只认原始日志/证据文件；写入 RUNS/metrics/handoff 前要求 verifier PASS；不预写未完成结果；队列有审计（request→executed→receipt→ledger）。Claude 监督只保留远程运维桥接、安全红线把关（8818/8819 不跑 10B、gpu02 仅按 10B 核验计划执行、保护文件、运行中脚本、不预写结果、无核验不启动）、用户沟通，不重做 Gemini 的规划/分析/台账判断，保证 token 成本低。
+
+**恢复触发（全宽→3B）**：全宽 `full_1b_mup_4p375` EVALUATED+收尾完成后，Gemini 可生成下一阶段综合重算/自适应点队列请求（经独立核验/监督确认后由桥接启动），不再等用户重复指令，但须满足计划规则且不与全宽并发。
+
+**代码基线同步与保护文件红线（2026-12-29，commit `1621602`）**：此前外部用户授权的独立 V100 优化会话（`session 0dc62e3a…`）对 9 个源码/训练文件的全部改动（`models/utils/platform_kernels.py`、`models/utils/__init__.py`、`models/utils/causalKernelMixer.py`、`models/modeling_iris.py`、`training/mup.py`、`training/core.py`、`training/muon.py`、`training/engine.py`、`train.py`）现已正式提交并推送为统一基线 **commit `16216024ea2b357f32ded4aa57e7593b62e19076`**（简写 `1621602`）；gpu02 工作区 `/share/home/liuxiaoyan/iris-v2-v100/` 与之字节一致并使用 SM70 V100 路径，8818/8819 的 SM80 路径不受影响。本任务的 `no-models / 保护文件红线` 仍严格约束本任务执行链（Gemini + Claude 桥接）不得修改 `models/**`、`training/**`、`evaluate.py`、`evaluation/**` 或旧脚本/证据/归档，不得回滚 commit `1621602`；服务器 8818/8819 与 gpu02 的模型/训练基线均以实际核验为准；本任务核验只针对本任务文件/脚本/证据/RUNS/handoff。
+
+---
+
+## 3. 评测与判据（2026-12-28 综合标准，替代旧 Slim 主判据）
+
+**四域等权（各 25%）**：
+1. **WikiText-2（25%）**：official word PPL ↓（`wikitext-eval.json["ppl"]`；另记 NLL 与 DeepMRI wiki mean_nll 诊断）。协议：FP32，bs4，62 docs/241,335 words/272,031 targets/297 windows。
+2. **LAMBADA（25%）**：acc_pct ↑（PPL 参考）。协议：FP32，bs32，5,153 篇/6,573 目标。
+3. **OpenSLM（25%）**：HellaSwag / ARC-Easy / ARC-Challenge / PIQA 的 `acc_norm` 各 1/4 ↑（`acc` 与 IntIdx `(4H+2E+2C+6P−500)/9` 参考）。协议：export + BF16 lm_eval，0-shot，bs32，断言 `config.model_dtype=='torch.bfloat16'`。
+4. **DeepMRI（25%）**：六子轴等权 1/6 — real overwrite acc ↑（`wiki.overwrite.acc`）、synth overwrite acc ↑（`synth_ow.acc`）、4K `4k_pos.mean_all` NLL ↓、4K long `4k_ind["d2049-4096"]` NLL ↓、Needle `d~2020` acc ↑、Needle 六距离（d~30/120/260/510/1010/2020）平均 acc ↑。
+
+**计分/排序**：合格候选集内方向统一后做**并列平均百分位秩**（best=1，worst=0；并列取平均位置，全并列=0.5）；域分=域内归一化权重×子指标百分位均值；**综合分 = 100 × 0.25 × Σ域分**（即 100×Σ_活动域(归一化域权×域分)，0–100 越高越好）。
+- **Slim Val 权重 0，仅诊断**（PPL/NLL 可记录作对照），不参与主排序/分支/推荐；旧 Slim 主判据流程仅历史/诊断。
+- **缺失轴/不可计算域/并列规则**（实现/完整说明见 `runs/comprehensive-eval/README.md`、`analyze_1b.py`、`comprehensive_1b_d128_rerank`）：全员缺失轴删除不插补、域内剩余轴权重重归一；整域无活动轴则该域删除、剩余域权重按比例归一；候选缺任一活动轴为不合格（不参与排名/composite=null/rank=null）；合格候选<2 或无活动域不产生排名/综合分；并列百分位平均；综合分差 ≤1e-12 时按 raw 键依次 Wiki PPL 更低→LAMBADA acc 更高→OpenSLM mean acc_norm 更高→real overwrite acc 更高→4K mean NLL 更低→peak LR 更低→run 名，raw 键不可用则跳过；实现每次运行含 5 项合成自测。
+- **3B 候选集 S 规则**：仅在当前 3B 有效已 `EVALUATED` 点的**合格候选**内计算；**S 内 ≥2 合格候选才计算综合分/排名**；单候选（N=1）**不虚造综合分/百分位**，仅记录原始全轴；当前有效 S 为 3 候选（4p6875、4p375、4p53125）；历史 2 候选（4p6875、4p375）曾按 `analyze_1b.py` 产临时 2 候选快照（#1 4.6875=64.5833、#2 4.375=35.4167；`comprehensive-2candidate-temp.json/.csv`），**仅历史/临时、非最终/样本过小**；当前 3 候选临时综合亦按 analyze_1b 实算（临时/非最终），待新点齐后按全部合格 S 重算；每次新 `EVALUATED` 重算全 S；不混入 1B run。
+- **CPU 评测说明/限制**：`evaluate.py --device cpu` 原生支持（FP32，仅抽检/复算，不占训练 GPU）；`lm_eval --device cpu` 仅可作交叉抽检，**不得替换已核验 GPU BF16 官方结果**；`runs/v6_deep_mri.py` 为 CUDA-only（硬编码 cuda、fused CUDA/telemetry，无 CPU fallback），RWKV-7 WKV 亦仅 CUDA；本次综合重排/CPU 复算未干扰 8818/8819 训练。
+- **DeepMRI 通用口径/RWKV N/A**：Iris 通用段（Wiki 全 forward/overwrite/buckets、4K、synth、Needle）与 RWKV-7 runner 同口径复用；RWKV 输出仅公共字段，Iris 专属 `telemetry/depth_profile/scalar_summary` 为 `null` + `not_applicable`（不伪造）；RWKV 对照只测 Wiki+DeepMRI，**未测 LAMBADA/OpenSLM/Slim，不能计算四域综合分/排名**，仅作同口径 MRI 对照；`paired_vs_ref` 方向 `diff=RWKV_NLL−Iris_NLL`（diff<0=RWKV 更低/胜；负 mean_delta=RWKV 更好）。
+- **1B d128 综合重排最终结论**：综合 #1=`mup_l2_4p375` LR **4.375e-3**（73.6111），#2=`mup_l3_4p6875` LR **4.6875e-3**（72.2222，旧 Slim 最优仅诊断）；两者差 1.39/100，部分敏感性变体可翻转 top2，详见 `runs/comprehensive-eval/README.md`。**bracket 归属**：`bracket=(4.375e-3,4.84375e-3), CONFIRMED_BRACKET` 属于历史 Slim 主判据 best=4.6875e-3 的最终 bracket；综合重排 #1=4.375、#2=4.6875 是独立后置结论，不与旧 bracket 混用（若写综合 bracket 必须按综合 S 重新定义并注明来源）。全宽 1B 单候选不虚造综合分；RWKV MRI 对照关键结果见 §5。
+
+---
+
+## 4. 3B LR 快筛完整控制流程（当前主线）
+
+### 4.1 固定配置/预算与前置门
+- 模型/μP（与 d128 1B 快筛同模型）：34L d512 base→d128（`hidden=128, H=8/head_dim=16, M=64, inter=336, taper=0.6, ranks 16/24/16, x_init=0.965, tied embeddings`，全部 v5/v6 开关）；`--mup --mup-base-width 512`，`width_mult=0.25`、`width_factor=2.0`，init 69 张量×2；**params=17,878,650、optimizer_state_count=1396**；6 组顺序 `[hidden_muon, gate_muon, local_muon, adamw_embed, adamw_state, adamw]`，`group_lrs=[2η,2η,η,2η,2η,η]`（lr_scale `[2,2,1,2,2,1]`）。**μP 峰值 LR 跨宽度直接迁移原则（用户 2026-12-28 提醒）**：按 μP 规则，d128 快筛出的峰值 LR（base LR η，base_width=512）可直接应用到同等训练量、有效 batch size 的全宽 d512 模型（μP 已使最优 LR 宽度不变）；全宽 width_mult=1/width_factor=1、初始化恒等；optimizer group lr_scale 由 d128 的 `[2,2,1,2,2,1]`（`group_lrs=[2η,2η,η,2η,2η,η]`）变为全宽的 `[2,2,1,1,1,1]`（`group_lrs=[2η,2η,η,η,η,η]`），hidden_lr_multiplier=2.0 保留；适用条件：同 optimizer recipe/schedule/warmup/min_lr/seed/effective_batch=256/data 顺序/token 预算；microbatch 只影响显存/切分，不改变有效批与每步总 tokens，mb52 全宽与 mb128 d128 数学等价（仅微批切分，recompute0）；全宽 1B 两 run（4.6875e-3、4.375e-3）即此原则首例，fullwidth group_lrs 已由脚本/断言验证为 `[2η,2η,η,η,η,η]`。 **3B d128 快筛最优 LR 可直接用于 3B 全宽（2026-12-29 已获授权）**：按同一 μP 跨宽度 LR 迁移原则，3B d128 快筛（新域 [3.75e-3,5.0e-3]、总有效 7=4 L1+3 自适应，当前仅 3/7 evaluated）全部 7/7 完成并按综合标准选出最终最优峰值 LR 后，**已获用户授权转入 3B 全宽训练**（详见 `runs/fullwidth-3b-plan/PLAN.md` 与本文 §7）；启动前仍须完成新脚本实现 + 独立核验 PASS + W0 smoke 门禁，不预写配置或结果，不与当前 1B 全宽/3B 运行冲突。
+- 训练：`--microbatch 128 --recompute-blocks 0`（`micro_plan=[128,128]`、weights `[0.5,0.5]`）、`effective_batch=256`、`seq_len=1024`、`weight_decay=0.1`、`hidden_lr_multiplier=2.0`、`seed=2027`、`save-every=500`、`keep-checkpoints=4`；**steps=11444**、**warmup_steps=1144**（10%）、`--min-lr 1e-5`（沿用现有 `lr_at` 余弦公式；末步按公式略高于 1e-5，峰值~4.7e-3 时约 1.09e-10；monitor/report 以 `math.isclose(rel_tol=2e-14)` 复算并记录实际末步值，不 assert==1e-5）。
+- 裁剪规则不变：第 1 步 EMA=raw norm，之后 `ema=0.9*ema+0.1*norm`；1 起始前 1144 步阈值 5.0，第 1145 步起 `min(5,max(1,2*ema))`；不修改 `training/engine.py`。
+- 数据：仅 `data-3b`；`rows=2,929,664`、`prefix_manifest=5347fcd58df8959f4aa1c754b0956491389ca52a758c7b1a6b73d803d0c9403e`、`row_digest=581036f1ae92647a6852f0006fafc0b325ceff2c2fe3dce1599c64206e3c041e`、`unique=2,929,903`、dup0、eval_matches0、3815 前缀 `f7d90070…`；`input_tokens=2,999,975,936`、`supervised_tokens=2,997,046,272`。
+- `peak_lr` 合法性/范围：`0 < 1e-5 < point < 1`；各点须在新搜索域 **`[3.75e-3, 5.0e-3]`**（3.75 新 L1 实点/理论左界，4.375 现为内点，5.0 未测理论右界）。**新范围脚本 LR 下界更新已完成核验/上传**：实施把 LR 下界从 0.004375 放宽到 **0.00375**（`trial.sh:58`、`official.sh:59`、resume policy `trial.sh:113`/`official.sh:114`、`monitor.py:17/205`、`report.py:21/231` 的 `LR_MIN=0.00375`）；**独立核验 PASS；运维已上传更新后的 4 文件到 8819（SHA 一致）并已启动 3p75**；**8818 当前运行 `full_1b_mup_4p375`；3B 脚本待全宽收尾后按 `OPS-20261229-005` 同步已核验 0.00375 版**。
+- **W0 smoke/INITSHA guard**：当前 3B W0 `mup3b_smoke` 已 PASS（4 步 18s、params/state/μP69×2/mb128/weights/fast path 272 无 fallback/alloc 72.626≤76、reserved 75.721≤77.5、free min 3.005≥1.0 GiB）；`EXPECTED_INITIAL_SHA=0384aa4f3c49a18d318931ae28c7ec0ac5e6b4c6a93770b8a51217cb4a99055d` 已固化到 monitor/report/RUNS。任何新阶段/新目录必须先有 W0 smoke PASS + 初始 SHA 登记；正式 run 若 policy/initial_sha256 不匹配立即停止升级。
+
+### 4.2 搜索域、L1 有效四点阵与命名（新范围）
+- `D=[3.75e-3, 5.0e-3]`：**左界 3.75e-3 按用户 2026-12-28 晚决定（“3.75好了”）作为新 L1 实点/理论左界**；`4.375e-3` 现为内点；**5.0e-3 仍为未测理论右界/虚拟邻点**（不测 5.0）；中心 4.6875e-3。
+- **L1 有效四个固定实点（全部必做，不受前瞻越界终止规则影响）**：**`mup3b_l1_3p75`=3.75e-3（新左界，8819 运行中：2026-12-28 21:36:41 CST 启动，PID/PGID 309255/train 309303）**、`mup3b_l1_4p375`=4.375e-3（已 evaluated 19:36:42）、`mup3b_l1_4p53125`=4.53125e-3（已 evaluated 22:39:15，3 有效已评之一）、`mup3b_l1_4p6875`=4.6875e-3（已 evaluated 15:45:15）。
+- **历史取消/void**：原右点 `mup3b_l1_4p84375`=4.84375e-3 已于 2026-12-28 21:30:39 CST 按用户范围调整 TERM 停止（step 3224/11444），归档 `aborted_user_scope_mup3b_l1_4p84375{,.run.log,.run.pid}` **void、不计7次、不入 metrics/无 EVALUATED**；保留历史/partial/checkpoints，不再启动/巡检已停；不属有效 L1、不复活。
+- **有效预算 7 = 4 L1 + 3 自适应后续点，不追加第 8 次**；当前有效已评 **3/7**（4p6875、4p375、4p53125）；4p53125 已 22:39:15 EVALUATED；3p75 运行中；当前 8818 运行全宽第二 run `full_1b_mup_4p375` running，3B 自适应暂停；任何未命中前瞻 kill 归档 void 不计 7 次；`mup3b_smoke` 仅门禁不计。
+- **命名**：L1 有效前缀 `mup3b_l1_<LR tag>`，`mup3b_l1_3p75` 按 LR×10^-3 去尾零=3p75；非 L1 启动时有效点数<4 用 `mup3b_l2_<tag>`，≥4 用 `mup3b_l3_<tag>`；`tag`=LR×10^-3、去尾零、`.`→`p`（如 3.75e-3→`3p75`、4.453125e-3→`4p453125`、4.609375e-3→`4p609375`、4.765625e-3→`4p765625`）；均满足 `^[a-z][a-z0-9_]+$`；同一 LR 只允许一个有效 run；report 扫 `mup3b_l1_*`/`l2_*`/`l3_*`，排除 `mup3b_smoke`、`aborted_lookahead_mup3b_*`、`aborted_user_scope_*`。
+
+### 4.3 动态 bracket/前瞻算法（新范围边界 3.75/5.0；其余规则保留）
+1. **维护 S/best**：`S`=当前 3B 所有已完整 `EVALUATED` 有效点（排除 smoke/void/未完整/4p84375 等取消点）；当前有效已评 3/7：`S={4.6875e-3,4.375e-3,4.53125e-3}`；此前临时 2 候选综合（#1 4.6875=64.5833、#2 4.375=35.4167；`comprehensive-2candidate-temp.*`）**仅历史/非最终、样本过小，不作为新范围自适应决策依据**（当前 S 3 点，临时综合非最终，待新点齐按全部合格 S 重算）；仅在 S 内**合格候选≥2**时按综合分公式/缺失/并列规则计算 best；若单点（N=1）不虚造分数，仅作几何点/初始 bracket `(3.75,5.0)`。每次新 `EVALUATED`/补测/续跑合并后重算全 S；新点齐按全部合格 S 重算。
+2. **bracket**：**`L=max({x∈S:x<best}∪{3.75e-3})`、`R=min({x∈S:x>best}∪{5.0e-3})`**（左右最近已测邻点；无则域界 3.75/5.0；左界 3.75 为新实点/域界，右界 5.0 未测理论右界）。
+3. **候选中点**：`cL=(L+best)/2`、`cR=(best+R)/2`；与已测/已在跑/域界/自身重复则去重，另一侧未测/未跑中点优先；两侧均不可用则等待在跑结果后按新 bracket 重算。**特例 `best=3.75`（新左边界点）**：无更左已测点，`L=best=3.75`，`cL=3.75` 去重/不生成，仅取右侧 `cR=(best+R)/2`（L1 有效四点齐时 R 最近已测 4.375 ⇒ cR=`(3.75+4.375)/2=4.0625`）；标记**左边界风险**，最终若 best_final=3.75 标 `EDGE_BRACKET`+`LEFT_EDGE_RISK`（真实最优点可能更低；不扩域、不追加第 8 次）。
+4. **前瞻/命中/越界**：固定 L1 有效四点均已启动（3p75 running；4p375、4p53125、4p6875 evaluated），无未启动 L1 点；若有效四点未齐但有在跑/已测点，仍按当前 S/best/(L,R) 公式去重；空闲 GPU 可按动态规则提前启前瞻（命中计7/越界 `x≤L` 或 `x≥R` 立即 kill 归档 `aborted_lookahead_mup3b_*` void、不计/不入 metrics）；任何在跑前瞻点在新 S/best/bracket 更新后落 `L<x<R` 即**命中**正式入 S/成为新边界/计7并立即重算后续中点（不要求恰为中点）；落外即 kill、空出 GPU 立即按最新 bracket 启下一未测中点。**固定 L1 有效四点（3p75/4p375/4p53125/4p6875）不受此终止规则影响，必须全部完成**。
+5. **L1 有效四点 EVALUATED 后初始候选参考**：best=3.75→仅右中点 4.0625（左边界风险）；best=4.375→4.0625/4.453125；best=4.53125→4.453125/4.609375；best=4.6875→4.609375/4.84375（5.0 理论右界；旧 `mup3b_l1_4p84375` 已 void 不在 S/不计/不入 metrics；若动态公式确选中 4.84375 须使用新的自适应名 `mup3b_l2_4p84375`/`l3_4p84375` 并遵循核验/用户范围，不复活旧 L1 记录）。总有效 7 点齐即停，不追加第 8 次。
+
+### 4.4 队列、GPU 与指令模板（2026-12-29 ~00:05 CST 实测新范围）
+- **当前（快照 2026-12-29 ~00:05 CST）**：有效已评 **3/7**（4p6875 15:45:15、4p375 19:36:42、4p53125 22:39:15 EVALUATED）；**8818 运行全宽第二 run `full_1b_mup_4p375`**（22:39:47 CST 启动；PID/PGID/SID 787690/train 787769/workers 788226/788227；LR0.004375；前期核对/显存/速度通过；ETA 训练 ~12-29 03:12、EVALUATED ~03:18；初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开至 EVALUATED 后停；3B 自适应暂停）；**8819 运行 `mup3b_l1_3p75`**（official.sh，0.00375；21:36:41 CST 启动；PID/PGID309255/train309303；命令 `official.sh run mup3b_l1_3p75 11444 0.00375`；启动核对全过、前43步 finite 无 OOM/skip；alloc72.626/res75.721/free3.008 GiB；~2.082s/step、125.9k tok/s；ETA 训练~12-29 04:17–04:18、+评测~04:25–04:45 CST；初期巡检~21:49/22:12 已完成，中段暂停、临近~04:00–04:10重开至 EVALUATED 后停）；原 4p84375 已 21:30:39 用户范围调整 TERM 停止 step3224/11444 归档 `aborted_user_scope_mup3b_l1_4p84375` void/未计7/未入 metrics/无 EVALUATED/巡检停。
+- **下一步队列**：
+  1. **脚本 LR 下界 0.00375 更新（已完成核验/上传）**：实施已完成本地更新（trial.sh:58/official.sh:59/resume113/114/monitor.py:17/205/report.py:21/231）；**独立核验 PASS；运维已上传更新后的 4 文件到 8819（SHA 一致）并已启动 `mup3b_l1_3p75`**（21:36:41；命令 `bash runs/mup3b-20261228/official.sh run mup3b_l1_3p75 11444 0.00375`；PID/PGID309255/train309303；启动核对 params/state/基准 SHA/peak_lr0.00375/mb128/group_lrs/data-3b 全过，前43步 finite 无 OOM/skip；alloc72.626/res75.721/free3.008；~2.082s/step、125.9k tok/s；ETA训练~12-29 04:17–04:18、+评测~04:25–04:45；初期巡检 ~21:49/22:12 已完成，中段暂停，临近 ~04:00–04:10 重开至 EVALUATED 后停）。**8818 `4p53125` 已于 22:39:15 EVALUATED；8818 当前运行全宽第二 run `full_1b_mup_4p375`（22:39:47 CST 启动，running，独立 fullwidth 白名单脚本）；3B 自适应暂停，恢复前按流程同步已核验 0.00375 版 3B 脚本；不改运行中脚本/不热替换；全宽完成后按恢复触发（全宽 EVALUATED+收尾完成后 Gemini 生成下一阶段综合重算/自适应点队列请求（经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发））再恢复 3B 自适应队列（暂不自动启后续点）。**
+  2. **8818 `4p53125` 已于 22:39:15 EVALUATED**（collect/report/台账/独立核验/按全部 S 重算综合分按流程完成；有效已评 3/7）；**释放后 ops 已于 22:39:47 CST 直接启动全宽第二 run `full_1b_mup_4p375` running（LR0.004375；8818 `bash runs/fullwidth-1b-20261228/trial.sh run full_1b_mup_4p375 3815 0.004375`；PID/PGID/SID 787690/train 787769/workers 788226/788227；前期核对/显存/速度通过；ETA 训练 ~12-29 03:12、EVALUATED ~03:18；初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开）**；全宽脚本已按 §8 更新（trial/official LR 白名单 `{0.004375,0.0046875}`、动态 `--peak-lr "$lr"`、monitor/report `PEAK_LRS`/多 run）经独立核验并上传（已用于启动）；**不启动原计划的 3B 自适应点（3B 自适应暂停）**；3B 脚本恢复前按流程同步已核验 0.00375 版。
+  3. **优先启动全宽第二 run / 3B 暂停约束**：全宽 `full_1b_mup_4p375` 已于 22:39:47 CST 在 8818 启动 running，运行期间不打断/不并行新 3B（8819 既有 `3p75` 继续运行不中断；若其自然完成也不自动启下一 3B 点；8818 4p53125 22:39:15 EVALUATED 后不再启动 3B）；**3B 自适应暂停待全宽 EVALUATED + collect/report/独立核验/收尾后按恢复触发（全宽 EVALUATED+收尾完成后 Gemini 生成下一阶段综合重算/自适应点队列请求（经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发））恢复 3B 自适应队列（暂不自动启新 3B 点，避免冲突/无卡）**。`full_1b_mup_4p375` 当前 ETA 训练 ~12-29 03:12、EVALUATED ~03:18（快照 2026-12-29 ~00:05 CST，以实测更新）；巡检 SLA 同新全宽 run（初期两次：22:50–22:55/23:10–23:25 已完成；中段暂停；结束前10–15min 即 ~03:00–03:05 重开至 EVALUATED 后停）。
+  4. **3B L1 有效四点（3p75/4p375/4p53125/4p6875）必须全部完成，不受前瞻越界终止影响**；目前四点均已启动（3p75 running；4p375、4p53125、4p6875 evaluated）；有效四点齐后原按综合分选 best/bracket 继续 **3 个自适应点**（总有效7=4 L1+3自适应，不追加第8次；若有效 L1 四点均已启动且某卡提前空闲，可按当前 S 启前瞻；命中计7/越界 `x≤L` 或 `x≥R` 立即 kill 归档 `aborted_lookahead_mup3b_*` void 不计/不入 metrics；`best=3.75` 左候选去重/仅右侧 `(best+R)/2`；当前 S 3 点，历史临时2候选综合仅历史，待新点齐重算）——**但恢复3B自适应必须在全宽第二run完成/EVALUATED+收尾且按恢复触发（全宽 EVALUATED+收尾完成后 Gemini 生成下一阶段综合重算/自适应点队列请求（经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发））后执行，期间不启动新3B点**。8818/8819 互不干扰、各自非 DDP 独立；8818 mamba env、8819 lerobot env+`PYTHONPATH="$OLD/hf-runtime:$OLD/runtime"` 对齐（`official.sh` 自带定位）。**8818/8819 仅用于 1B 全宽、3B d128 快筛与 3B 全宽，严禁分配任何 10B 任务**；**gpu02 已解禁授权专用于 10B μP LR 快筛（4×V100 DDP，见 §7）**；本任务不自动使用 gpu01/8821（gpu01/8821 并非永久禁用设备，当前空闲 8×V100-32GB / 2×A100-80GB，若用户/主控明确授权改用，需另行评估环境/架构（V100/A100 vs A800）/编译/显存/软件栈并重新核验，不能直接沿用当前 A800 计划）。
+- **指令模板**（在 `/home/sl/iris-v2` 下；ops 经核验批准后执行；启动前确保 `$OUT` 不存在/GPU 空闲/数据与 SHA 校验通过）：
+  - 8818 正式：`bash runs/mup3b-20261228/trial.sh run <name> 11444 <lr>`（实际启动用 `nohup setsid ... > runs/mup3b-20261228/<name>.run.log 2>&1 &` 并记 `.run.pid`）。
+  - 8819 正式：`bash runs/mup3b-20261228/official.sh run <name> 11444 <lr>`（同日志/PID 记录；官方脚本负责 PYTHONPATH 对齐；当前已运行：`official.sh run mup3b_l1_3p75 11444 0.00375`，PID/PGID 309255/train309303）。
+  - W0/新门禁（仅历史/新阶段前置；当前已 PASS）：`bash runs/mup3b-20261228/trial.sh train mup3b_smoke 4 0.0046875`（4 步、warmup1、仅训练不评测；PASS 条件含 params/state/μP/微批次/finite/显存余量/initial SHA）。
+  - 收集：`bash runs/mup3b-20261228/collect.sh <8818|8819> <name>`（本地仓库运行，落本地 `runs/mup3b-20261228/evidence/<name>/`；不修改服务器原证据）。
+  - 复算/写 metrics（本地，collect 后）：`python3 runs/mup3b-20261228/report.py`（无参全量扫描全部有效 `mup3b_l1_*`/`l2_*`/`l3_*` 目录、全量断言、排除 smoke/void、重写 `runs/mup3b-20261228/mup3b-metrics.csv`；禁止仅传单个 `<name>` 导致覆盖丢行）。
+  - 只读巡检（服务器只读）：`python3 /home/sl/iris-v2/runs/mup3b-20261228/monitor.py <name> <lr>`（或 `<name>=<lr>`；核对 policy/LR 公式/EMA/clip/摘要/进度；不写证据）。
+  - 续跑：`bash runs/mup3b-20261228/{trial.sh|official.sh} resume <newname> 11444 <lr> <oldrun>/checkpoint-N`（旧目录为 `$B` 相对路径，`$B=/home/sl/iris-v2/runs/mup3b-20261228`；按 4.6 校验；resume 也须在脚本 0.00375 核验上传后用）。
+- **队列/巡检定时器安排**：8818 4p53125 已于 22:39:15 EVALUATED，巡检已停；8818 fullwidth `full_1b_mup_4p375` 初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开至 EVALUATED 后停；8819 3p75 初期巡检 ~21:49/22:12 已完成，中段暂停，临近 ~04:00–04:10 重开至 EVALUATED 后停；8819 4p375 已停、4p84375 已取消/void 不巡检；后续 3B 自适应点（全宽第二 run 完成/EVALUATED+收尾且按恢复触发（全宽 EVALUATED+收尾完成后 Gemini 生成下一阶段综合重算/自适应点队列请求（经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发））后）按同 SLA 新建定时器；任何 ETA 变化同步更新 RUNS `inspection_status` 与交接记录；8818/8819 巡检定时器仅操作 8818/8819 A800 的 1B/3B 任务（严禁在 8818/8819 启动 10B）；gpu02 10B 巡检按 §7 与 `runs/mup10b-plan/PLAN.md` 独立管理；本任务不自动使用 gpu01/8821（gpu01/8821 并非永久禁用设备，当前空闲 8×V100-32GB / 2×A100-80GB，若用户/主控明确授权改用，需另行评估环境/架构（V100/A100 vs A800）/编译/显存/软件栈并重新核验，不能直接沿用当前 A800 计划）。
+
+### 4.5 单 run 生命周期、巡检 SLA 与 EVALUATED 收尾
+1. 启动前：核验 PASS + W0 smoke/initial SHA + policy/data/GPU/磁盘/环境校验（脚本自动断言）；记录 PID/PGID/命令/started_at。
+2. 初期巡检两次（启动后约 10–15、30–45 min）：查进程/PID、GPU 空闲/显存占用/alloc/reserved/free、step/进度/log、loss/grad/EMA/clip/LR、monitor.py 断言、是否开始保存 checkpoint（save-every500）、稳态 s/step/tok/s/ETA；异常立即上报。
+3. 中段**不巡检**（暂停定时器）；除非外部告警/进程事件提前介入。
+4. 结束前约 10–15 min（按实测 ETA 对齐）重开巡检并持续到训练+评测完成；确认 eval 进程/结果 JSON/BF16 断言/`EVALUATED <name>` 输出；评测完成前不得启动占用同 GPU 的另一训练。
+5. `EVALUATED` 后**立即停该 run 巡检**；目标 ≤15 min 内：`collect.sh <host> <name>` → 无参 `report.py` 全量断言（扫描全部有效 3B 目录、日志 11444 行、EMA/clip/LR/group_lrs/micro_plan/weights/输入摘要/评测完整分母/BF16/DeepMRI/参数等）→ 台账更新 `RUNS.json`、`mup3b-metrics.csv`、证据/结果 → 通知主控/Planner/独立核验 → 立即按最新 S 重算综合分/best/bracket 并判定分支/下一步（启动下一未启 L1/前瞻或 kill 越界在跑点）；决策/收尾间隙外尽量不让两卡空转。
+6. 若评测阶段占用 GPU/耗时（如 fullwidth 曾~5.5min；3B 以实测），同卡不启新训练直到评测完全结束并释放。
+
+### 4.6 故障诊断、续跑与错误回环
+- **无/异常退出、无 `EVALUATED`**：先只读查 `runs/mup3b-20261228/<name>.run.log` 末尾、`<run>/run.json`、`result.json`、`rank0.jsonl` 连续行、checkpoint 目录、GPU 显存/进程；保留现场，通报主控/Planner。
+- **基础设施中断**（ssh/调度/进程被杀/数据挂载等，非模型发散；**不含 OOM，OOM 按下条统一处理**）：使用同 LR 的 checkpoint 续跑：`bash trial.sh|official.sh resume <newname> 11444 <lr> <oldrun>/checkpoint-N`；脚本显式校验旧目录 `$5` 相对 `$B` 匹配 `^[a-z][a-z0-9_]+/checkpoint-[0-9]+$`、目录存在、`policy.json`/`training_state.pt`/`pytorch_model.bin` 非空、旧 policy 与本次 `steps=11444/warmup=1144/min_lr=1e-5/peak_lr=$lr/mup/config` 完全一致、`$OUT` 不存在、GPU 空闲；`train.py` 再次校验 policy 全等。`monitor.py`/`report.py` 自动合并旧 run `rank0.jsonl` 的 `step<=start_step` 前缀与本段日志（必须恰 `start_step` 行且 1..N 连续），对合并后 1..11444 行逐项复算 EMA/clip/LR/`group_lrs`/摘要，并断言 `result.json.last==merged[-1]`、跨 run 输入摘要一致；report 标 `resumed=1`。resume 补完同一 LR 实验**不占额外 7 次名额、不产生新候选**；若分段日志缺失/不连续/摘要不匹配，该结果不可作主结果（排查或按授权重跑）。
+- **模型发散/非有限/硬梯度守卫/NaN**：按计划记该点 `+inf`/无效（占 7 次名额），**不 resume、不自动同 LR 重试、不改配置**；记录证据/台账并升级主控/Planner 决定后续（不得擅自换 LR/改预算/追加第 8 次）。连续 2 异常或单卡 >30 min 无进度升级。
+- **模型/显存 OOM、显存余量门失败**：一律立即停止并升级 Planner/主控，**不自动 resume、不擅改 microbatch/recompute/配置**；保留日志/现场等待决策，任何新配置必须重新规划+独立核验+专门 smoke。**仅当确属已确认的外部资源竞争 OOM**（有证据证实由外部进程/资源占用导致，而非模型自身显存需求过大或显存余量门失败）时，须经主控/Planner **明确批准**后，才可按专门批准的恢复流程处理（ops 不得自行 resume/重试/改配）。
+- **日志/数据/断言失败**：保持只读，区分基础设施 vs 实现 vs 口径；若需改脚本，走错误回环（ops 诊断→主控→实施新目录修改→独立核验 PASS→ops 重新上传/续跑）；禁止修改运行中脚本/归档/旧资产。若需同 LR 从零重跑（环境无法 resume），仅在用户/主控授权下新建目录并记录原失败，不占额外 7 次名额/不产生新候选。
+- **重复保护**：同一 LR 只允许一个有效 run；启动前检查 RUNS/服务器无同名/同 LR 已测或正在跑；严禁重复启动。
+
+### 4.7 最终收尾（3B 7 个有效点齐）
+- 7 个有效点（4 L1 有效+3 自适应）齐后停止启动新点（不追加第 8 次）；按综合标准重算最终 S 综合分排序取 `best_final`；夹逼区间取左右最近已测邻点或域界（新域界 3.75/5.0；best=3.75 左侧标 `EDGE_BRACKET`+`LEFT_EDGE_RISK`；用时实测边界/理论边界标记 `CONFIRMED_BRACKET`/`EDGE_BRACKET`）。
+- 输出最终报告/全轴比较/敏感性（如适用）：更新 `runs/mup3b-plan/RUNS.json`、`runs/mup3b-20261228/mup3b-metrics.csv`、证据/报告；独立核验复算 PASS；台账更新正式 handoff（本操作手册流程）；**停止全部 3B 巡检定时器**，确认无遗留进程/GPU 占用；汇报主控与用户。**下一步（2026-12-29 已获授权）**：(1) **3B 全宽启动**：3B d128 7/7 有效点完成并按综合标准选出 `best_lr_3b_final` 后，已获用户授权直接用该 LR 作为 3B 全宽（d512, 34L, 149,171,802 参数, `data-3b`, `11444` 步=2,999,975,936 tokens, `mb=52`/`recompute_blocks=0`, `effective_batch=256`, `seed=2027`, `warmup=1144`, `min_lr=1e-5`, 预期 initial SHA `02190a3729efd0b327fcb25b033deac7949e2905445169d5a05c923550d00f4c`）峰值 LR，无需重新做 LR 搜索（须先完成新脚本实现 + 独立核验 PASS + W0 smoke 门禁；详见 `runs/fullwidth-3b-plan/PLAN.md`）；(2) **跨预算对照留档（10B 不再等待 3B）**：按 2026-12-29 02:20 用户指令，10B 已直接锁定 1B 区间 `[1e-3, 5e-3]`、不等待 3B 7/7；3B 7/7 最终 `best_lr_3b_final` 仅用于启动 3B 全宽与跨预算（1B/3B/10B）最优 LR 对比留档；当前 3B 快筛与全宽 1B 第二 run 状态不变。
+
+---
+
+## 5. 已完成阶段（只读历史与结果摘要）
+
+### 5.1 d128 μP 1B 7 点 LR 快筛（final，只读）
+- 7/7 有效点，总预算不追加第 8 点；旧 Slim 主判据历史最优 `mup_l3_4p6875`=4.6875e-3（Slim NLL 3.620404378 / PPL 37.352669），现仅为诊断。**旧 bracket 归属澄清**：`bracket=(4.375e-3,4.84375e-3), CONFIRMED_BRACKET` 是**历史 Slim 主判据 best=4.6875e-3 的最终 bracket**，不是综合重排 best=4.375e-3 的 bracket；综合重排 #1=4.375、#2=4.6875 是独立后置结论，两者不可混用（若需要综合 bracket，必须按综合 S 重新定义并注明来源与定义）。
+- 新综合重排：**#1 `mup_l2_4p375` 4.375e-3 = 73.611111；#2 `mup_l3_4p6875` 4.6875e-3 = 72.222222；#3 `mup_l2_3p125` 3.125e-3 65.28；#4 `mup_l3_4p84375` 4.84375e-3 58.33；#5 `mup_l1_high` 3.75e-3 40.28；#6 `mup_l1_mid` 2.5e-3 23.26；#7 `mup_l1_low` 1.75e-3 17.01**；top2 差 1.39/100，敏感性可翻转；详见 `runs/comprehensive-eval/README.md`、`1b-d128-comprehensive.csv/.json`、`runs/mup-plan/PLAN.md` §12、`runs/mup-plan/RUNS.json`、证据 `runs/v6-tune-20261227/evidence/mup_*`（只读）。
+- 该阶段最终结论推动全宽 1B 配置与 3B 搜索域/中心设计（4.6875e-3 全宽已跑；3B 4.375e-3 曾为 L1 实点，后用户新范围将其作为内点并新增 3.75e-3 左点 `mup3b_l1_3p75`）。
+
+### 5.2 全宽 d512 1B（首 run `full_1b_mup_4p6875` 完成；第二确认 run `full_1b_mup_4p375` running，2026-12-28 22:39:47 CST 启动）
+- 首 run 配置/训练：34L d512 v6-init965，params **149,171,802**、state 1396，`--mup --mup-base-width 512`（width_mult1/factor1，69 张量×1 恒等），LR 4.6875e-3，steps 3815，warmup 382，min_lr 1e-5，mb52（`micro_plan=[52,52,52,52,48]`）recompute0，data-1b prefix `f7d90070…`；8819，started 08:14，训练 **4h29m42s**（elapsed 16181.67s），tok/s 61,900.1，峰值显存 73.7821 GiB，initial SHA `02190a3729efd0b327fcb25b033deac7949e2905445169d5a05c923550d00f4c`，last_lr 1.0000979278e-05，grad peak 9.8670@48，clip 39（warmup 31），clip_errors 0；训练完成 ~12:43:53，**EVALUATED ~12:49:20–12:49:28 CST，评测~5.5min，总墙钟~4h35m**。
+- 首 run 结果摘要：**Wiki official PPL 50.1212344**（mean_nll 3.47274、mean_ent 3.49031、top1 37.361%、top5 59.829%）；**LAMBADA acc 26.4894236%**（PPL 77.9030）；**OpenSLM BF16 acc_norm/acc**：HS 28.1717/27.5344、ARC-E 36.9529/40.2778、ARC-C 22.1843/17.4915、PIQA 60.8270/60.4461，**IntIdx acc_norm 10.6581**/acc 9.8170；**DeepMRI**：real overwrite **90.0%**（margin 5.2621,n10451）、synth **98.4%**（margin 3.625）、4K pos mean **3.5323**、4K long d2049–4096 **3.2207**、Needle d~30/120/260/510/1010/2020 = **75.0/68.8/75.0/75.0/65.6/31.2%**（d2020 margin -1.45）、六距离均值 **65.10%**；**Slim 仅诊断** PPL **22.24284** / NLL 3.102020；首 run 单候选不虚造综合分/百分位（结果不改）。
+- **第二确认 run（用户 2026-12-28 晚新指令，已执行）**：**`full_1b_mup_4p375`，LR=0.004375**，配置/日程/预算/评测协议与首 run 完全一致（34L d512/149,171,802/state1396/`--mup --mup-base-width 512` width1 factor1/mb52 weights/warmup382/min_lr1e-5/clip不变/data-1b prefix `f7d90070…`/steps3815），**预期 initial SHA 同首 run `02190a37…d00f4c`**；完整评测 Wiki/Slim/LAMBADA FP32+DeepMRI+export/lm_eval BF16 四任务+IntIdx+`EVALUATED full_1b_mup_4p375`；综合标准 Slim 诊断权重0；fullwidth 脚本 LR 白名单 `{0.004375,0.0046875}`/动态 `--peak-lr "$lr"`/monitor/report `ALLOWED_PEAK_LRS`/`PEAK_LRS`+多 run（`full1b-metrics.csv` 当前仍仅首 run 一行，两行待完成后）、独立核验+本地正反例测试 PASS；不需新 W0 smoke；**8818 `4p53125` 22:39:15 EVALUATED 收尾释放后，ops 已于 22:39:47 CST 启动 `full_1b_mup_4p375` running（8818 trial.sh；PID/PGID/SID 787690/train 787769/workers 788226/788227；前期核对/显存/速度通过；ETA 训练 ~12-29 03:12、EVALUATED ~03:18；初期巡检 22:50–22:55/23:10–23:25 已完成，中段暂停，临近 ~03:00–03:05 重开至 EVALUATED 后停；若 8819 先空的 official.sh 备选未使用）；期间不启新 3B，3B 自适应暂停，全宽完成后按恢复触发（全宽 EVALUATED+收尾完成后 Gemini 生成下一阶段综合重算/自适应点队列请求（经独立核验/监督确认后由桥接启动；不再等用户重复指令，但须满足计划规则且不与全宽并发））恢复 3B 自适应**；`runs/fullwidth-1b-plan/RUNS.json` 当前 SHA `7ea21318…`（第二 run running 状态已写入、结果未预写）；L1 有效四点与 3B 完整规则见 §4.4。**全宽脚本已核验并已上传/用于 8818 启动**（本地脚本 SHA256：trial.sh `36261bbbc994091d112ed4cc439e3254546640286bf3c0be6ac0417f6ed38666`、official.sh `041f51cd341ecde6f66ff911c645616654b591f5f1e1d8d472616c5450814efa`、monitor.py `8f650aaed3fbaeb9a37b06107227178efc9f70495a403c7123ace78cd988a0da`、report.py `46042cf3d39d34960403240a5d7945a804b444e6ac8ba88c744fbe48e35e56ed`）；**启动核对与前期检查通过**（MuP init scaled 69 tensors (width_mult=1, width_factor=1)、params/state、peak_lr 0.004375、mb52 micro_plan/weights、initial SHA 02190a37…d00f4c、data-1b prefix f7d90070…、显存/速度前期通过、monitor exit 0）；**`full1b-metrics.csv` 两行预期（当前仍仅首 run 一行）；不预写第二 run 结果**。详见 `runs/fullwidth-1b-plan/PLAN.md` §8、`fullwidth-1b-plan/HANDOFF-draft.md`。
+- 指针：`runs/fullwidth-1b-plan/PLAN.md`、`RUNS.json`、`runs/fullwidth-1b-20261228/full1b-metrics.csv`、`evidence/full_1b_mup_4p6875/`（首 run）、`evidence/full_1b_mup_4p375/`（第二 run 完成后）、`runs/fullwidth-1b-plan/HANDOFF-draft.md`。
+
+### 5.3 RWKV-7 native 1B MRI 对照（完成，独立核验 PASS）
+- 来源/执行：canonical RWKV-7 native 1B（`/share/home/liuxiaoyan/iris-acl-archive/from-gpu02/coral-sr-pairs-20261217/runs/rwkv7-baseline-2026/train/final-checkpoint`；readout=native、36L d512 ffn1792、149,946,880 params、3815 步=1B tokens、seed2026；checkpoint/config/manifest SHA `316b80fb…`/`c468da67…`/`1557b4b0…`）；**gpu01** 隔离目录 `$G=/share/home/liuxiaoyan/iris-rwkv7-mri-20261228` 执行（未碰 gpu02；8818/8819 训练未受影响；未改归档/源码）；smoke PASS（首编534.2s，alloc1.333GiB）、full PASS（54.6s，alloc13.375/res19.117/free11.694GiB）；protocol word PPL 54.100077 vs baseline 54.1000615（相对差 2.90e-7）。
+- 关键对照（RWKV vs Iris 全宽 1B）：**Wiki PPL 54.1001 vs 50.1212**（mean_nll 3.5405 vs 3.4727、top1 36.512 vs 37.361）；real overwrite **89.84% vs 90.00%**、synth **98.4% vs 98.4%**；4K pos mean **3.7253 vs 3.5323**、4K long **3.5917 vs 3.2207**；**Needle d~30/120/260/510/1010/2020 = 75.0/46.9/75.0/62.5/28.1/3.1% vs 75.0/68.8/75.0/75.0/65.6/31.2%**；六距离均值 **48.43 vs 65.10**；`paired_vs_ref`（diff=RWKV−Iris）**win_rate 45.85%**、**mean_delta_nll +0.06777**、n_tokens 272031。
+- 结论：**2K 远距检索为两者共同短板（Iris 31.2% vs RWKV 3.1%）**；Iris 在 Wiki/4K/paired 更优，覆写基本持平；**限制**：仅公共 Wiki+DeepMRI 段，未测 LAMBADA/OpenSLM/Slim，不能计算四域综合分/排名；Iris 专属 telemetry/depth_profile/scalar_summary 为 null+not_applicable（未伪造）。指针：`runs/rwkv7-mri-plan/PLAN.md`、`VERIFY-CHECKLIST.md`、`RUNS.json`、`runs/rwkv7-mri-20261228/README.md`、`compare.json/csv`、`evidence/rwkv7_native_1b/`、`reference/full_1b_mup_4p6875/`。
+
+### 5.4 3B 已评有效点（3/7：`mup3b_l1_4p6875`、`mup3b_l1_4p375`、`mup3b_l1_4p53125`；新范围）
+- `mup3b_l1_4p6875`（8818，LR 4.6875e-3）：2026-12-28 15:45:15 CST EVALUATED；训练 elapsed 6h55m05s（24905.12s）、tok/s 122,551.4、peak alloc72.626/res75.7207 GiB、last_lr 1.00001087875e-05、grad peak 5.789934@48、clip27（warmup5）、last20 3.604925、initial SHA `0384aa4f…a99055d`。原始全轴（report 全量 PASS；`evidence/mup3b_l1_4p6875/`）：Wiki PPL **82.9317**；LAMBADA acc **16.1847%**（PPL 366.6392）；OpenSLM acc_norm：HS26.6879/ARC-E31.3973/ARC-C20.6485/PIQA57.3449，IntIdx acc_norm **6.1014**；DeepMRI real overwrite **87.95%**、synth **73.4%**、4K pos mean **4.0429**、4K long **3.9613**、Needle 56.25/31.25/28.125/21.875/34.375/21.875%（六均值 32.2833%）；Slim 仅诊断 PPL **32.4451**/NLL 3.479551。
+- `mup3b_l1_4p375`（8819，LR 4.375e-3）：2026-12-28 19:36:42 CST EVALUATED；training elapsed 6h42m19s（24139.0s）、tok/s 124,495.9、peak alloc72.626/res75.7227 GiB、last_lr 1.00001015195e-05、grad peak 6.5696@50、clip31（warmup8）；原始全轴摘要（`runs/mup3b-plan/RUNS.json`、`runs/mup3b-20261228/evidence/mup3b_l1_4p375/`、`mup3b-metrics.csv`）：Wiki PPL **82.9462**；LAMBADA acc **15.1174%**（PPL 424.8161）；OpenSLM acc_norm HS27.1559/ARC-E32.4916/ARC-C20.3072/PIQA58.1066，IntIdx acc_norm **6.9846**；DeepMRI real overwrite **88.13%**（margin5.0295）、synth **81.2%**（margin1.817）、4K pos mean **4.052**、4K long **3.988**、Needle 68.8/37.5/37.5/34.4/40.6/28.1%（d~2020 margin -1.93，六均值 41.15%）；Slim 仅诊断 PPL **32.4176**/NLL 3.478700。
+- `mup3b_l1_4p53125`（8818，LR 4.53125e-3）：2026-12-28 22:39:15 CST EVALUATED；training elapsed 6h48m38s（24518.2237s）、tok/s 122,798.6、peak alloc 72.626/res 75.7227 GiB、last_lr 1.00001051535e-05、grad peak 13.2655@104、clip 27（warmup5）、last20 3.6010267；原始全轴（report 全量 PASS；`runs/mup3b-20261228/evidence/mup3b_l1_4p53125/`、`mup3b-metrics.csv`）：Wiki PPL **82.2398467**（mean_nll 4.4096399；DeepMRI wiki mean_nll 3.91206/top1 33.802%/top5 54.649%）；LAMBADA acc **15.5637493%**（PPL 372.2369）；OpenSLM BF16 acc_norm/acc HS 26.717785/26.667994、ARC-E 33.417508/35.227273、ARC-C 21.672355/17.064846、PIQA 56.746464/56.855277，IntIdx acc_norm **6.392183**/acc 5.820876；DeepMRI real overwrite **88.02%**（margin4.991）、synth **76.6%**（margin2.018）、4K mean **4.0337**、4K long **3.8851**、Needle 84.4/68.8/56.2/59.4/59.4/43.8%（均值 62.0%）；Slim 仅诊断 NLL 3.4752767/PPL 32.3068。
+- **当前有效 S 3 候选（4.375、4.53125、4.6875）的临时 3 候选、非最终综合快照**：按注册 `runs/comprehensive-eval/analyze_1b.py` 函数/5项自测实算：#1 **4.53125=73.958333**（域 wiki100/lambada50/openslm62.5/mri83.3333）、#2 **4.6875=47.916667**（50/100/25/16.6667）、#3 **4.375=28.125**（0/0/62.5/50）；`runs/mup3b-plan/comprehensive-3candidate-temp.json` / `runs/mup3b-plan/comprehensive-3candidate-temp.csv`；敏感性：主口径/域等权 z/去 needle/IntIdx-OpenSLM 百分位均 4.53125 第1、4.6875 第2、4.375 第3；equal_12_submetrics percentile/z 与 IntIdx-OpenSLM z 中 4.53125 仍第1、4.375 第2、4.6875 第3；3 候选临时/非最终，待 3p75 及后续新点齐按全部合格 S 重算（2候选快照仅历史保留）；全宽第二 run 运行期间 3B 自适应暂停。
+
+---
+### 5.5 结果观察/分析（低优先级；用户关注并核实）
+- **近最优 LR 下 OpenSLM IntIdx 随 token 预算正 scaling（1B→3B 观察，低优先级、临时待更多点复核）**：在近最优 LR（4.375e-3）下，OpenSLM IntIdx `acc_norm` 随 token 预算 1B→3B 正 scaling：**1B 4.375e-3 6.6414 → 3B 4.375e-3 6.9846（+0.344，+5.2%；HS +0.50/PIQA +1.03，但 ARC-E −0.51/ARC-C −2.05）**；同 LR 4.6875e-3 则 **6.5893→6.1014 下降**；**3B 当前仅 3 点/临时综合非最终，ARC-C 为主要分化项**。数据来源 `runs/v6-tune-20261227/mup-metrics.csv`、`runs/mup3b-20261228/mup3b-metrics.csv`，同步记于 `runs/mup3b-plan/RUNS.json` 的 `analysis_notes`；该观察不改变综合标准/主因分析，不预写未完成结果。
+
+
+## 6. 资产/路径/红线/校验索引
+
+### 6.1 关键路径与文件
+- 工作仓库（本地）：`/Users/liuxiaoyan/workspace/iris-v2/`；服务器：8818/8819 的 `/home/sl/iris-v2/`。
+- 3B 脚本/证据：服务器 `/home/sl/iris-v2/runs/mup3b-20261228/{trial.sh,official.sh,monitor.py,report.py,collect.sh}` 与 `<name>/` 运行目录；本地 `runs/mup3b-20261228/{trial.sh,official.sh,monitor.py,report.py,collect.sh,mup3b-metrics.csv,evidence/<name>/}`；本地计划 `runs/mup3b-plan/{PLAN.md,HANDOFF-draft.md,HANDOFF-control-flow-draft.md,RUNS.json,comprehensive-2candidate-temp.json,comprehensive-2candidate-temp.csv,comprehensive-3candidate-temp.json,comprehensive-3candidate-temp.csv,GEMINI-TAKEOVER-BRIEF.md,GEMINI-OPS-QUEUE.md}`；本地证据权威来自 collect；旧 d128 资产 `runs/v6-tune-20261227/` 与 `runs/mup-plan/` 只读。
+- 全宽：服务器 `/home/sl/iris-v2/runs/fullwidth-1b-20261228/`（脚本+`full_1b_mup_4p6875/` 已完成 + `full_1b_mup_4p375/` running + `full_1b_mup_4p375.run.log`）；本地 `runs/fullwidth-1b-plan/{PLAN.md,RUNS.json,HANDOFF-draft.md}`、`runs/fullwidth-1b-20261228/{full1b-metrics.csv,evidence/full_1b_mup_4p6875/}`（第二 run 运行中未 collect/不预写结果）。
+- 操作文档与脚本版本/同步状态（brief）：`runs/mup3b-plan/GEMINI-TAKEOVER-BRIEF.md`、`GEMINI-OPS-QUEUE.md`（最大化委托/质量保证/队列协议/并发隔离）；**8819 已有更新并核验的 3B 0.00375 版脚本**（`trial.sh 1ed6532d…`、`official.sh 0568f7aa…`、`monitor.py 6a5ff47b…`、`report.py cccab902…`、`collect.sh 7f51d752…`）；**8818 的 3B 脚本仍是旧版**（`6e9349c6/6da3d117/f1a33ce8/8ff4082c`），待全宽收尾后按流程同步已核验 0.00375 版（不热替换运行中脚本）；全宽脚本两机均已是白名单新版（`trial.sh 36261bbb…`、`official.sh 041f51cd…`、`monitor.py 8f650aae…`、`report.py 46042cf3…`、`collect.sh 81ea8014…`）。
+- 综合评测：`runs/comprehensive-eval/{README.md,analyze_1b.py,1b-d128-comprehensive.csv,1b-d128-comprehensive.json}`；`runs/mup-plan/PLAN.md` §12、`RUNS.json`。
+- RWKV-7 MRI：本地 `runs/rwkv7-mri-plan/{PLAN.md,VERIFY-CHECKLIST.md,RUNS.json}`、`runs/rwkv7-mri-20261228/{rwkv7_deep_mri.py,compare_mri.py,run_gpu01.sh,README.md,compare.json,csv,evidence/rwkv7_native_1b/,reference/full_1b_mup_4p6875/}`；gpu01（已用于 RWKV MRI 完成工作区；本任务不自动使用 gpu01/8821；gpu01/8821 并非永久禁用设备（当前空闲 8×V100-32GB / 2×A100-80GB），若用户/主控明确授权改用，需另行评估环境/架构（V100/A100 vs A800）/编译/显存/软件栈并重新核验，不能直接沿用当前 A800 计划）`$G=/share/home/liuxiaoyan/iris-rwkv7-mri-20261228`；只读归档 `/share/home/liuxiaoyan/iris-acl-archive/from-gpu02/coral-sr-pairs-20261217/...`（checkpoint/models）、`.../from-gpu02/coral-mamba2-rwkv7-iris-matched-160m-025b-20261128/source/rwkv7/`、共享数据路径（WIKI `ce9b4a48…`、TOK `1fe93b61…`、SLIM `74ee4782…`）。
+- 10B 快筛与 3B 全宽新阶段规划：本地 `runs/mup10b-plan/{PLAN.md,RUNS.json,IMPLEMENTATION-AUDIT.md}`、`runs/fullwidth-3b-plan/PLAN.md`；gpu02 远端工作区 `/share/home/liuxiaoyan/iris-v2-v100/`（与 commit `16216024ea2b357f32ded4aa57e7593b62e19076` 字节一致）、数据 `/share/home/liuxiaoyan/SlimPajama-10B`、环境 `/share/home/liuxiaoyan/.conda/envs/dsfm/bin/python3`。
+- 正式 handoff（本手册）：`docs/HANDOFF-v6-tuning-and-scaling.md`；归档 `docs/archive/2026-12-27-v6-lr-bisection-void/`；历史 VOID 说明以归档为准。
+
+### 6.2 红线与禁止项
+- **禁止修改**：模型架构 `models/**`、训练核心 `train.py`/`training/core.py`/`training/engine.py`/`training/muon.py`/`training/data.py`、已批准 `training/mup.py`、评测 `evaluate.py`/`evaluation/**`、数据顺序/去重、旧 d128/fullwidth/rwkv7 脚本/证据/RUNS/归档、正式 handoff（未核验前）、运行中脚本/目录。**基线提示**：此前外部 V100 优化会话（`session 0dc62e3a…`）的 9 个源码/训练改动现已正式提交并推送为基线 commit `16216024ea2b357f32ded4aa57e7593b62e19076`（`1621602`）；本任务执行链（Gemini+Claude 桥接）严禁再改动或回滚上述受保护文件（见 §2.1 代码基线同步）。
+- **GPU 操作红线**：**gpu02 已解禁授权专用于 10B μP LR 快筛（4×V100 DDP，V100 评测统一 FP32，不把 V100 checkpoint 搬到 SM80，不与 A800 BF16 混比）**；**8818/8819 的 A800 专用于 1B 全宽、3B d128 快筛与 3B 全宽，严禁把任何 10B 任务分配到 8818/8819**；本任务不自动使用 gpu01/8821（gpu01/8821 并非永久禁用设备，当前空闲 8×V100-32GB / 2×A100-80GB，若用户/主控明确授权改用，需另行评估环境/架构（V100/A100 vs A800）/编译/显存/软件栈并重新核验，不能直接沿用当前 A800 计划）；不干扰 8818 运行中 `full_1b_mup_4p375`（全宽已核验脚本）与 8819 运行中 `3p75`（4p53125 已结束）；不改运行中脚本/不热替换；8819 仅使用已核验上传的 0.00375 版；不占正在训练 GPU 做评测/拷贝/重跑；不得在不满足释放条件时启动并行/新实验。
+- **禁止未授权实验/操作**：不追加第 8 个 LR、不追加除用户新指令 `full_1b_mup_4p375` 外的第二全宽/额外对照、不自动改 MB/recompute/seed/LR 日程/裁剪规则；不 git commit/push（除非用户明确授权）；不擅改环境/归档（RWKV 阶段仅新目录 shim/编译产物）；所有试验/restart/resume/配置/口径变化需走主控+核验流程；全宽第二 run 脚本更新/核验/上传/启动需按 fullwidth PLAN §8 与核验流程（仅 authorized 0.004375，白名单两值，不能改 3B/source/old assets）。
+- **数据/记录真实性**：不预填未实测结果、不伪造 telemetry/指标；所有结果来自 report/report.py 全量断言与原始证据；每次 EVALUATED/核验/决策记录到 RUNS/草稿/正式 handoff 需注明时间/证据/hash。
+
+### 6.3 校验索引与文档一致性
+- 关键哈希/门禁：3B `initial_sha256=0384aa4f3c49a18d318931ae28c7ec0ac5e6b4c6a93770b8a51217cb4a99055d`；`data-3b prefix 5347fcd5…`/`row_digest 581036f1…`；全宽 initial SHA `02190a37…d00f4c`；RWKV checkpoint/config/manifest/model/kernel/数据 SHA/paired reference sha 见 `runs/rwkv7-mri-plan/RUNS.json`；`runs/mup3b-plan/RUNS.json` gates/W0 smoke PASS/运行详情/动态状态；`runs/fullwidth-1b-plan/RUNS.json`；`runs/rwkv7-mri-plan/RUNS.json`。
+- 校验脚本/README：`runs/comprehensive-eval/analyze_1b.py`（每次 5 项合成自测）、`runs/rwkv7-mri-plan/VERIFY-CHECKLIST.md`、`runs/rwkv7-mri-20261228/compare_mri.py`、`runs/mup3b-20261228/report.py`/`monitor.py`；**文档校验脚本 `runs/v6-tune-20261227/verify_docs.py` 已适配最新状态（3/7、4p53125 evaluated、8818 full_1b_mup_4p375 running、8819 3p75 running、最大化委托/质量协议/commit `1621602` 基线、gpu02 10B 快筛规划与 `runs/mup10b-plan/RUNS.json` `not_started`、3B 全宽授权、恢复触发、μP 跨宽度 LR 迁移、IntIdx scaling 观察、脚本版本 brief、队列/inspection/GPU/脚本 SHA/两行 CSV 预期）与 handoff 新内容结构并实际运行 PASS（当前 SHA 以 `runs/v6-tune-20261227/verify_docs.py` 实算为准；后续更新后仍须实际运行确认通过）**。
+- 每次交接/EVALUATED/最终收尾后：核验 ops 运行状态与已同步 RUNS/handoff 快照一致（`runs/mup3b-plan/RUNS.json` 当前 SHA `b31efffbe1633145a837a1551eb56bc83e0ae9ec066fe4bcac8ec509593f27f2`，status `mup3b-l1-3p75-running-fullwidth-4p375-running`；`runs/fullwidth-1b-plan/RUNS.json` 当前 SHA `7ea21318479c9307eec214689a3bdad5a56f0a9ab1c1f0bce853aca7226bd855`（第二 run running 状态已写入、结果未预写；metrics 仍仅首 run 一行）；`runs/mup10b-plan/RUNS.json` `status: "not_started"`、`runs: []`；search_domain `[0.00375,0.005]`、L1 有效四点 3p75/4p375/4p53125/4p6875、3/7 evaluated、8818 fullwidth 4p375 running、8819 3p75 running、3B 自适应暂停、4p84375 void、有效7=4+3）；后续以实际文件当前 SHA + 实时日志为准；本手册更新须经核验后由台账写入正式 handoff。
+
+---
+
+## 7. 10B 快筛（gpu02 4×V100 DDP）与 3B 全宽（已授权）新阶段规划
+
+### 7.1 d128 μP 10B LR 快筛（gpu02，4×Tesla V100-SXM2-32GB DDP）
+- **规划与只读审计**：`runs/mup10b-plan/PLAN.md`、`runs/mup10b-plan/RUNS.json`（当前 `status: "paused-awaiting-hmma-fix-validation"`、`data.survey_status: "done"`、`w0_smoke.status: "PASS"`、`gates[4]: hmma_fix_validation (pending, d2_diagnostic_status=in_progress)`、`running: []`、有效预算 `0/7`，不预写 D2 或正式 10B 结果）、`runs/mup10b-plan/IMPLEMENTATION-AUDIT.md`。
+- **机器与基线**：**2026-12-29 gpu02 解禁**，**gpu02 仅用于 10B DDP 与授权只读勘察**（4×Tesla V100-SXM2-32GB，SM70/NVLink）；数据 `/share/home/liuxiaoyan/SlimPajama-10B`；环境 `/share/home/liuxiaoyan/.conda/envs/dsfm/bin/python3`（PyTorch 2.6.0+cu124，Triton 3.2.0）；最新源码基线为 **commit `e905c226d005136b7a3afbf9e20b1cceb5b4c27b`**（短 `e905c22`，parent `16216024ea2b357f32ded4aa57e7593b62e19076`，仅改 `models/utils/causalKernelMixer.py` 新 SHA `b7c0d8d22b1991a3ede07bbac5db16cef1585832622ac640a48f0c5bca51efdd`，其余 15 个审计源码文件 SHA 与 `1621602` 一致）；远端工作区 `/share/home/liuxiaoyan/iris-v2-v100/`（无 `.git`）；**严禁将任何 10B 任务分配到 8818/8819**。
+- **锁死配置与性能基准**：强制 4 卡 DDP（`torchrun --nproc_per_node=4`），`effective_batch=256`（local=64/GPU），`seq_len=1024`，`recompute_blocks=0`，`fp16_amp` + 动态 `loss_scale`（init 1024.0）+ Volta HMMA scan（`sm70_volta_hmma`，不再需要 `IRIS_SCAN_BACKEND=ieee`）+ FP16 Muon NS；**d128 μP 10B 锁死 `microbatch=32`（`[32,32]`）**，稳态 **217,289 tok/s**，alloc **18.56** / res **19.38** / free **11.06 GiB**，**10B tokens / 38,147 步（`warmup=3,815`）≈ 12.8h/run**（d512 全宽备查：`microbatch=16`，`[16,16,16,16]`，稳态 **100,986–103,660 tok/s**，alloc **25.25** / res **25.43** / free **5.01 GiB**；无需预扫）。
+- **V100 评测精度口径（硬规则）**：V100 评测统一 **FP32**（`evaluate.py` 原生 FP32；`lm_eval` `dtype=float32` 输出 `lmeval_fp32` 断言 `torch.float32`；DeepMRI FP32；禁止 BF16，禁止把 V100 checkpoint 搬到 SM80 评测）；所有报告/台账必须显式标注硬件与精度，**严禁将 V100 FP32 与 A800 BF16 直接混比**。
+- **搜索域、预算与 2026-12-29 03:45–10:35 CST 最新实测进展**：1B d128 7/7 综合 #1 为 `4.375e-3`（Slim 仅诊断最优 `4.6875e-3`），3B d128 当前 3/7 已评（`4.375`/`4.53125`/`4.6875e-3`，`3p75` 运行中）临时综合 #1 `4.53125e-3`、#2 `4.6875e-3`、#3 `4.375e-3`（Slim 仅诊断最优 `4.53125e-3`），当前无证据表明“3B 最优 LR 更小”（3B 最终最优点待 7/7）。按 02:20 用户指令，10B **固定锁定 1B 区间 `[1e-3, 5e-3]`**（L1 固定三点 `1.75e-3 / 2.5e-3 / 3.75e-3`）、允许前瞻、**不等待 3B 7/7**，**7 点有效预算（3 L1 + 4 自适应，不追加第 8 次）**；**`OPS-20261229-006` 已 `done`（独立 Verifier `20261229-020143` `VERIFIER-PASS` 并完成 `ledger` 入账）**：4×V100、`/share` 4.8T、`iris-v2-v100` 源码 SHA 与 `1621602` 一致、`lm_eval 0.4.13`、`SlimPajama-10B/train` 39,063 parquet / `total_rows=39,062,500` / `max_steps_eb256=152,587` / `columns=['input_ids']` / `sample_len=1025`（满足 38,147 步），gpu02 共享 WIKI（`ce9b4a48…`）/ TOK（`1fe93b61…`）/ SLIM（`74ee4782…`）路径与 SHA 已定位验证。**03:21–03:37 CST 实测事件**：(1) **8818 全宽第二 run `full_1b_mup_4p375` 已收尾，8818 空闲**：03:21:16 CST `EVALUATED`（训练 3815/3815 ~03:15:50，评测 ~5.5min，PID 已退出/8818 GPU 空闲，OPS-001/003/005 已 `done`；无参 `report.py` PASS 并生成 3 行 `full1b-metrics.csv` SHA `002706509dd6fd0b4f119b0a77c2c797c872def76b14d442394862f5a0e085ec`；8818 已同步新版 3B 5 文件 `LR_MIN=0.00375`，SHA 与本地/8819 一致）；(2) **8819 `mup3b_l1_3p75` 仍运行中**：按 `OPS-20261229-002`/`004` 守候（预计 04:25–04:45 CST `EVALUATED`）；(3) **10B `OPS-20261229-007` 已 `done`（W0 smoke 训练 + FP32 eval 全链路 PASS）**：`verified-10b.json --full`（SHA `dfa0cf5c…`，750.83s，`unique_inputs=9,765,272`、`duplicate_count=360` 自然重复、`eval_matches` 全 0）、W0 smoke 训练 `mup10b_smoke`（4 步 loss `10.8246→9.9582`、`loss_scale=1024.0`、peak `18.56 GiB`、`221791 tok/s`、`initial_sha256=c36d2e115b6229c81bc49b6c7b74d11df505316248fc7afa4c533bb30958bce2`）与 FP32 eval 链（从 8818 复制 173M HF datasets 缓存后 `lmeval_fp32` 恰 1 `results_2026-12-29T03-27-12.037834.json`、`dtype torch.float32`、4 任务齐全、`EVALUATED mup10b_smoke`，证据 `ops-20261229-007-smoke-eval-pass.txt`）均 PASS，经独立 Verifier `20261229-033241` PASS 入账；(4) **10B 首点 `OPS-20261229-008` 失败 → D1 诊断 `OPS-20261229-009`（`done`）→ 用户 09:34 CST 裁决暂停 → 10:25 CST 提交 HMMA 修复 `e905c22`（`paused-awaiting-hmma-fix-validation`）**：首点 `mup10b_l1_3p75`（LR=`0.00375`）于 03:37:05 CST step 48 报 `RuntimeError: Nonfinite gradient at step 48 (precision=fp16_amp, loss_scale=1.0)` 退出（`failed`，无 checkpoint、gpu02 4 卡已释放）；随后 `OPS-20261229-009`（D1 诊断，强制 `IRIS_SCAN_BACKEND=ieee`，保持 FP16 Muon NS，300s 超时）已 `done`：`D1_EXIT_CODE=124`，跑到 step `183`，`loss_scale` 恒定 `1024.0` 零溢出，无 `Nonfinite gradient`，~207k tok/s，`18.56 GiB`（证据 `runs/mup10b-plan/evidence/ops-20261229-009-d1-ieee.txt`，仅诊断不计预算），锁定根因为 **H2（Volta HMMA scan FP16 溢出）**；**用户 2026-12-29 ~09:34 CST 裁决**：不批准 `IRIS_SCAN_BACKEND=ieee` 用于正式 10B，等待 HMMA 扫描修复；`mup10b_l1_3p75` 按平台算子溢出作废（`void`、`failed_platform_kernel_overflow`），**不计入 7 次预算**（有效 `0/7`）。**2026-12-29 10:25:19 CST**，用户提交 HMMA 修复 **commit `e905c22`**（仅改 `models/utils/causalKernelMixer.py`，新 SHA `b7c0d8d2…`）；主控正在 gpu02 运行独立 D2 fixed-HMMA 300s 诊断（**结果未出，不预写 D2 或正式 10B 结果**），10B 状态更新为 `paused-awaiting-hmma-fix-validation`，不创建任何新 10B 执行请求；(5) **3B 04:23–10:01 CST 最新进展**：8819 `mup3b_l1_3p75` 于 `04:23:27 CST` `EVALUATED`（`OPS-20261229-002`/`004` `done`，`mup3b-metrics.csv` 5 行 SHA `cad55b4fcab88b27d13d0f53bd4b81869265dd0493224e36298d29f8c766f322`），4 候选 L1 综合重算（`runs/mup3b-plan/comprehensive-4candidate-l1.{json,csv}`）排名 #1 `4p53125` (`65.2778`) / #2 `3p75` (`59.7222`) / #3 `4p6875` (`41.6667`) / #4 `4p375` (`33.3333`)，`CONFIRMED_BRACKET [0.004375, 0.0046875]`，剩余预算 3 次；经独立 Verifier `20261229-095453` PASS，`OPS-20261229-010`（`receipt`，8818 `mup3b_l3_4p453125`，09:58:27 CST 启动，PID `930920`，09:59/10:00 首检 step 28 PASS，ETA `408.7min`）与 `OPS-20261229-011`（`receipt`，8819 `mup3b_l3_4p609375`，09:58:28 CST 启动，PID `465855`，09:59/10:00 首检 step 56 PASS，ETA `401.6min`）已双机启动运行中（status=`mup3b-l3-running-both-adaptive`，未预写结果），剩余第 7 点待本轮完成后动态计算；巡检计划：09:59/10:00 启动首检 PASS → ~10:15/~10:40 初期两次 SLA 巡检 → 中段暂停 → 结束前 15–20 分钟重开至 `EVALUATED`。
+
+### 7.2 3B 全宽（d512，2026-12-29 已获授权）
+- **规划与脚本状态**：`runs/fullwidth-3b-plan/PLAN.md`；**3B 全宽独立脚本 `runs/fullwidth-3b-20261229/` 已完成本地实现并通过独立 Verifier `20261229-102439` PASS**，当前待 3B 7/7 锁定 `best_lr_3b_final` 后再走白名单写入、W0 smoke 与正式启动流程（不预写任何训练/评测结果）。
+- **触发与配置**：待 3B d128 7/7 有效点完成并按综合标准选出 `best_lr_3b_final` 后在 8818/8819 空闲 A800 启动（不再“仅计划不自动启动”）；模型与训练配置为 d512 34L `149,171,802` 参数、`data-3b`、`11444` 步、`microbatch=52`/`recompute_blocks=0`、`effective_batch=256`、`warmup=1144`、`min_lr=1e-5`、`seed=2027`、预期 initial SHA `02190a3729efd0b327fcb25b033deac7949e2905445169d5a05c923550d00f4c`；启动前必须完成白名单锁定 + 独立核验 + W0 smoke 门禁，且不与 8818/8819 正在运行的任务冲突。
+
+---
+
+**核验与维护**：本手册已同步 2026-12-29 01:30–02:20 CST 最新授权、OPS-006 入账与 10B 搜索域指令（与 `runs/mup3b-plan/PLAN.md`、`runs/mup10b-plan/{PLAN.md,RUNS.json,IMPLEMENTATION-AUDIT.md}`、`runs/fullwidth-3b-plan/PLAN.md`、`GEMINI-TAKEOVER-BRIEF.md`、`GEMINI-OPS-QUEUE.md` 及已同步 RUNS 一致；新范围 `[3.75e-3,5.0e-3]`、L1 有效四点 `mup3b_l1_3p75/4p375/4p53125/4p6875`、4p84375 void/不计7/不入 metrics、7=4 L1+3 自适应；3B 3/7 evaluated（4p6875、4p375、4p53125 22:39:15）、8818 fullwidth `full_1b_mup_4p375` running 22:39:47 CST（PID/PGID/SID 787690/train 787769；ETA 03:12/03:18；结果未预写）、8819 3p75 running（ETA 04:17–04:18/评测 04:25–04:45）、3B 自适应暂停；8818/8819 仍按 `OPS-20261229-001~005` 守候；`OPS-20261229-006` 已 `done`（独立 Verifier `20261229-020143` PASS 并完成 ledger 入账）；最大化委托 Gemini（规划/实施/新会话独立 verifier/台账/CPU分析/本地测试/完整远程队列）与 Quality 协议（result.md/VERIFY-PASS/审计链/不预写/verifier PASS 后入账）；恢复触发（全宽 EVALUATED+收尾后 Gemini 生成下一阶段综合重算/自适应点队列请求，经独立核验/监督确认后由桥接启动，不再等用户重复指令但须满足计划规则且不与全宽并发）；代码基线同步 commit `16216024ea2b357f32ded4aa57e7593b62e19076`（`1621602`）与 `no-models / 保护文件红线`；2026-12-29 gpu02 解禁专用于 10B 4×V100 DDP 快筛与授权只读勘察（按 02:20 用户指令固定锁定 1B 区间 `[1e-3, 5e-3]`、L1 `1.75e-3 / 2.5e-3 / 3.75e-3`、允许前瞻、不等待 3B 7/7、7 点预算 3 L1 + 4 自适应、V100 FP32 评测不与 A800 BF16 混比、8818/8819 严禁跑 10B）；μP 跨宽度 LR 直接迁移原则与 3B 全宽已获授权；IntIdx scaling 低优先级观察；快照基准 2026-12-29 ~00:05 CST，RUNS 当前 SHA `b31efffbe1633145a837a1551eb56bc83e0ae9ec066fe4bcac8ec509593f27f2`/`7ea21318479c9307eec214689a3bdad5a56f0a9ab1c1f0bce853aca7226bd855`，实时状态/结果以服务器日志与 RUNS 最新记录为准）；后续更新须经独立核验后由台账写入正式 handoff，不虚构未核实数据。

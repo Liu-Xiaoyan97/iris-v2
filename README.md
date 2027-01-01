@@ -39,6 +39,10 @@
 | **Gen 7: `v6-init100`** (`x=1.0`, runner-up · `60.4k / 46.4G`) | `149.17M` | `36.62` | `93.09` | **`14.73% / 499.4` 🏆** | **`27.17%` 🏆** | `32.20%` | `21.84%` | `56.75%` | `6.36` | [Exp 10](docs/exp-10-iris-1c-v6-025b.md) |
 | **👑 Gen 7: `Iris-1C-v6` (`v6-init965`, `6e26fe5`, `57.9k / 46.4G`)** | **`149.17M`** | **`36.35` 🏆** | **`92.19` 🏆** | `14.22% / 512.5` | `26.77%` | `32.49%` | `21.76%` | **`57.78%` 🏆** | **`6.92` 🏆** | [Exp 10](docs/exp-10-iris-1c-v6-025b.md) |
 
+> 历史常识评测中，8819 的 6 个模型实际加载为 FP32，8818 的 6 个模型（含 `v6-init965`）为 BF16。精度核验见[归档 Exp 11](docs/archive/2026-12-27-v6-lr-bisection-void/exp-11-v6-tuning-and-scaling.md)（旧调优记录已作废，仅历史存档）。
+
+> 旧 Exp 11（v6 12L/34L 峰值 LR 二分调优与 1B/3B 放大）已按 2026-12-27 用户指令**作废归档**，不参与当前决策；见[归档说明](docs/archive/2026-12-27-v6-lr-bisection-void/VOID.md)与当前[交接文档](docs/HANDOFF-v6-tuning-and-scaling.md)。
+
 ---
 
 ## Documentation & Code Map
@@ -48,4 +52,4 @@
 - **Model & Zero-Spill SM80 Triton Kernels (`cfb8590` + `6e26fe5`)**: [`models/modeling_iris.py`](models/modeling_iris.py), [`models/utils/causalKernelMixer.py`](models/utils/causalKernelMixer.py), [`models/utils/denseSwiGLU.py`](models/utils/denseSwiGLU.py)
 - **Training, Batched Muon & FP32 Evaluation (`--wiki-samples`, `--slim`, `--lambada`)**: [`train.py`](train.py), [`evaluate.py`](evaluate.py), [`evaluation/protocol.json`](evaluation/protocol.json), [`training/muon.py`](training/muon.py), [`training/core.py`](training/core.py)
 
-- 交接文档:[docs/HANDOFF-v6-tuning-and-scaling.md](docs/HANDOFF-v6-tuning-and-scaling.md)(v6 超参调优与 1B/3B tokens 放大)
+- 交接文档:[docs/HANDOFF-v6-tuning-and-scaling.md](docs/HANDOFF-v6-tuning-and-scaling.md)(μP d_model=128 × 1B token × 7 次 LR 快筛；旧 12L/34L 二分已作废归档)
