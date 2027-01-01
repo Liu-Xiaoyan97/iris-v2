@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 9 / Iris-1C-v8)</title>
-  <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 9 / Iris-1C-v8), every promoted milestone and falsified hypothesis." />
+  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 10 / Iris-1C-v9)</title>
+  <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 10 / Iris-1C-v9), every promoted milestone, falsified hypothesis, and active screening run." />
   <style>
     :root {
       --background: #f8fafc;
@@ -440,7 +440,7 @@
     <div class="panel header">
       <div class="header-top">
         <div class="title-block">
-          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 9 / Iris-1C-v8</span> · 严格一块一假设）</h1>
+          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 10 / Iris-1C-v9</span> · 严格一块一假设）</h1>
           <p>
             100% 纯 Iris 原生纯对角多槽线性循环语言模型演进全记录 · 每个节点 = 1 项真实实验，点击任意节点在右侧逐条核查 <b>假设内容 / 状态 / 实测效果</b> 并直达 GitHub 实验文档 / 提交
           </p>
@@ -479,7 +479,7 @@
         </div>
       </div>
 
-      <p>旧 Exp 11（v6 12L/34L 峰值 LR 二分调优）已按 2026-12-27 用户指令<strong>作废归档</strong>，不参与当前决策；见 <a href="archive/2026-12-27-v6-lr-bisection-void/VOID.md">归档说明 VOID.md</a>。Gen 9 (Iris-1C-v8, branch v8 @ ce0a242) 已完成 34L / 0.25B 双决赛验收并由 <strong>Plan A (S2D_4)</strong> 正式登基（Exp 13），全部 15 个架构里程碑纯权重均已归档至 HF 独立分支。</p>
+      <p>旧 Exp 11（v6 12L/34L 峰值 LR 二分调优）已按 2026-12-27 用户指令<strong>作废归档</strong>，不参与当前决策；见 <a href="archive/2026-12-27-v6-lr-bisection-void/VOID.md">归档说明 VOID.md</a>。Gen 9 (Iris-1C-v8, branch v8 @ ce0a242) 已完成 34L / 0.25B 双决赛验收并由 <strong>Plan A (S2D_4)</strong> 正式登基（Exp 13），全部 15 个架构里程碑纯权重均已归档至 HF 独立分支。Gen 10 (Iris-1C-v9, branch v9 自 main @ 330f716 切出) 已完成 Stage 0 L1–L5 诊断（锁定 B37–B41）并预注册 9 组 Stage 1 12L 单因子筛选运行中（目标报告 Exp 14，验收完成前默认焦点仍锁定现任冠军 Iris-1C-v8 Plan A）。</p>
 
       <!-- Filters & Legend -->
       <div class="controls-row">
@@ -487,7 +487,7 @@
           <button id="btn-all" data-filter="all" class="btn active" type="button">全部实验项</button>
           <button data-filter="promoted" class="btn" type="button">🏆 仅看晋级</button>
           <button data-filter="eliminated" class="btn" type="button">❌ 仅看淘汰</button>
-          <button data-filter="partial" class="btn" type="button">🔬 拆件 / 工程 / 基准</button>
+          <button data-filter="partial" class="btn" type="button">🔬 拆件 / 工程 / 运行中</button>
         </div>
         <div class="legend-group">
           <span class="legend-item">
@@ -506,6 +506,10 @@
             <span class="swatch" style="border-color: var(--chart-1); background: color-mix(in srgb, var(--chart-1) 16%, transparent);"></span>
             <span><b>⚙️ 工程晋级 / 基准</b></span>
           </span>
+          <span class="legend-item">
+            <span class="swatch" style="border-color: var(--running); background: color-mix(in srgb, var(--running) 16%, transparent);"></span>
+            <span><b>⏳ 运行中 / 预注册</b></span>
+          </span>
         </div>
       </div>
     </div>
@@ -516,7 +520,7 @@
       <!-- Left: Scrollable, Drag-Pannable & Zoomable Genealogy Tree -->
       <div class="panel tree-panel">
         <div class="tree-toolbar">
-          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 9 / Iris-1C-v8</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
+          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 10 / Iris-1C-v9</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
           <div class="zoom-controls">
             <button id="zoom-out" class="zoom-btn" type="button">缩小 −</button>
             <span id="zoom-label" class="mono">80%</span>
@@ -606,6 +610,7 @@
     const GEN7_DOC = DOC_BASE + 'exp-10-iris-1c-v6-025b.md';
     const GEN8_DOC = DOC_BASE + 'exp-12-iris-1c-v7-025b.md';
     const GEN9_DOC = DOC_BASE + 'exp-13-iris-1c-v8-025b.md';
+    const GEN10_DOC = DOC_BASE + 'exp-14-iris-1c-v9-025b.md';
 
     const H = (content, status, statusLabel, effect) => ({ content, status, statusLabel, effect });
 
@@ -2566,7 +2571,175 @@
                                                                                                                                       ],
                                                                                                                                       numbers: 'branch v8 @ ce0a242 (main @ 8f368a5) · HF: architecture-v8-stage-3-plana-s2d4-34l (commit f9047c00) · 150,181,423 params (+0.71M/+0.48% vs v7) · 79.82m · 52,533.4 tok/s · 47.65 GiB · loss_scale=1.0 · Last-20=3.6474 · EMA=3.5536 · Wiki=88.1093 (-2.0299, 53/62 docs, 7/8 buckets, 51.22% tok win vs v7) · Slim=34.7944 (-0.7414, 1564/2000 78.20%, D9=4.4948) · LAM=435.99 / 14.92% (769/5153, z=+2.58) · BF16 OpenSLM IntIdx(norm)=7.1974 (HS 26.86 / ARC-E 33.25 #1 / ARC-C 21.76 / PIQA 57.89), IntIdx(acc)=5.9047 (HS 26.56 / ARC-E 34.34 / ARC-C 19.20 / PIQA 56.64) · 4K=4.0917 · Real OW=87.82% (+4.6536 #1) · Synth OW=92.2% (+2.708) · Needle d~510=71.9% / d~2020=34.4% · DeepMRI er_floor_deep=2.93%, ec_bus_alpha=0.502, L33 og_corr=+0.370',
                                                                                                                                       docLabel: '打开 Exp 13 完整实验报告 (docs/exp-13-iris-1c-v8-025b.md)',
-                                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                                      docUrl: GEN9_DOC,
+                                                                                                                                      children: [
+                                                                                                                                        {
+                                                                                                                                          id: 'gen10_s0_diag',
+                                                                                                                                          gen: 'Gen 10 · Stage 0 五层法医诊断',
+                                                                                                                                          name: 'v8 五层诊断 (34L L1→L5 因果解剖)',
+                                                                                                                                          status: 'eng',
+                                                                                                                                          tag: '🔬 五层诊断',
+                                                                                                                                          cardHyp: '34L v8 Plan A L1–L5因果解剖深挖瓶颈',
+                                                                                                                                          cardEff: '锁定B37–B41五大瓶颈 · S1 9/9收官(B39爆发-92.95PPL!)',
+                                                                                                                                          metric: 'parity 1.597e-4 · DLA err 1.431e-6 · 锁定 B37–B41 五大结构瓶颈 (485.58s)',
+                                                                                                                                          hypotheses: [
+                                                                                                                                            H('B37（跨层 og 高速路利用不足）：prev_og 跨层通路是否承载比 prev_ec 高 6×–10× 的有效秩，却因仅 1 跳传播且未接入 decay/value_gate 而未充分释放跨层记忆增益', 'partial', '🔬 瓶颈定位', 'L4 零重训 no_prev_og_all 致 wiki_nll 4.0556→4.579 (+0.5234，为 no_ec_all +0.1689 的 3.1×)、lam512_ppl 515.13→2162.98 (+1,647.85 PPL, acc 13.48%→8.01%)；L5 prev_og_* 投影 SVD mean_er_ratio=0.509–0.584，较 prev_ec_* (0.048–0.086) 高 6×–10×；L4 ec_alpha_0.15 零重训即令 ind_exact 1.719→1.6993、Needle f112 46.9%→56.2% (+9.3%)、lam512_ppl -5.8。'),
+                                                                                                                                            H('B38（盲目 FFN 破坏记忆检索）：对 Mixer 记忆命中与门控失明的 FFN 是否在精确/模糊回忆失误中系统性压回正确候选并拖累寻针与 LAMBADA', 'partial', '🔬 瓶颈定位', 'L3 DLA 实锤：1_ind_unique_fail (n=152) hist=+0.2875 而 ffn=-1.0588 / ctx=-0.7031 (margin=-1.7316)；5_fuzzy_rare_fail (n=512) hist=+0.3443 而 ffn=-1.9953 / ctx=-1.0216 (margin=-3.7694)；L4 zero_ffn_L00_07 令 synth_ow_acc 90.6%→95.3%、Needle f1/f6/f28 飙升 +12.5%/+15.6%/+12.5%；zero_ffn_L08_16 令 Needle f28 59.4%→78.1% (+18.7%)、lam512_ppl 515.13→469.51 (-45.6, acc 13.48%→16.80%)。'),
+                                                                                                                                            H('B39（绑定 we.weight 秩-1 词频锥 u1 主导失败边际）：绑定词表主奇异方向 u1 是否仍是失误边际与 LAMBADA 瓶颈的主因', 'partial', '🔬 瓶颈定位', 'L1 实测 sv1=145.57 (占 38.44% 能量)、corr(u1,logfreq)=-0.6024、corr(rownorm,logfreq)=-0.3409、corr(bias,u1)=-0.7450；L3 DLA u1_total 占失败边际 52.9%–149.9%（9_novel_tail -3.3316/-5.873、5_fuzzy_rare -2.3484/-3.7694、synth_ow -1.5562/-1.0385、1_ind_unique -0.9158/-1.7316）；L4 remove_u1_0.5 令 lam512_ppl 515.13→287.43 (-227.7, acc 19.92%)，remove_u1_1.0 达 acc 24.41% / synth_ow 96.9%。'),
+                                                                                                                                            H('B40（头间非对称槽寻址与 H4-7 缺失 DC 减除）：H0-3 与 H4-7 是否存在严格功能分化，且 H4-7 需要独立锐化寻址与 1 槽 DC 基线减除', 'partial', '🔬 瓶颈定位', 'L4 ablate_H03 伤 Wiki +1.3028 (5.3584) / novel_tail +1.5724 (9.2611)，ablate_H47 致 ind_exact 崩 +2.3463 (4.0653) / lam512_acc=0.0% / synth_ow=59.4% (-31.2%)；L1 Plan B 胜 Plan A 的 LAMBADA 增益 82% 来自 seen_in_ctx (n=363, -0.1672 nats)；L4 zero_short_dc 令 Wiki 恶化 +0.5855 (4.6411)，而 H4-7 尚无 1 槽 DC 减除。'),
+                                                                                                                                            H('B41（深层 value_first 锚点瓶颈）：L17–33 仅锚定浅层原始 v_0 是否限制了深层语义值表征并构成跨层值传递瓶颈', 'partial', '🔬 瓶颈定位', 'L4 zero_vfirst_L17_33 致 Wiki 崩 +1.0125 (5.0681)、ind_exact 崩 +2.1831 (3.9021)、lam512_acc=0.0% (22,250.6 PPL)、synth_ow=60.9%——深层极度依赖跨层值锚，但目前仅有 L00 原始 v_0 而缺少跨层语义值总线 (v_bus)。')
+                                                                                                                                          ],
+                                                                                                                                          numbers: 'branch v9 (cut from main @ 330f716) · runs/v9-stage0-20270101/stage0_forensics.json · baseline=Iris-1C-v8 Plan A (S2D_4, 88.11 Wiki / 34.79 Slim / 435.99 LAM / 7.20 OpenSLM) · parity_err=1.597e-04 · dla_recon_err=1.431e-06 · elapsed=485.58s · Stage 1 9/9 完成 (runs/v9-s1-20270101/v9_s1.jsonl): 4 晋级 (V9_4 -92.95 PPL / V9_5 -27.13 PPL / V9_2 / V9_6), 4 淘汰',
+                                                                                                                                          docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                          docUrl: GEN10_DOC,
+                                                                                                                                          children: [
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_0',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 基线',
+                                                                                                                                              name: 'V9_0_v8_planA_base',
+                                                                                                                                              status: 'eng',
+                                                                                                                                              tag: '📌 Stage 1 基线',
+                                                                                                                                              cardHyp: '基线：v8 Plan A (S2D_4) 12L对照',
+                                                                                                                                              cardEff: 'Wiki 400.70 · Slim 118.80 · 83.6k/s',
+                                                                                                                                              metric: '12L / 57.7M: Wiki 400.70 · Slim 118.80 (D9 2.8956) · LAM 33,528 (0.5%) · 4K 5.5388 · SOW 56.25%',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('建立 Gen 10 12L / 57.7M tok 严格 1x LR (2e-3) / seed=2027 的 Iris-1C-v8 Plan A (S2D_4) 锁定对照基线（0 delta params），作为 V9_1–V9_8 单因子因果归因基准', 'partial', '📌 基线完成（FP32 对齐 0.000e+00 / 严格因果 0.0e+00）', '69.629M（0 delta），8818 A800 独占 83,555 tok/s（25.43 GiB）：Last-20=4.7741、Wiki=400.70、Slim=118.80 (D9=2.8956)、LAM=33,528.3 (0.5%, pn 11.4166, lc 8.8000)、ind_rare=5.2070 / ind_exact=3.5898、Real OW=79.36% (3.457)、Synth OW=56.25% (+0.203)、sp2tok=65.62% (1.094)、4K=5.5388、Needle=25.0/18.8/12.5%、er_floor=0.5%、cg_mid=0.346、we_sv1=102.39 / we_er=17.1。注：较历史 S2D_4 (394.88) 存在 +5.82 PPL 差异，正通过独立 110-step 二分实验定位初始化 RNG vs BF16 融合核精度差异。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_0_v8_planA_base · 69.629M (+0) · 8818 · 83,555 tok/s · 25.43 GiB · Last20=4.7741 · Wiki=400.70 · Slim=118.80 (D9=2.8956) · LAM=33,528.3 (0.5%) · ind_rare=5.2070 · ind_exact=3.5898 · OW=79.36% · SOW=56.25%(+0.203) · sp2=65.62%(1.094) · 4K=5.5388 · Needle=25.0/18.8/12.5% · we_sv1=102.39/er=17.1',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_1',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 (B37)',
+                                                                                                                                              name: 'V9_1_og_cum_bus',
+                                                                                                                                              status: 'eliminated',
+                                                                                                                                              tag: '❌ 淘汰',
+                                                                                                                                              cardHyp: 'B37：跨层累积EMA og_bus (L≥2)',
+                                                                                                                                              cardEff: 'Wiki 402.28(+1.58)·SOW跌-4.7%',
+                                                                                                                                              metric: '12L / 57.7M: Wiki 402.28 (+1.58) · Slim 118.56 (-0.24) · LAM 34,122 (+1.8%) · Needle 25/31.2/18.8%',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B37（跨层 og 高速路仅 1 跳传播）：引入跨层累积 EMA og_bus (alpha_init≈0.25) 并在 L≥2 添加零初始化 prev_og_bus_highway_proj，检验多跳跨层 og 总线能否放大跨层记忆协同增益', 'eliminated', '❌ 淘汰（Wiki/LAM/SOW 全面退化）', '69.722M (+0.093M, 83,091 tok/s)：虽带来 Needle d~510/1010 31.2%/18.8% 与 4K 5.5289 (-0.010) 轻微上浮，但 Wiki 恶化至 402.28 (+1.58)、Last20 4.7743 (+0.0002)、LAM 34,121.5 (+593)、Synth OW 跌至 51.56% (-4.69%)、novel_all 7.2429 (+0.009)。og_bus_alpha 停在初值 0.2498，证实跨层 og 1-hop 直连已充分，无需多跳平滑总线。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_1_og_cum_bus · 69.722M (+0.093M) · 8818 · 83,091 tok/s · Last20=4.7743 · Wiki=402.28 (+1.58) · Slim=118.56 (D9=2.8896) · LAM=34,121.5 (0.7%) · SOW=51.56%(+0.133) · 4K=5.5289 · Needle=25.0/31.2/18.8% · og_bus_alpha=0.2498',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_2',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 (B37+B41)',
+                                                                                                                                              name: 'V9_2_prev_og_to_decay_vg',
+                                                                                                                                              status: 'promoted',
+                                                                                                                                              tag: '✅ Stage 1 晋级',
+                                                                                                                                              cardHyp: 'B37+B41：prev_og直连decay与value_gate',
+                                                                                                                                              cardEff: 'Slim 117.77(-1.03)·D9/4K双胜',
+                                                                                                                                              metric: '12L / 57.7M: Last20 4.7692 (-0.0049) · Wiki 400.33 (-0.37) · Slim 117.77 (-1.03, D9 2.8568) · 4K 5.5168',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B37+B41（prev_og 未耦合至 decay/value_gate）：在 L≥1 添加零初始化 prev_og → decay_down 与 prev_og → value_gate_down 直连投影，检验前层输出门控引导衰减与值门控的跨层增益', 'promoted', '✅ 证实晋级（Loss/Wiki/Slim/D9/4K 全面改善，进入 Stage 2 协同检验）', '69.764M (+0.135M, 83,191 tok/s 几乎零速度损失)：Last20 4.7692 (-0.0049)、Wiki 400.33 (-0.37)、Slim 117.77 (-1.03, D9 2.8568 -0.0388)、4K 5.5168 (-0.0220)、sp2tok margin 1.194 (+0.100)、Needle d~1010 18.8% (+6.3%)；og_decay_norm=1.1862、og_vg_norm=1.1007 均健康学习。唯一待观察项为 SOW 50.0% 与 LAM 34,279，在 Stage 2 中与 B39 胜者组合检验正交协同。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_2_prev_og_to_decay_vg · 69.764M (+0.135M) · 8818 · 83,191 tok/s · Last20=4.7692 (-0.0049) · Wiki=400.33 (-0.37) · Slim=117.77 (-1.03, D9=2.8568) · LAM=34,279.2 (0.6%) · sp2=65.62%(1.194) · 4K=5.5168 · og_decay_norm=1.1862 · og_vg_norm=1.1007',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_3',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 (B38)',
+                                                                                                                                              name: 'V9_3_mixer_to_ffn_gate_mod',
+                                                                                                                                              status: 'eliminated',
+                                                                                                                                              tag: '❌ 淘汰',
+                                                                                                                                              cardHyp: 'B38：(cur_og,cur_ec)低秩r=16调制FFN门',
+                                                                                                                                              cardEff: 'LAM -893/SOW +1.6%但Wiki平+掉速',
+                                                                                                                                              metric: '12L / 57.7M: Wiki 400.75 (+0.05) · Slim 118.73 (-0.07) · LAM 32,635 (-893) · SOW 57.81% (+1.56%)',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B38（盲目 FFN 压回记忆检索）：在 SwiGLU gate_proj 激活前注入零初始化低秩 (r=16) (cur_og, cur_ec) 加性调制，使 FFN 感知 Mixer 记忆命中与门控状态以缓解检索冲突', 'eliminated', '❌ 淘汰（方向验证但投入产出失衡，LM Loss/Wiki 未获净收益）', '69.908M (+0.279M, 53,019 tok/s)：在 B38 预测轴上确有正向信号——LAMBADA 32,635.3 (-893, 0.6%)、fuzzy_rare 7.2615 (-0.012)、Synth OW 57.81% (+1.56%, margin 0.258)、4K 5.5243 (-0.015)、Needle d~510 25.0% (+6.2%)；但 Last20 4.7764 (+0.0023)、Wiki 400.75 (+0.05) 与 Slim 118.73 几乎持平，叠加 +0.279M 参数与显著显存/吞吐代价，予以淘汰。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_3_mixer_to_ffn_gate_mod · 69.908M (+0.279M) · 8818 · 53,019 tok/s · Last20=4.7764 · Wiki=400.75 (+0.05) · Slim=118.73 (D9=2.8967) · LAM=32,635.3 (-893, 0.6%) · fuzzy_rare=7.2615 · SOW=57.81%(+0.258) · 4K=5.5243 · ffn_ctrl_up_norm=5.5392',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_4',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 历史级突破 (B39)',
+                                                                                                                                              name: 'V9_4_row_norm_tied_lm_head',
+                                                                                                                                              status: 'promoted',
+                                                                                                                                              tag: '👑 Stage 1 史诗核弹 (-92.95 PPL!)',
+                                                                                                                                              cardHyp: 'B39：行RMS归一化绑定lm_head+bias',
+                                                                                                                                              cardEff: 'Wiki 307.75(-92.95!)·LAM 3.31×!',
+                                                                                                                                              metric: '12L / 57.7M (+1 scalar!): Wiki 307.75 (-92.95!) · Slim 93.18 (-25.62!) · LAM 10,129 (3.7%, 3.31×!) · SOW 67.19%',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B39（绑定 we.weight 秩-1 词频锥 + U(-1e-4,1e-4) 输出头几何失配）：对绑定 lm_head 施加行 RMS 归一化并配保均值 RMS 可学习 log-scale 与 lm_head.bias，使输入端 norm_after_embedding 与输出端 lm_head 几何对齐', 'promoted', '👑 史诗级晋级（+1 标量全 12 项指标横扫第一，解锁 Iris 自 Gen 1 以来最大结构瓶颈！）', '仅 +1 标量（69.629M, 81,021 tok/s）即在 12L/57.7M 严格 1x LR 下打出史无前例跃升：Last20 4.5349 (-0.2392)、Wiki 307.75 (-92.95 PPL / -23.2%!)、Slim 93.18 (-25.62, D9 2.2987 -0.597!)、LAMBADA 10,129.3 (3.31× 改善, Acc 0.5%→3.7% 翻 7.4×!)、ind_rare 3.9371 (-1.270 NLL!)、ind_exact 2.8898 (-0.700!)、fuzzy_rare 6.8522 (-0.421)、novel_all 7.1376 (-0.096)、Real OW 81.36% (+2.00%)、Synth OW 67.19% (+10.94%, margin 0.478)、sp2tok 68.75% (1.566)、4K 5.2463 (-0.293)、Needle 31.2/25.0/25.0%、we_er 17.1→22.5 (+31.6%, sv12 4.18→3.47)。Stage 2 必做严格机理拆解对照（scale_only vs detached mean vs 纯单位行RMS 1/sqrt(C)）。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_4_row_norm_tied_lm_head · 69.629M (+1 scalar) · 8818 · 81,021 tok/s · Last20=4.5349 (-0.2392) · Wiki=307.75 (-92.95) · Slim=93.18 (-25.62, D9=2.2987) · LAM=10,129.3 (3.7%, 3.31×) · ind_rare=3.9371 · ind_exact=2.8898 · OW=81.36% · SOW=67.19%(+0.478) · sp2=68.75%(1.566) · 4K=5.2463 · Needle=31.2/25.0/25.0% · we_er=22.5 (+31.6%) · lm_head_scale=1.1617',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_5',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 强胜者 (B39)',
+                                                                                                                                              name: 'V9_5_pre_head_decouple_proj',
+                                                                                                                                              status: 'promoted',
+                                                                                                                                              tag: '🥈 Stage 1 强晋级 (-27.13 PPL)',
+                                                                                                                                              cardHyp: 'B39：lm_head前零初始化512×512残差适配',
+                                                                                                                                              cardEff: 'Wiki 373.57(-27.13)·Needle 37.5%!',
+                                                                                                                                              metric: '12L / 57.7M: Wiki 373.57 (-27.13) · Slim 111.74 (-7.06) · LAM 25,527 (-23.9%) · Needle d~510 37.5% (#1)',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B39（绑定词表输入/输出空间耦合与 u1 锥失真）：在绑定 lm_head 前插入零初始化 512×512 残差适配器 h + W_adapt(h)，解耦读出几何与输入词嵌入空间', 'promoted', '🥈 强力晋级（不动 we.weight 即大赚 -27.13 PPL + 寻针 #1，进入 Stage 2 与 V9_4 协同）', '69.891M (+0.262M, 80,389 tok/s)：在不触碰 we.weight（we_sv1 反降至 98.13 vs 102.39、we_er 升至 17.6）前提下全轴爆发：Last20 4.7129 (-0.0612)、Wiki 373.57 (-27.13 PPL)、Slim 111.74 (-7.06, D9 2.7374 -0.158)、LAMBADA 25,527.1 (-8,001 / -23.9%, 0.7%)、ind_rare 4.8831 (-0.324)、ind_exact 3.4173 (-0.173)、Real OW 79.93%、4K 5.4714 (-0.067)、Needle 31.2/37.5/25.0%（d~510 全场第一！），head_adapt_norm=3.3195。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_5_pre_head_decouple_proj · 69.891M (+0.262M) · 8818 · 80,389 tok/s · Last20=4.7129 (-0.0612) · Wiki=373.57 (-27.13) · Slim=111.74 (-7.06, D9=2.7374) · LAM=25,527.1 (0.7%) · ind_rare=4.8831 · OW=79.93% · 4K=5.4714 · Needle=31.2/37.5/25.0% (#1) · we_sv1=98.13/er=17.6 · head_adapt_norm=3.3195',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_6',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 (B40)',
+                                                                                                                                              name: 'V9_6_head_asym_h47_leaky_silu',
+                                                                                                                                              status: 'promoted',
+                                                                                                                                              tag: '✅ Stage 1 零参晋级',
+                                                                                                                                              cardHyp: 'B40：H0-3线性L2 + H4-7 Leaky-SiLU',
+                                                                                                                                              cardEff: '零参 SOW 60.94%(+4.69%)·Slim -0.38',
+                                                                                                                                              metric: '12L / 57.7M (+0 params): Wiki 400.69 (-0.01) · Slim 118.42 (-0.38) · SOW 60.94% (+4.69%, +0.409) · 4K 5.5276',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B40（H0-3/H4-7 功能分化）：保留 H0-3 线性 L2 寻址以稳住 Wiki/novel_tail，仅在 H4-7 长记忆头启用零参 Leaky-SiLU 槽寻址以兼得 Plan B 的 LAMBADA 与回忆增益', 'promoted', '✅ 零参条件晋级（SOW +4.69% / Slim -0.38 / 4K -0.011，进入 Stage 2 协同检验）', '69.629M (+0 params, 79,429 tok/s)：零新增参数实现 Synth OW 60.94% (+4.69%, margin 0.409 vs 0.203 翻倍!)、Slim 118.42 (-0.38, D9 2.8778 -0.018)、Last20 4.7720 (-0.0021)、Wiki 400.69 (-0.01)、4K 5.5276 (-0.011)、Needle d~510 25.0% (+6.2%)，进入 Stage 2 检验与 B39 组合后的净边际贡献。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_6_head_asym_h47_leaky · 69.629M (+0) · 8818 · 79,429 tok/s · Last20=4.7720 (-0.0021) · Wiki=400.69 (-0.01) · Slim=118.42 (-0.38, D9=2.8778) · LAM=33,997.4 (0.6%) · SOW=60.94%(+0.409) · 4K=5.5276 · Needle=25.0/25.0/12.5%',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_7',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 (B40)',
+                                                                                                                                              name: 'V9_7_all_head_dc_scan',
+                                                                                                                                              status: 'eliminated',
+                                                                                                                                              tag: '❌ 证伪淘汰 (+10.61 PPL)',
+                                                                                                                                              cardHyp: 'B40：H4-7扩展1槽read-before-write DC减除',
+                                                                                                                                              cardEff: 'Wiki 411.31(+10.61)·H4-7依赖DC载波',
+                                                                                                                                              metric: '12L / 57.7M: Wiki 411.31 (+10.61) · Slim 121.76 (+2.96) · LAM 36,490 (+8.8%) · ind_rare 5.4008',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B40（H4-7 缺失 1 槽 DC 基线减除）：通过零初始化 dc_proj_long 将严格 read_before_write=True 的 1 槽 DC 基线减除扩展至 H4-7 长记忆头', 'eliminated', '❌ 关键机理证伪淘汰（全轴崩 +10.61 PPL，证实 H4-7 长记忆头依赖正向 DC 载波）', '69.653M (+0.024M, 76,839 tok/s)：全线大幅恶化——Last20 4.7977 (+0.0236)、Wiki 411.31 (+10.61)、Slim 121.76 (+2.96, D9 2.9615)、LAM 36,489.7 (+2,961, 0.4%)、ind_rare 5.4008 (+0.194)、4K 5.6106 (+0.072)、Needle 18.8/12.5/12.5%。给出极具价值的机理证伪：短头 H0-3 需要 DC 减除去除局部近因偏置，而长头 H4-7 的长程检索显式依赖正向 DC 载波，不可减除。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_7_all_head_dc_scan · 69.653M (+0.024M) · 8818 · 76,839 tok/s · Last20=4.7977 (+0.0236) · Wiki=411.31 (+10.61) · Slim=121.76 (+2.96, D9=2.9615) · LAM=36,489.7 (0.4%) · ind_rare=5.4008 · 4K=5.6106 · dc_long_norm=0.2842',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            },
+                                                                                                                                            {
+                                                                                                                                              id: 'gen10_s1_v9_8',
+                                                                                                                                              gen: 'Gen 10 · Stage 1 (B41)',
+                                                                                                                                              name: 'V9_8_cross_layer_value_bus',
+                                                                                                                                              status: 'eliminated',
+                                                                                                                                              tag: '❌ 淘汰',
+                                                                                                                                              cardHyp: 'B41：双锚跨层语义值总线 v_0+v_bus (L≥2)',
+                                                                                                                                              cardEff: 'LAM -911/Slim -0.71但Wiki+0.41/SOW-7.8%',
+                                                                                                                                              metric: '12L / 57.7M: Last20 4.7695 (-0.0046) · Wiki 401.11 (+0.41) · Slim 118.09 (-0.71) · LAM 32,618 (-911)',
+                                                                                                                                              hypotheses: [
+                                                                                                                                                H('针对 B41（深层仅锚定原始 L00 v_0）：构建双锚跨层语义值总线 v_0 + v_bus（alpha_init≈0.25，L≥2 零初始化 r=24 的 0.5*tanh 融合），为深层提供跨层语义值锚点', 'eliminated', '❌ 淘汰（Wiki +0.41 / SOW -7.81%，性价比弱于 V9_2）', '69.880M (+0.251M, 78,200 tok/s)：虽带来 Last20 4.7695 (-0.0046)、Slim 118.09 (-0.71, D9 2.8577)、LAM 32,617.5 (-911) 与 4K 5.5202 (-0.019)，但 Wiki 反升至 401.11 (+0.41)、Synth OW 暴跌至 48.44% (-7.81%)、Needle d~30 跌至 12.5%；同指向 B41 的 V9_2 以一半参数 (+0.135M) 获得更优 Wiki/Slim/4K，故淘汰 V9_8。')
+                                                                                                                                              ],
+                                                                                                                                              numbers: 'V9_8_cross_layer_value_bus · 69.880M (+0.251M) · 8818 · 78,200 tok/s · Last20=4.7695 (-0.0046) · Wiki=401.11 (+0.41) · Slim=118.09 (-0.71, D9=2.8577) · LAM=32,617.5 (-911, 0.5%) · SOW=48.44%(+0.144) · 4K=5.5202 · v_bus_alpha=0.2522 · v_bus_up_norm=3.4984',
+                                                                                                                                              docLabel: '目标报告 Exp 14 (docs/exp-14-iris-1c-v9-025b.md · 预注册)',
+                                                                                                                                              docUrl: GEN10_DOC
+                                                                                                                                            }
+                                                                                                                                          ]
+                                                                                                                                        }
+                                                                                                                                      ]
                                                                                                                                     }
                                                                                                                                   ]
                                                                                                                                 }
