@@ -516,7 +516,7 @@
       <!-- Left: Scrollable, Drag-Pannable & Zoomable Genealogy Tree -->
       <div class="panel tree-panel">
         <div class="tree-toolbar">
-          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 8 / v7</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
+          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 9 / v8 消融</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
           <div class="zoom-controls">
             <button id="zoom-out" class="zoom-btn" type="button">缩小 −</button>
             <span id="zoom-label" class="mono">80%</span>
@@ -1979,15 +1979,15 @@
                                                                                                               id: 'gen9_s1_v80_base',
                                                                                                               gen: 'Gen 9 · Stage 1 基线',
                                                                                                               name: 'V8_0 (v7 Plan A 统一基线)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              status: 'eng',
+                                                                                                              tag: '📌 Stage 1 基线',
                                                                                                               cardHyp: '基线：v7 Plan A 12L统一对照',
-                                                                                                              cardEff: '⏳ 验证中（对齐S2_8=407.47）',
-                                                                                                              metric: '12L / 57.7M tok · 严格 1x LR (2e-3) · seed 2027 · Stage 1 运行中',
+                                                                                                              cardEff: 'Wiki 407.58 · 精确对齐S2_8',
+                                                                                                              metric: '12L / 57.7M: Wiki 407.58 · Slim 120.55 (D9 2.909) · LAM 35,604 · Flr 29.9%',
                                                                                                               hypotheses: [
-                                                                                                                H('建立 Gen 9 12L / 57.7M tok 严格 1x LR (2e-3) / seed 2027 的 Iris-1C-v7 Plan A 统一对照基线，对齐 Gen 8 S2_8 = 407.47 Wiki PPL 基准', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('建立 Gen 9 12L / 57.7M tok 严格 1x LR (2e-3) / seed 2027 的 Iris-1C-v7 Plan A 统一对照基线，验证启动对齐与 Gen 8 S2_8 复现精度', 'partial', '📌 基线验证通过', '启动 FP32 对齐 max_diff=0.000e+00；实测 Wiki 407.58（精确复现 Gen 8 S2_8 407.47，差 +0.11）、Slim 120.55 (D9 2.9092)、LAMBADA 35,603.9 (acc 0.40%, pn 11.492, lc 8.845)、Last20 4.7850、OW 79.49% (3.527)、SynthOW 62.5% (0.401)、4K 5.5971、Needle 12.5%/18.8%；同步复现 34L 诊断指纹 er_floor_deep=29.9%、cg_mid=0.424、we_sv1=102.56 / er=17.4')
                                                                                                               ],
-                                                                                                              numbers: 'V8_0 (v7 Plan A 统一基线) · 12L / 57.7M tok · 严格 1x LR (2e-3) · seed 2027 · 对齐 Gen 8 S2_8 = 407.47',
+                                                                                                              numbers: 'V8_0_v7_base · 69.357M · 8818 · 37.0k tok/s · Last20=4.7850 · Wiki=407.58 · Slim=120.55 (D9=2.9092) · LAM=35,603.9 (0.40%, pn 11.492, lc 8.845) · ind_rare=5.2381 · ind_exact=3.6079 · OW=79.49%(3.527) · SynthOW=62.5%(0.401) · 4K=5.5971 · er_floor=29.9% · cg_mid=0.424 · we_sv1=102.56/er=17.4',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             },
@@ -1995,31 +1995,31 @@
                                                                                                               id: 'gen9_s1_v81_h81a',
                                                                                                               gen: 'Gen 9 · Stage 1 单因子',
                                                                                                               name: 'V8_1 (H8-1a H4-7 零地板 STE 软擦)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              status: 'eliminated',
+                                                                                                              tag: '❌ 淘汰',
                                                                                                               cardHyp: 'B32：H4-7前向ReLU+反向sigmoid(4el)',
-                                                                                                              cardEff: '⏳ 验证中（0%地板漏·+0参）',
-                                                                                                              metric: '12L / 57.7M tok · +0 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              cardEff: 'Wiki 415.67(+8.09)·STE失配',
+                                                                                                              metric: '12L / 57.7M: Wiki 415.67 (+8.09) · Slim 123.00 (+2.45) · LAM 37,686 (+5.8%)',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B32：H0-3 保留 0.25*softplus(4*el)，H4-7 前向精确 ReLU(el)（0% 地板泄漏）+ 反向 sigmoid(4*el) 平滑梯度（+0 参），消除长头零下擦除泄漏同时保留梯度流', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B32：H0-3 保留 0.25*softplus(4*el)，H4-7 前向精确 ReLU(el)（0% 地板泄漏）+ 反向 sigmoid(4*el) STE 平滑梯度（+0 参），消除长头零下擦除泄漏同时保留梯度流', 'eliminated', '❌ 证伪淘汰（STE 前后向失配）', '虽将 er_floor_deep 归零至 0.0%，但 STE 前后向梯度失配导致深层均值擦除反升（er_mean 2.01%→3.285%）；全线大幅退步：Wiki 415.67 (+8.09)、Slim 123.00 (+2.45, D9 2.9602)、LAMBADA 37,686.1 (+5.8%, acc 0.30%)、Last20 4.8046 (+0.0196)、ind_rare 5.3605 (+0.122)、4K 5.6374 (+0.040)、Needle d~1010 18.8%→12.5%')
                                                                                                               ],
-                                                                                                              numbers: 'V8_1 (H8-1a H4-7 零地板 STE 软擦) · 12L / 57.7M tok · +0 参 · 1x LR (2e-3) · seed 2027 · 靶向 B32',
+                                                                                                              numbers: 'V8_1_H8_1a_h47_ste_zero_floor_erase · 69.357M (+0) · 8818 · 47.0k tok/s · Last20=4.8046 · Wiki=415.67 (+8.09) · Slim=123.00 (+2.45) · LAM=37,686.1 (+5.8%) · er_floor=0.0% · er_mean=3.285%',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             },
                                                                                                             {
                                                                                                               id: 'gen9_s1_v82_h81b',
-                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              gen: 'Gen 9 · Stage 1 零参核弹',
                                                                                                               name: 'V8_2 (H8-1b H4-7 移位陡峭软擦)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
-                                                                                                              cardHyp: 'B32：H4-7 0.125*sp(8*(el-0.5))',
-                                                                                                              cardEff: '⏳ 验证中（地板降78×·+0参）',
-                                                                                                              metric: '12L / 57.7M tok · +0 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              status: 'promoted',
+                                                                                                              tag: '🏆 Stage 1 零参核弹',
+                                                                                                              cardHyp: 'B32：仅H4-7用0.125*sp(8*(el-0.5))',
+                                                                                                              cardEff: 'Wiki 404.83(-2.75)·LAM -8.5%',
+                                                                                                              metric: '12L / 57.7M: Wiki 404.83 (-2.75) · LAM 32,595 (-8.5% #1) · 4K 5.562 (-0.035 #1) · Flr 0.8%',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B32：H0-3 保留 0.25*softplus(4*el)，H4-7 采用严格精确梯度 0.125*softplus(8*(el-0.5))（地板降 78×，+0 参），在不引入 STE 近似下压低零下擦除泄漏', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B32：H0-3 保留 0.25*softplus(4*el)，仅对 H4-7 长头采用精确可微 0.125*softplus(8*(el-0.5))（+0 参），在不引入 STE 近似下压低零下擦除地板泄漏', 'promoted', '🏆 证实晋级（零参全轴爆发，破解 Gen 8 S2_7 悬案）', '零新增参数（69.357M）即实现 Wiki 404.83 (-2.75 #2)、Slim 120.19 (-0.36, D9=2.8915 #1)、LAMBADA 32,595.2 (-8.5% #1, pn 11.329, lc 8.806)、ind_exact 3.5906 (#1)、4K 5.5622 (-0.035 #1)；er_floor_deep 从 29.9% 暴降 37× 至 0.8%（er_act 7.42%→5.05%），更干净的长头记忆同步令 cg_mid 从 0.424 自动收紧至 0.380！彻底证实 Gen 8 S2_7 失利仅因误伤 H0-3')
                                                                                                               ],
-                                                                                                              numbers: 'V8_2 (H8-1b H4-7 移位陡峭软擦) · 12L / 57.7M tok · +0 参 · 1x LR (2e-3) · seed 2027 · 靶向 B32',
+                                                                                                              numbers: 'V8_2_H8_1b_h47_steep_shifted_softerase · 69.357M (+0) · 8818 · 46.8k tok/s · Last20=4.7820 · Wiki=404.83 (-2.75) · Slim=120.19 (-0.36, D9=2.8915 #1) · LAM=32,595.2 (-8.5% #1, pn=11.329) · ind_exact=3.5906 (#1) · 4K=5.5622 (-0.035 #1) · er_floor=0.8% (37×↓) · cg_mid=0.380',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             },
@@ -2027,15 +2027,15 @@
                                                                                                               id: 'gen9_s1_v83_h82a',
                                                                                                               gen: 'Gen 9 · Stage 1 单因子',
                                                                                                               name: 'V8_3 (H8-2a 状态协同分头 FFN 门 96→8)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
-                                                                                                              cardHyp: 'B33：og_mid经96→8门控ffn_out',
-                                                                                                              cardEff: '⏳ 验证中（FFN随命中让路·+0.009M）',
-                                                                                                              metric: '12L / 57.7M tok · +0.009M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              status: 'eliminated',
+                                                                                                              tag: '❌ 淘汰',
+                                                                                                              cardHyp: 'B33：og_mid经96→8 2*sigmoid门控FFN',
+                                                                                                              cardEff: 'Wiki 407.80(+0.22)·g上漂1.15',
+                                                                                                              metric: '12L / 57.7M: Wiki 407.80 (+0.22) · Slim 120.58 (+0.03) · LAM 33,459 (-6.0%)',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B33：复用同层 og_mid 经 96→8 零初始化 2*sigmoid 动态门控 ffn_out（+0.009M 参），让占 47% 参数的 FFN 随记忆命中动态让路/增强', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B33：复用同层 og_mid 经 96→8 零初始化 2*sigmoid 动态门控 ffn_out（+0.010M 参），让占 47% 参数的 FFN 随记忆命中动态让路/增强', 'eliminated', '❌ 淘汰（2*sigmoid 上漂放大 FFN；启发 Stage 2 严格抑制门）', '虽使 LAMBADA 降至 33,458.8 (-6.0%, pn 11.377) 与 Last20 4.7838 (-0.0012)，但门控均值上漂至 g_ffn_mean=1.148 (±0.171) 反而放大 FFN 干扰，致 Wiki 407.80 (+0.22)、Slim 120.58 (+0.03)、ind_rare 5.2671 (+0.029)、ind_exact 3.6243 (+0.016) 与 4K 5.6148 (+0.018) 全退；原版淘汰，Stage 2 另行验证严格 [0.5,1.0] 只抑不放版本 S2_9')
                                                                                                               ],
-                                                                                                              numbers: 'V8_3 (H8-2a 状态协同分头 FFN 门 96→8) · 12L / 57.7M tok · +0.009M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33',
+                                                                                                              numbers: 'V8_3_H8_2a_state_coord_ffn_gate · 69.367M (+0.010M) · 8818 · 46.7k tok/s · Last20=4.7838 · Wiki=407.80 (+0.22) · Slim=120.58 (+0.03) · LAM=33,458.8 (-6.0%) · ind_rare=5.2671 · g_ffn=1.148±0.171',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             },
@@ -2043,31 +2043,31 @@
                                                                                                               id: 'gen9_s1_v84_h82b',
                                                                                                               gen: 'Gen 9 · Stage 1 单因子',
                                                                                                               name: 'V8_4 (H8-2b 状态协同动态残差保持 96→2)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              status: 'eliminated',
+                                                                                                              tag: '❌ 淘汰',
                                                                                                               cardHyp: 'B33：og_mid经96→2调制res_xm/xf',
-                                                                                                              cardEff: '⏳ 验证中（命中压缩旧噪·+0.002M）',
-                                                                                                              metric: '12L / 57.7M tok · +0.002M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              cardEff: 'Wiki 422.25(+14.67)·破吸引子',
+                                                                                                              metric: '12L / 57.7M: Wiki 422.25 (+14.67) · Slim 123.95 (+3.40) · LAM 39,669 (+11.4%)',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B33：以 og_mid 经 96→2 零初始化 1+0.25*tanh 动态调制 res_xm/res_xf（+0.002M 参），实现记忆命中时自适应压缩旧残差噪声', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B33：以 og_mid 经 96→2 零初始化 1+0.25*tanh 动态调制 res_xm/res_xf（+0.003M 参），实现记忆命中时自适应压缩旧残差噪声', 'eliminated', '❌ 严重证伪淘汰（破坏深度静态残差吸引子）', '全线崩溃：Wiki 422.25 (+14.67)、Slim 123.95 (+3.40, D9 2.9665)、LAMBADA 39,668.9 (+11.4%)、Last20 4.8160 (+0.0310)、cg_mid 失控飙升 0.424→0.547（d_res_std=0.0499）。再次确证 Gen 7 发现：res_xm/res_xf 必须维持逐层静态标量以稳定深度残差吸引子')
                                                                                                               ],
-                                                                                                              numbers: 'V8_4 (H8-2b 状态协同动态残差保持 96→2) · 12L / 57.7M tok · +0.002M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33',
+                                                                                                              numbers: 'V8_4_H8_2b_state_coord_resid_contraction · 69.360M (+0.003M) · 8818 · 46.6k tok/s · Last20=4.8160 · Wiki=422.25 (+14.67) · Slim=123.95 (+3.40) · LAM=39,668.9 (+11.4%) · cg_mid=0.547 · d_res_std=0.0499',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             },
                                                                                                             {
                                                                                                               id: 'gen9_s1_v85_h83',
-                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              gen: 'Gen 9 · Stage 1 胜者',
                                                                                                               name: 'V8_5 (H8-3 解耦词频 lm_head_bias)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              status: 'promoted',
+                                                                                                              tag: '🏆 Stage 1 Slim 第 1',
                                                                                                               cardHyp: 'B34：绑定we下lm_head加词频bias',
-                                                                                                              cardEff: '⏳ 验证中（移出秩1锥·+0.050M）',
-                                                                                                              metric: '12L / 57.7M tok · +0.050M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              cardEff: 'Slim 119.56(-0.99 #1)·Wiki -1.10',
+                                                                                                              metric: '12L / 57.7M: Wiki 406.48 (-1.10) · Slim 119.56 (-0.99 #1) · LAM 35,140 (-1.3%) · OW 79.59%',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B34：在保持 we 权重绑定前提下为 lm_head 追加零初始化一维词频偏置（+0.050M 参），把静态词频移出 we 的秩-1 主奇异锥', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B34：在保持 we 权重绑定前提下为 lm_head 追加零初始化一维词频偏置（+0.051M 参，34L 同增量），把静态词频移出 we 的秩-1 主奇异锥', 'promoted', '🏆 证实晋级（全场 Slim 第 1 + OW 第 1，三榜全正）', '仅 +0.051M（与层数无关）即获全场最低 Slim 119.56 (-0.99 #1)、Wiki 406.48 (-1.10)、Last20 4.7818 (-0.0032)、LAMBADA 35,139.8 (-1.3%)、全场最高 Real OW 79.59% (+0.10%)；220 步内 lm_bias_std 已达 0.0146 且 we_sv1 已开始收敛（102.56→102.09, sv12 4.20→4.18, we_er 17.4→17.6），在 0.25B/10B 更长训练中解耦红利将进一步放大')
                                                                                                               ],
-                                                                                                              numbers: 'V8_5 (H8-3 解耦词频 lm_head_bias) · 12L / 57.7M tok · +0.050M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B34',
+                                                                                                              numbers: 'V8_5_H8_3_decoupled_lm_head_bias · 69.408M (+0.051M) · 8819 · 24.9k tok/s · Last20=4.7818 · Wiki=406.48 (-1.10) · Slim=119.56 (-0.99 #1) · LAM=35,139.8 (-1.3%) · OW=79.59% (#1) · we_sv1=102.09/er=17.6 · lm_bias_std=0.0146',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             },
@@ -2075,47 +2075,551 @@
                                                                                                               id: 'gen9_s1_v86_h84',
                                                                                                               gen: 'Gen 9 · Stage 1 单因子',
                                                                                                               name: 'V8_6 (H8-4 可学双极槽锐化 p_r/p_w)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              status: 'eliminated',
+                                                                                                              tag: '❌ 淘汰（机理证伪）',
                                                                                                               cardHyp: 'B35：sign(z)*|z|^p 奇对称锐化',
-                                                                                                              cardEff: '⏳ 验证中（减64槽串扰·+192标量）',
-                                                                                                              metric: '12L / 57.7M tok · +192 标量 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              cardEff: 'Wiki 407.85(+0.27)·p拒绝锐化',
+                                                                                                              metric: '12L / 57.7M: Wiki 407.85 (+0.27) · Slim 120.52 (-0.03) · p_r=0.999 / p_w=0.993',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B35：在中心化 L2 归一化前引入奇对称幂次锐化 sign(z)*|z|^p（初值 p=1.0 等价 v7，+192 标量），减少 64 槽稠密串扰', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B35：在中心化 L2 归一化前引入奇对称幂次锐化 sign(z)*|z|^p（初值 p=1.0 等价 v7，+192 标量），减少 64 槽稠密串扰', 'eliminated', '❌ 机理证伪淘汰（梯度主动拒绝锐化！）', 'Wiki 407.85 (+0.27)、Slim 120.52 (-0.03, D9 2.9301 +0.021)、LAMBADA 35,478.9 (-0.4%, acc 0.30%)。关键遥测给出决定性证伪：训练后 p_r_mean=0.999、p_w_mean=0.993（不升反降！），证明线性 L2 64 槽分布叠加态本身已是最优容量编码，强行锐化无益')
                                                                                                               ],
-                                                                                                              numbers: 'V8_6 (H8-4 可学双极槽锐化 p_r/p_w) · 12L / 57.7M tok · +192 标量 · 1x LR (2e-3) · seed 2027 · 靶向 B35',
+                                                                                                              numbers: 'V8_6_H8_4_bipolar_slot_sharpening · 69.358M (+0.001M) · 8819 · 26.2k tok/s · Last20=4.7847 · Wiki=407.85 (+0.27) · Slim=120.52 (-0.03) · LAM=35,478.9 · p_r=0.999 / p_w=0.993',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             },
                                                                                                             {
                                                                                                               id: 'gen9_s1_v87_h85',
-                                                                                                              gen: 'Gen 9 · Stage 1 单因子',
+                                                                                                              gen: 'Gen 9 · Stage 1 第 1',
                                                                                                               name: 'V8_7 (H8-5 内容-历史一致度 c_hc + cg 直连)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              status: 'promoted',
+                                                                                                              tag: '🏆 Stage 1 第 1',
                                                                                                               cardHyp: 'B33：c_hc馈入og_mid+cg直连通路',
-                                                                                                              cardEff: '⏳ 验证中（防深层cg失敏·+0.011M）',
-                                                                                                              metric: '12L / 57.7M tok · +0.011M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              cardEff: 'Wiki 404.79(-2.79 #1)·Loss #1',
+                                                                                                              metric: '12L / 57.7M: Wiki 404.79 (-2.79 #1) · Slim 119.89 (-0.66) · Last20 4.7783 (#1) · SOW 64.1%',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B33：引入长度不变逐头点积一致度 c_hc = mean_d(norm_states * ctx_norm) 馈入 og_mid 并为 cg 设 (e_hit, c_hc) 直连通路（+0.011M 参），防止深层 og 淹没 cg', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B33：引入长度不变逐头点积一致度 c_hc = mean_d(norm_states * norm_ctx) 馈入 og_mid，并为内容门 cg 设 (e_hit, c_hc) 线性直连通路（+0.011M 参），防止深层 og 淹没 cg', 'promoted', '🏆 证实晋级（Stage 1 全场总第 1，仅 +0.011M）', '以微乎其微的 +0.011M (69.368M) 夺下全场第一 Wiki 404.79 (-2.79 #1)、全场第一 Last20 4.7783 (-0.0067 #1)、Slim 119.89 (-0.66)、LAMBADA 34,970.2 (-1.8%, acc 0.50% #1, lc 8.809)、ind_rare 5.2187 (#1)、fuzzy_rare 7.2997 (#1)、novel_all 7.2398 (#1)、SynthOW 64.06% (+0.416 #1)，且 cg_mid 由 0.424 精准收紧至 0.382！携手 V8_2 与 V8_5 晋级 Stage 2 正交组合与内部 2×2 拆解')
                                                                                                               ],
-                                                                                                              numbers: 'V8_7 (H8-5 内容-历史一致度 c_hc + cg 直连) · 12L / 57.7M tok · +0.011M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33',
+                                                                                                              numbers: 'V8_7_H8_5_content_hist_agreement_cg_skip · 69.368M (+0.011M) · 8819 · 29.2k tok/s · Last20=4.7783 (#1) · Wiki=404.79 (-2.79 #1) · Slim=119.89 (-0.66) · LAM=34,970.2 (-1.8%, acc=0.50% #1) · ind_rare=5.2187 (#1) · fuzzy_rare=7.2997 (#1) · SynthOW=64.06%(+0.416 #1) · cg_mid=0.382',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
-                                                                                                              docUrl: GEN9_DOC
+                                                                                                              docUrl: GEN9_DOC,
+                                                                                                              children: [
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s21',
+                                                                                                                  gen: 'Gen 9 · Stage 2 组合/LOO',
+                                                                                                                  name: 'S2_1 (Top-2: V8_2 + V8_7 / LOO 去 V8_5)',
+                                                                                                                  status: 'eliminated',
+                                                                                                                  tag: '❌ 拮抗（暴露失衡）',
+                                                                                                                  cardHyp: '双冠叠加：V8_2软擦 + V8_7一致度直连',
+                                                                                                                  cardEff: 'Wiki 407.32(-0.26)·cg过收紧',
+                                                                                                                  metric: '12L / 57.7M: Wiki 407.32 (-0.26) · Slim 120.55 (+0.00) · LAM 33,601 (-5.6%) · cg 0.345',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 Top-2 正交组合（V8_2 + V8_7，+0.011M），兼作 All-3 去 V8_5 的 LOO 对照', 'eliminated', '❌ 捕获拮抗（仅给 cg 加直连导致双门失衡）', 'Wiki 仅降 -0.26 至 407.32、Slim 120.55 (+0.00)、Last20 4.7863 (+0.0013)，cg_mid 双重过收紧至 0.345 伤及 novel_all (7.2508)；直到 S2_8 补齐对称 og_direct_skip 才彻底解锁协同')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_1_v82_v87_combo · 69.368M (+0.011M) · 8818 · Last20=4.7863 · Wiki=407.32 (-0.26) · Slim=120.55 · LAM=33,600.8 (-5.6%, acc 0.5%) · 4K=5.5688 · cg_mid=0.345',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s22',
+                                                                                                                  gen: 'Gen 9 · Stage 2 全量组合',
+                                                                                                                  name: 'S2_2 (All-3: V8_2 + V8_7 + V8_5)',
+                                                                                                                  status: 'eliminated',
+                                                                                                                  tag: '🥈 过渡基线（被 S2_8 反超）',
+                                                                                                                  cardHyp: '三冠组合：B32软擦+B33直连+B34词频bias',
+                                                                                                                  cardEff: 'Wiki 405.60(-1.98)·逊于S2_8',
+                                                                                                                  metric: '12L / 57.7M: Wiki 405.60 (-1.98) · Slim 120.25 (-0.30) · LAM 34,204 (-3.9%)',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 全量三冠组合（V8_2 + V8_7 + V8_5，+0.061M），检验三大正交机理完整叠加增益', 'partial', '⚖️ V8_5 证实正交（-1.72），但被对称 S2_8 全胜反超', '较 S2_1 叠加 V8_5 净降 -1.72 Wiki (407.32→405.60) / -0.30 Slim / Last20 -0.0045，证实 lm_head_bias 100% 正交；但因缺少 og_direct_skip，全指标不敌 S2_8 (404.60 / 119.74 / 32,622)')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_2_all3_v82_v87_v85 · 69.418M (+0.061M) · 8818 · Last20=4.7818 · Wiki=405.60 (-1.98) · Slim=120.25 (-0.30) · LAM=34,204.1 (-3.9%, acc 0.5%) · 4K=5.5729 · cg_mid=0.346',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s23',
+                                                                                                                  gen: 'Gen 9 · Stage 2 LOO',
+                                                                                                                  name: 'S2_3 (LOO 去 V8_2: V8_7 + V8_5)',
+                                                                                                                  status: 'eliminated',
+                                                                                                                  tag: '🔬 LOO 对照',
+                                                                                                                  cardHyp: 'LOO：All-3撤去H4-7移位陡峭软擦',
+                                                                                                                  cardEff: 'Wiki 406.41 · LAM Acc 0.7% #1',
+                                                                                                                  metric: '12L / 57.7M: Wiki 406.41 (-1.17) · Slim 119.77 (-0.78) · LAM 32,967 (Acc 0.70% #1)',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 LOO 拆解：在 All-3 中撤去 V8_2（仅留 V8_7 + V8_5），量化 H4-7 移位陡峭软擦边际增益', 'partial', '🔬 LOO 证实 V8_2 关键（撤去后 Wiki +0.81 / 4K +0.040）', 'Wiki 406.41 (-1.17)、Slim 119.77 (-0.78)、Last20 4.7814、LAM 32,966.5 (-7.4%, Acc 0.70% 全场最高)；但撤去 V8_2 后 er_floor 退回 32.9%、4K 退回 5.6127 (+0.040)，反证 V8_2 不可缺')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_3_loo_no_v82 · 69.418M (+0.061M) · 8818 · Last20=4.7814 · Wiki=406.41 (-1.17) · Slim=119.77 (-0.78) · LAM=32,966.5 (-7.4%, acc 0.70% #1) · 4K=5.6127 · er_floor=32.9%',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s24',
+                                                                                                                  gen: 'Gen 9 · Stage 2 LOO',
+                                                                                                                  name: 'S2_4 (LOO 去 V8_7: V8_2 + V8_5)',
+                                                                                                                  status: 'promoted',
+                                                                                                                  tag: '🥈 Stage 2 极简备选',
+                                                                                                                  cardHyp: 'LOO：仅V8_2零参软擦 + V8_5词频bias',
+                                                                                                                  cardEff: 'LAM 31,996(-10.1% #1)·4K #1',
+                                                                                                                  metric: '12L / 57.7M: Wiki 405.53 (-2.05) · LAM 31,996 (-10.1% #1) · 4K 5.552 (#1) · SOW 65.6% (#1)',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 LOO 拆解：仅留 V8_2 + V8_5（撤去 V8_7，+0.051M），验证极简组合表现与 V8_7 2×2 拆解基线', 'promoted', '🥈 极简强备选（刷新 LAM / 4K / SynthOW 三项全历史纪录）', '刷新全 18 组最低 LAMBADA 31,995.9 (-10.1% #1, pn 11.287)、最低 4K 5.5519 (-0.045 #1) 与最高 SynthOW 65.62% (+0.484 #1)，Wiki 405.53 (-2.05)、ind_rare 5.2129、fuzzy_rare 7.2912；但 Wiki/Slim/D9 不及对称 S2_8 (404.60 / 119.74 / D9 2.8766)')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_4_loo_no_v87 · 69.408M (+0.051M) · 8818 · Last20=4.7831 · Wiki=405.53 (-2.05) · Slim=120.40 (-0.15) · LAM=31,995.9 (-10.1% #1) · 4K=5.5519 (#1) · SynthOW=65.62%(+0.484 #1)',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s25',
+                                                                                                                  gen: 'Gen 9 · Stage 2 内部 LOO',
+                                                                                                                  name: 'S2_5 (V8_7 拆解-A: 仅 c_hc→og_mid)',
+                                                                                                                  status: 'eliminated',
+                                                                                                                  tag: '🔬 内部拆解',
+                                                                                                                  cardHyp: 'V8_7内部LOO：仅留agree_energy_proj',
+                                                                                                                  cardEff: 'Wiki 405.87 · LAM Acc 0.6%',
+                                                                                                                  metric: '12L / 57.7M: Wiki 405.87 (-1.71) · Slim 120.15 (D9 2.894) · LAM 33,077 (Acc 0.6%)',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 V8_7 内部 2×2 拆解-A：在 V8_2+V8_5 上仅留 agree_energy_proj(c_hc)、撤去 cg_direct_skip', 'partial', '🔬 拆解结果：逊于 S2_6 直连与 S2_8 对称直连', 'Wiki 405.87 (-1.71)、Slim 120.15 (-0.40, D9 2.8936)、LAM 33,077.1 (-7.1%, Acc 0.60%)、SynthOW 62.5% (+0.497)；但 Wiki 不敌仅留 cg_skip 的 S2_6 (405.22) 与对称双直连 S2_8 (404.60)')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_5_v87_agree_only · 69.417M (+0.060M) · 8819 · Last20=4.7825 · Wiki=405.87 (-1.71) · Slim=120.15 (D9=2.8936) · LAM=33,077.1 (-7.1%, acc 0.6%) · SynthOW_m=+0.497',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s26',
+                                                                                                                  gen: 'Gen 9 · Stage 2 内部 LOO',
+                                                                                                                  name: 'S2_6 (V8_7 拆解-B: 仅 cg_direct_skip)',
+                                                                                                                  status: 'eliminated',
+                                                                                                                  tag: '🔬 内部拆解（胜 S2_2）',
+                                                                                                                  cardHyp: 'V8_7内部LOO：仅留cg_direct_skip',
+                                                                                                                  cardEff: 'Wiki 405.22(-2.36)·少参胜S2_2',
+                                                                                                                  metric: '12L / 57.7M: Wiki 405.22 (-2.36) · Slim 120.08 (-0.47) · LAM 33,378 (Acc 0.6%)',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 V8_7 内部 2×2 拆解-B：在 V8_2+V8_5 上仅留 cg_direct_skip(e_hit, c_hc)、撤去 agree_energy_proj', 'partial', '🔬 拆解洞见：超轻直连独胜完整 S2_2，启发 S2B_1 剪枝测试', '以更少参数 (+0.052M) 在 Wiki (405.22 vs 405.60)、Slim (120.08 vs 120.25)、LAM (33,378 vs 34,204)、OW (79.53%) 与 SOW (64.1%) 全面反超 S2_2；Stage 2B 进一步测试在 S2_8 上裁剪 agree_energy_proj (S2B_1)')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_6_v87_skip_only · 69.409M (+0.052M) · 8819 · Last20=4.7823 · Wiki=405.22 (-2.36) · Slim=120.08 (-0.47) · LAM=33,378.4 (-6.3%, acc 0.6%) · OW=79.53% · SOW=64.1%',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s27',
+                                                                                                                  gen: 'Gen 9 · Stage 2 机理精调',
+                                                                                                                  name: 'S2_7 (All-3 + H4-7 曲率 shift=0.25)',
+                                                                                                                  status: 'eliminated',
+                                                                                                                  tag: '❌ 淘汰（曲率过浅）',
+                                                                                                                  cardHyp: 'B32精调：H4-7用shift=0.25替换0.50',
+                                                                                                                  cardEff: 'Wiki 411.92(+4.34)·回漏4.1%',
+                                                                                                                  metric: '12L / 57.7M: Wiki 411.92 (+4.34) · Slim 121.96 (+1.41) · LAM 36,856 (+3.5%) · Flr 4.1%',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 B32 曲率精调：将 H4-7 移位陡峭软擦由 shift=0.50 调浅为 shift=0.25（0.125*softplus(8*(el-0.25))），测试曲率甜点', 'eliminated', '❌ 证伪淘汰（确证 shift=0.50 为真实甜点）', '全面大幅退步：Wiki 411.92 (+4.34 vs base, +6.32 vs S2_2)、Slim 121.96 (+1.41)、LAM 36,856 (+3.5%)，er_floor 反弹 5× 至 4.1% 且 er_mean 飙升至 2.20%，铁证 shift=0.50 不可放松')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_7_all3_h47_shift025 · 69.418M (+0.061M) · 8818 · Last20=4.7976 · Wiki=411.92 (+4.34) · Slim=121.96 (+1.41) · LAM=36,856.4 (+3.5%) · er_floor=4.1%',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s28',
+                                                                                                                  gen: 'Gen 9 · Stage 2 冠军',
+                                                                                                                  name: 'S2_8 (All-3 + 对称 og_direct_skip)',
+                                                                                                                  status: 'promoted',
+                                                                                                                  tag: '🏆 Stage 2 总冠军',
+                                                                                                                  cardHyp: 'B33对称双门直连：og与cg同享(e_hit,c_hc)',
+                                                                                                                  cardEff: 'Wiki 404.60(-2.98 #1)·D9 #1',
+                                                                                                                  metric: '12L / 57.7M: Wiki 404.60 (-2.98 #1) · Slim 119.74 (-0.81, D9 2.877 #1) · LAM 32,622 (-8.4%)',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 对称双门直连：在 All-3 上为历史输出门 og 增设逐头 (e_hit, c_hc) 线性直连通路（+0.0015M 参，零初始化），与 cg_direct_skip 对称解除 S2_1/S2_2 拮抗', 'promoted', '🏆 证实登顶（全 18 组总冠军！og_skip 强度达 cg_skip 的 2.74×）', '仅 +128 参/层即彻底破解 S2_1/S2_2 拮抗，较 S2_2 净降 -1.00 Wiki / -0.51 Slim / -0.038 D9 / -1,582 LAM！夺得全 18 组最佳 Wiki 404.60 (-2.98 #1)、Stage 2 最佳 Slim 119.74 (-0.81) & 全历史最佳 D9 2.8766 (-0.033 #1)、Last20 4.7791 (-0.0059)、LAM 32,621.8 (-8.4%, pn 11.321)、ind_rare 5.2127 (#1)、SynthOW 64.06% (+0.513 #1)、4K 5.5679 (-0.029)；遥测实锤 og_skip_std=0.1871 为 cg_skip_std=0.0682 的 2.74×！以此为基座展开 Stage 2B 高杠杆架构突破筛查')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_8_all3_sym_og_cg_skip · 69.420M (+0.063M) · 8818 · 44.1k tok/s · Last20=4.7791 · Wiki=404.60 (-2.98 #1) · Slim=119.74 (-0.81, D9=2.8766 #1) · LAM=32,621.8 (-8.4%, pn=11.321) · ind_rare=5.2127 (#1) · SynthOW=64.06%(+0.513 #1) · 4K=5.5679 · og_skip_std=0.1871 / cg_skip_std=0.0682',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC,
+                                                                                                                  children: [
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_1',
+                                                                                                                      gen: 'Gen 9 · Stage 2B LOO',
+                                                                                                                      name: 'S2B_1 (S2_8 裁剪 agree_energy_proj)',
+                                                                                                                      status: 'eliminated',
+                                                                                                                      tag: '🔬 LOO 证实 agree 必要',
+                                                                                                                      cardHyp: 'LOO：S2_8 仅留对称 og/cg 直连',
+                                                                                                                      cardEff: 'Wiki 405.81(+1.21)·LAM #1',
+                                                                                                                      metric: '12L / 57.7M: Wiki 405.81 (-1.77) · Slim 120.19 · LAM 31,930 (-10.3% #1)',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('在 S2_8 冠军基座上撤去 agree_energy_proj（仅留对称 cg_direct_skip + og_direct_skip，+0.054M），验证能否进一步裁剪', 'partial', '🔬 LOO 证实 agree_energy_proj 保留显著正增益', '虽获全场最低 LAM 31,929.9 (-10.3%) 与 SOW 65.6%，但撤去 agree_energy_proj 令 Wiki 退回 +1.21 (404.60→405.81)、Slim +0.45、D9 +0.029，证实在对称双直连架构下 agree_energy_proj 不可裁剪')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_1_s28_prune_agree · 69.411M (+0.054M) · 8818 · Last20=4.7818 · Wiki=405.81 (-1.77) · Slim=120.19 (D9=2.9059) · LAM=31,929.9 (-10.3% #1) · SOW=65.6%(+0.555)',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_2',
+                                                                                                                      gen: 'Gen 9 · Stage 2B 高杠杆',
+                                                                                                                      name: 'S2B_2 (2流解耦内容-历史残差高速路)',
+                                                                                                                      status: 'eliminated',
+                                                                                                                      tag: '❌ 淘汰（静态跨流僵滞）',
+                                                                                                                      cardHyp: 'v6 5标量升维至2流[x_hist, x_ctx]',
+                                                                                                                      cardEff: 'Wiki 405.59(+0.99)·offdiag=0.003',
+                                                                                                                      metric: '12L / 57.7M: Wiki 405.59 (-1.99) · Slim 120.00 · Needle 18.8/18.8% · offdiag=0.003',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('将 Iris 原生内容-历史解耦扩展至跨层 2 流残差高速路 [x_hist, x_ctx]（每层 2×2 静态残差矩阵 + 分离 h/c/ffn 写入路由，+18 标量/层）', 'eliminated', '❌ 淘汰（静态 2×2 跨流迁移过慢）', 'Wiki 405.59 (逊于 S2_8 +0.99)、Slim 120.00、LAM 33,736（虽 Needle 18.8/18.8% 与 SOW_m +0.566 亮眼）；遥测 stream_Mm_offdiag=0.003，证明纯静态残差矩阵在 1x LR 下跨流迁移极慢，不敌显式跨层记忆接力 S2B_6')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_2_dual_stream_res · 69.420M (+0.063M) · 8818 · Last20=4.7803 · Wiki=405.59 · Slim=120.00 · LAM=33,736.2 · Needle=18.8/18.8% · offdiag=0.003',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_7',
+                                                                                                                      gen: 'Gen 9 · Stage 2B 高杠杆',
+                                                                                                                      name: 'S2B_7 (4流解耦超残差高速路)',
+                                                                                                                      status: 'eliminated',
+                                                                                                                      tag: '❌ 淘汰',
+                                                                                                                      cardHyp: 'v6 5标量升维至4流超残差(4×4矩阵)',
+                                                                                                                      cardEff: 'Wiki 408.06(+3.46)·4流退步',
+                                                                                                                      metric: '12L / 57.7M: Wiki 408.06 (+0.48 vs base) · Slim 120.60 · offdiag=0.0053',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('将解耦残差流进一步扩展至 4 流超残差高速路（每层 4×4 静态过渡矩阵 + 4 路读写权重，+56 标量/层）', 'eliminated', '❌ 证伪淘汰（4 流分散初始梯度且退步）', 'Wiki 退至 408.06 (+0.48 vs base, +3.46 vs S2_8)、Slim 120.60、LAM 35,292、stream_Mm_offdiag=0.0053，封盘纯静态多流残差方向')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_7_quad_stream_res · 69.421M (+0.064M) · 8818 · Last20=4.7860 · Wiki=408.06 (+0.48) · Slim=120.60 · LAM=35,292.2 · offdiag=0.0053',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_3',
+                                                                                                                      gen: 'Gen 9 · Stage 2B 严格等参',
+                                                                                                                      name: 'S2B_3 (严格等参解耦写值 val_proj)',
+                                                                                                                      status: 'eliminated',
+                                                                                                                      tag: '❌ 淘汰（机理证伪）',
+                                                                                                                      cardHyp: '解耦ctx_proj双职：独立val_proj(缩d_ff)',
+                                                                                                                      cardEff: 'Wiki 408.88(+4.28)·cos=0.986',
+                                                                                                                      metric: '12L / 57.7M: Wiki 408.88 (+1.30 vs base) · cos(ctx_proj, val_proj)=0.9859',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('彻底解耦 K=1 内容投影 ctx_proj 与 64 槽记忆写值投影 val_proj（缩 FFN 宽 1344→1168 保持 -0.035M 参数）', 'eliminated', '❌ 机理证伪淘汰（ctx 与 val 仍 98.6% 共线！）', 'Wiki 408.88 (+1.30 vs base, +4.28 vs S2_8)、Slim 120.67；决定性遥测 cos_ctx_val_mean=0.9859，铁证共享 ctx_proj 是高效正则化而非冲突瓶颈，不应削减 FFN 换独立 val_proj')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_3_decoupled_val_isoparam · 69.322M (-0.035M) · 8819 · Last20=4.7877 · Wiki=408.88 (+1.30) · Slim=120.67 · cos_ctx_val=0.9859',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_4',
+                                                                                                                      gen: 'Gen 9 · Stage 2B 高杠杆',
+                                                                                                                      name: 'S2B_4 (零参 SiLU 非线性 64 槽寻址)',
+                                                                                                                      status: 'eliminated',
+                                                                                                                      tag: '🔬 强归纳信号（启发 S2C_7）',
+                                                                                                                      cardHyp: 'r/w中心化L2前加SiLU非线性激活',
+                                                                                                                      cardEff: 'Slim 119.03(-1.52)·IndR -0.100!',
+                                                                                                                      metric: '12L / 57.7M: Wiki 405.53 · Slim 119.03 (-1.52) · ind_rare 5.138 (-0.100 #1) · sp2 62.5%',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('在中心化 L2 归一化前对 rg+r_bias 与 wl+w_bias 施加零参 SiLU 非线性，为 64 槽寻址引入稀疏选择能力', 'partial', '🔬 局部核弹（Slim 119.03 & ind_rare -0.100），但纯 SiLU 压伤长头擦除', '零参把 Slim 拉至 119.03 (-1.52)、ind_rare 暴降 -0.100 至 5.1382 (#1)、ind_exact 3.5425 (#1)、sp2tok 62.5% (#1)、Last20 4.7776；但纯 SiLU 过度压缩负区使 er_act_h47 跌至 2.99% 且 novel_all 略升 (7.2580)，致 Wiki 405.53；Stage 2C 改测平衡 Leaky-SiLU (S2C_7)')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_4_silu_slot_addr · 69.420M (+0.063M) · 8818 · Last20=4.7776 · Wiki=405.53 · Slim=119.03 (-1.52) · ind_rare=5.1382 (-0.100 #1) · ind_exact=3.5425 (#1) · sp2=62.5%',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_5',
+                                                                                                                      gen: 'Gen 9 · Stage 2B 高杠杆',
+                                                                                                                      name: 'S2B_5 (内容门控联结 64 槽寻址 r=16)',
+                                                                                                                      status: 'eliminated',
+                                                                                                                      tag: '❌ 淘汰（性价比不敌 S2B_6）',
+                                                                                                                      cardHyp: 'u_t低秩门控(1+tanh(g))同步调制r/w槽',
+                                                                                                                      cardEff: 'Wiki 405.04 · LAM 32,192 · 4K 5.551',
+                                                                                                                      metric: '12L / 57.7M: Wiki 405.04 (-2.54) · Slim 119.89 · LAM 32,192 (-9.6%) · +0.260M',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('用 K=1 当前内容 u_t 经 rank=16 门控 (1+tanh(g(u))) 同步乘性调制 64 槽读写地址（+0.197M，总增参 +0.260M）', 'eliminated', '❌ 淘汰（参数代价高且 Wiki/Slim 均逊于 S2_8 与 S2B_6）', 'g_slot_std=0.127 虽令 LAM 32,191.5 (-9.6%) 与 4K 5.5506 偏优，但耗费 +0.197M 额外参数后 Wiki 405.04 (+0.44 vs S2_8) 与 Slim 119.89 均不敌仅 +0.020M 的跨层接力 S2B_6 (401.46 / 118.79)')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_5_u_gated_slot_addr · 69.617M (+0.260M) · 8819 · Last20=4.7795 · Wiki=405.04 · Slim=119.89 · LAM=32,191.5 (-9.6%) · 4K=5.5506 · g_slot_std=0.127',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_6',
+                                                                                                                      gen: 'Gen 9 · Stage 2B 突破总冠军',
+                                                                                                                      name: 'S2B_6 (跨层记忆命中接力 prev_ec→β/e/og)',
+                                                                                                                      status: 'promoted',
+                                                                                                                      tag: '🏆 全场突破总冠军',
+                                                                                                                      cardHyp: '层l-1(e_hit,c_hc)接力至层l写擦与输出门',
+                                                                                                                      cardEff: 'Wiki 401.46(-6.12!)·Slim 118.79!',
+                                                                                                                      metric: '12L / 57.7M: Wiki 401.46 (-6.12 #1!) · Slim 118.79 (-1.76 #1!) · D9 2.852 (#1!) · 4K 5.543 (#1!)',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('将层 l-1 的 16D 记忆命中遥测 (e_hit, c_hc) 因果并行接力至层 l 的 beta / erase / og_mid（仅 +0.020M，总 +0.083M，全序列并行零速度损失），建立跨层分层记忆协同', 'promoted', '🏆 历史性突破登顶（单手将 Gen 9 全线增益翻倍！+0.020M 狂降 -3.14 PPL）', '一举刷新全 26 组几乎全部核心纪录：Wiki 401.46 (-6.12 vs v7, -3.14 vs S2_8 #1!)、首次破 119 的 Slim 118.79 (-1.76 #1!)、D9 2.8523 (-0.057 #1!)、Last20 4.7703 (-0.0147 #1!)、LAM 33,206 (-6.7%, Acc 0.5%)、Real OW 79.71% (#1!)、SynthOW 65.6% (#1!)、sp2tok_margin +1.115 (#1!)、4K 5.5433 (-0.054 #1!)，且 44.1k tok/s 零速度损失！遥测显示三路接力全部强烈激活（relay_beta=0.669 / relay_erase=0.440 / relay_og=1.239），触发 Stage 2C 深度 LOO 拆解与 96D 跨层控制高速路冲击 12L 破 400 PPL 大关！')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_6_cross_layer_hit_relay · 69.440M (+0.083M) · 8818 · 44.1k tok/s · Last20=4.7703 (#1) · Wiki=401.46 (-6.12 #1) · Slim=118.79 (-1.76 #1, D9=2.8523 #1) · LAM=33,206.0 (-6.7%, acc 0.5%) · OW=79.71% (#1) · SOW=65.6% (#1) · 4K=5.5433 (#1) · relay(beta/erase/og)=0.669/0.440/1.239',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC,
+                                                                                                                      children: [
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_1',
+                                                                                                                          gen: 'Gen 9 · Stage 2C LOO',
+                                                                                                                          name: 'S2C_1 (S2B_6 LOO-A: 仅 prev_ec→og_mid)',
+                                                                                                                          status: 'eliminated',
+                                                                                                                          tag: '🔬 LOO 证实 β/e 接力为核心',
+                                                                                                                          cardHyp: 'LOO：仅留跨层ec→og_mid，撤去β/e接力',
+                                                                                                                          cardEff: 'Wiki 405.19(+3.73 vs S2B_6)',
+                                                                                                                          metric: '12L / 57.7M: Wiki 405.19 (-2.39) · Slim 120.07 · 撤去β/e接力回吐3.73 PPL',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('S2B_6 内部 LOO-A：仅保留 prev_ec→og_mid、撤去 prev_ec→beta/erase', 'partial', '🔬 LOO 铁证：单独 prev_ec→og_mid 无效，须由 β/e 写擦接力牵引', '撤去 prev_ec→beta/erase 后 Wiki 从 401.46 退回 405.19 (+3.73)、Slim 118.79→120.07 (+1.28)，铁证跨层写擦接力是 S2B_6 的核心引擎')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_1_s2b6_loo_only_og · 69.437M (+0.080M) · 8818 · Last20=4.7818 · Wiki=405.19 · Slim=120.07 · LAM=32,479.9 · relay_og=1.209',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_2',
+                                                                                                                          gen: 'Gen 9 · Stage 2C LOO',
+                                                                                                                          name: 'S2C_2 (S2B_6 LOO-B: 仅 prev_ec→β/e)',
+                                                                                                                          status: 'eliminated',
+                                                                                                                          tag: '🔬 LOO 核弹（+0.003M 降 -1.90）',
+                                                                                                                          cardHyp: 'LOO：仅留跨层ec→β/e，撤去og_mid接力',
+                                                                                                                          cardEff: 'Wiki 402.70 · LAM 31,279(-12.1%)',
+                                                                                                                          metric: '12L / 57.7M: Wiki 402.70 (-4.88) · Slim 118.82 · LAM 31,279 (-12.1%) · SOW 67.2%',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('S2B_6 内部 LOO-B：仅保留 prev_ec→beta/erase (+0.003M)、撤去 prev_ec→og_mid', 'partial', '🔬 LOO 揭示超线性协同：β/e 接力独挑大梁，叠加 og_mid 再降 -1.24', '仅 +3K 参数即把 Wiki 拉至 402.70 (-1.90 vs S2_8)、Slim 118.82、LAM 31,278.5 (-12.1%)、SOW 67.2%；与 S2C_1 (405.19) 对照证明 β/e+og_mid 存在 -1.24 PPL 超线性协同')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_2_s2b6_loo_only_be · 69.423M (+0.066M) · 8818 · Last20=4.7728 · Wiki=402.70 · Slim=118.82 · LAM=31,278.5 (-12.1%) · SOW=67.2%',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_3',
+                                                                                                                          gen: 'Gen 9 · Stage 2C 扩展',
+                                                                                                                          name: 'S2C_3 (全门控 prev_ec 接力: +decay/vg/skip)',
+                                                                                                                          status: 'eliminated',
+                                                                                                                          tag: '🔬 拼图 A（解锁 S2C_8 关键）',
+                                                                                                                          cardHyp: 'prev_ec接力扩至decay/v_gate/og_skip/cg_skip',
+                                                                                                                          cardEff: 'Wiki 402.25 · 与S2C_4协同狂降!',
+                                                                                                                          metric: '12L / 57.7M: Wiki 402.25 (-5.33) · Slim 118.80 · relay_decay=1.398 / og_skip=0.317',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('将 S2B_6 的 prev_ec 接力扩展至 decay_lora / value_gate / og_skip / cg_skip（+0.108M），检验无 96D 高速路时的单独表现', 'partial', '🔬 单独略逊 S2B_6，但为 S2C_8 提供了 -8.06 PPL 闭环解锁拼图', '单跑 Wiki 402.25 / Slim 118.80 / LAM 32,906，但 relay_decay_norm=1.398 与 relay_vg_norm=0.610 强烈激活；一旦与 S2C_4 96D 控制高速路合流为 S2C_8，立即引爆 -10.45 PPL 史诗级协同')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_3_s2b6_full_ec_relay · 69.465M (+0.108M) · 8818 · Last20=4.7715 · Wiki=402.25 · Slim=118.80 · LAM=32,905.8 · relay_decay=1.398 / vg=0.610',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_4',
+                                                                                                                          gen: 'Gen 9 · Stage 2C 拼图',
+                                                                                                                          name: 'S2C_4 (96D 跨层 Mixer 控制高速路 prev_og)',
+                                                                                                                          status: 'eliminated',
+                                                                                                                          tag: '🔬 拼图 B（须配全门控闭环）',
+                                                                                                                          cardHyp: '跨层直传96D无FFN污染og_mid至下层og/β/e',
+                                                                                                                          cardEff: 'Wiki 405.19 · 4K 5.530 · 配S2C_3引爆!',
+                                                                                                                          metric: '12L / 57.7M: Wiki 405.19 (-2.39) · 4K 5.530 · sp2_margin +1.229 (#1)',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('仅在 S2B_6 上建立 96D 跨层控制高速路（prev_og_mid→og_mid/beta/erase，+0.201M），未通知 decay/v_gate', 'partial', '🔬 开环过擦至 405.19；补齐 S2C_3 闭环后在 S2C_8 狂降 -8.06 PPL！', '单跑因 decay/v_gate 仍盲致 er_mean 升至 3.10%、Wiki 停在 405.19（虽 4K 5.530 与 sp2_margin +1.229 极佳）；在 S2C_8 中补齐全门控 prev_ec 闭环后直接引爆 397.13 (-8.06 PPL!)')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_4_og_mid_depth_highway · 69.558M (+0.201M) · 8818 · Last20=4.7802 · Wiki=405.19 · Slim=119.69 · 4K=5.5299 · sp2_m=+1.229',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_5',
+                                                                                                                          gen: 'Gen 9 · Stage 2C 亚军',
+                                                                                                                          name: 'S2C_5 (跨层累积记忆总线 EMA ec_bus)',
+                                                                                                                          status: 'promoted',
+                                                                                                                          tag: '🥈 Stage 2C 轻量化亚军',
+                                                                                                                          cardHyp: 'prev_ec+跨层EMA累积ec_bus馈入β/e/og',
+                                                                                                                          cardEff: 'Wiki 400.69(-6.89)·Slim 118.19!',
+                                                                                                                          metric: '12L / 57.7M: Wiki 400.69 (-6.89) · Slim 118.19 (-2.36, D9 2.827) · LAM 32,834 (0.6%)',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('在 1 跳 prev_ec 外维护深度可学 EMA 累积命中总线 ec_bus 同步馈入 beta/erase/og_mid（+0.103M）', 'promoted', '🥈 证实晋级（超轻量 +0.103M 斩获 400.69 / 118.19，并入 S2D_4 冲极）', '仅 +0.103M 即把 Wiki 压至 400.69 (-6.89)、Slim 118.19 (-2.36)、D9 2.8268 (-0.082)、LAM 32,833.5 (Acc 0.60%)，三路 norm 全面跃升 (0.879/0.545/1.748)；Stage 2D 将其与 S2C_8 合流 (S2D_4)')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_5_ec_cumulative_bus · 69.460M (+0.103M) · 8819 · Last20=4.7712 · Wiki=400.69 (-6.89) · Slim=118.19 (-2.36, D9=2.8268) · LAM=32,833.5 (0.6%)',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_6',
+                                                                                                                          gen: 'Gen 9 · Stage 2C 轻量均衡',
+                                                                                                                          name: 'S2C_6 (96D 对角标量 og_mid 高速路)',
+                                                                                                                          status: 'promoted',
+                                                                                                                          tag: '🥉 Stage 2C 极简强备选',
+                                                                                                                          cardHyp: 'S2B_6+96维逐通道标量prev_og直连(+0.001M)',
+                                                                                                                          cardEff: 'Wiki 401.00(-6.58)·SOW 68.8% #1!',
+                                                                                                                          metric: '12L / 57.7M: Wiki 401.00 (-6.58) · LAM 32,421 (-8.9%) · SOW 68.75% (#1) · +0.084M',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('在 S2B_6 上以极简 96 维对角标量 prev_og_diag_scale * prev_og_mid（+1K 标量，总 +0.084M）建立零矩阵跨层控制直连', 'promoted', '🥉 极简零短板强备选（+0.084M，SynthOW 68.75% 创全历史第一）', '以极微 +0.084M 与零速度损失 (44.1k tok/s) 斩获 Wiki 401.00 (-6.58)、Slim 118.84 (-1.71)、LAM 32,421 (-8.9%)、SynthOW 68.75% (#1!)、Needle 12.5/18.8%，可作为 34L Plan B 极简高速对照方案')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_6_og_mid_diag_highway · 69.441M (+0.084M) · 8818 · 44.1k tok/s · Last20=4.7705 · Wiki=401.00 (-6.58) · Slim=118.84 · LAM=32,421.1 (-8.9%) · SOW=68.75% (#1)',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_7',
+                                                                                                                          gen: 'Gen 9 · Stage 2C 叠加',
+                                                                                                                          name: 'S2C_7 (S2B_6 + 零参平衡 Leaky-SiLU 槽)',
+                                                                                                                          status: 'promoted',
+                                                                                                                          tag: '🔬 零参寻针强化（并入 S2D_5）',
+                                                                                                                          cardHyp: 'S2B_6+0.5*z+0.5*silu(z)平衡非线性槽寻址',
+                                                                                                                          cardEff: 'Wiki 401.16 · Needle 18.8/18.8%!',
+                                                                                                                          metric: '12L / 57.7M: Wiki 401.16 (-6.42) · Slim 118.73 (-1.82) · Needle 18.8%/18.8% (#1)',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('在 S2B_6 上叠加零参平衡 Leaky-SiLU (0.5*z + 0.5*silu(z)) 64 槽寻址，吸收强归纳红利并恢复长头擦除', 'promoted', '🔬 零参双优（Wiki 401.16 + Needle 18.8/18.8% 满格，并入 S2D_5 测试）', '成功修复纯 SiLU 的长头擦除缺陷（er_act 恢复 5.58%、er_floor=0.6%），Wiki 401.16 (-6.42)、Slim 118.73 (-1.82)、LAM Acc 0.60%、Needle 18.8%/18.8% 满格；Stage 2D 并入 S2C_8 (S2D_5) 测试')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_7_s2b6_leaky_silu_slot · 69.440M (+0.083M) · 8819 · Last20=4.7738 · Wiki=401.16 (-6.42) · Slim=118.73 (-1.82) · LAM Acc=0.60% · Needle=18.8/18.8%',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC
+                                                                                                                        },
+                                                                                                                        {
+                                                                                                                          id: 'gen9_s2c_8',
+                                                                                                                          gen: 'Gen 9 · Stage 2C 史诗突破',
+                                                                                                                          name: 'S2C_8 (闭环跨层控制总线: 96D og_mid + 全门控 prev_ec)',
+                                                                                                                          status: 'promoted',
+                                                                                                                          tag: '👑 12L 史上首破 400 PPL!',
+                                                                                                                          cardHyp: 'S2C_4 96D高速路 + S2C_3 全门控闭环',
+                                                                                                                          cardEff: 'Wiki 397.13(-10.45!)·Slim 116.68!',
+                                                                                                                          metric: '12L / 57.7M: Wiki 397.13 (-10.45 #1!) · Slim 116.68 (-3.87 #1!) · LAM 31,213 (-12.3% #1!) · 4K 5.516 (#1!)',
+                                                                                                                          hypotheses: [
+                                                                                                                            H('正交合流 S2C_4 (96D 跨层控制高速路 prev_og_mid) 与 S2C_3 (全门控 prev_ec 接力至 decay/v_gate/og_skip/cg_skip，总增参 +0.226M < +0.30M)，闭合跨层 7 门控协同环路', 'promoted', '👑 史诗级超线性爆发！Iris 12L 史上首次打穿 400 PPL（-10.45 Wiki / -3.87 Slim / -12.3% LAM / -0.081 4K）', '相较单跑 S2C_4 (405.19) 狂降 -8.06 PPL、相较 S2C_3 (402.25) 狂降 -5.12 PPL，引爆惊人闭环超线性协同！刷新全部 34 组几乎所有核心纪录：Wiki 397.13 (-10.45 #1!)、Slim 116.68 (-3.87 #1!)、D9 2.8218 (-0.087 #1!)、Last20 4.7598 (-0.0252 #1!)、LAM 31,212.8 (-12.3% #1!, lc 8.770 #1)、novel 7.2368 (#1)、fuzzy_rare 7.2623 (#1)、Real OW 79.70% (#1)、sp2tok 65.62% (+4.7% #1!)、4K 5.5160 (-0.081 #1!)，er_floor 0.6%！立即开展 Stage 2D 严格等参、LOO 拆解与终极合流确认')
+                                                                                                                          ],
+                                                                                                                          numbers: 'S2C_8_og_highway_full_ec · 69.583M (+0.226M) · 8819 · Last20=4.7598 (#1) · Wiki=397.13 (-10.45 #1!) · Slim=116.68 (-3.87 #1!, D9=2.8218 #1) · LAM=31,212.8 (-12.3% #1!) · OW=79.70% · sp2=65.62%(+1.171 #1) · 4K=5.5160 (-0.081 #1!) · flr=0.6%',
+                                                                                                                          docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                          docUrl: GEN9_DOC,
+                                                                                                                          children: [
+                                                                                                                            {
+                                                                                                                              id: 'gen9_s2d_1',
+                                                                                                                              gen: 'Gen 9 · Stage 2D 严格等参',
+                                                                                                                              name: 'S2D_1 (S2C_8 严格等参对照 d_ff=1304)',
+                                                                                                                              status: 'partial',
+                                                                                                                              tag: '🔬 严格等参铁证',
+                                                                                                                              cardHyp: '缩d_ff=1304令总参低于v7基线(-0.511M)',
+                                                                                                                              cardEff: 'Wiki 400.14(-7.44)·Slim 117.96!',
+                                                                                                                              metric: '12L / 57.7M: 68.846M (-0.511M vs v7) · Wiki 400.14 (-7.44) · Slim 117.96 (-2.59) · 4K 5.5229 (-0.074)',
+                                                                                                                              hypotheses: [
+                                                                                                                                H('对 S2C_8 实施严格等参对照（缩 d_ff 1344→1304，总参 68.846M 比 v7 69.357M 还少 -0.511M），彻底排除 +0.226M 增参混杂', 'partial', '🔬 严格等参铁证：少 -0.511M 参依然暴赢 v7 -7.44 Wiki / -2.59 Slim / -0.074 4K', '总参 68.846M（比 v7 少 -0.511M，42.5k tok/s，10.72 GiB），Wiki 400.14 (-7.44 vs v7)、Slim 117.96 (-2.59，D9 2.8929)、Last20 4.7682、LAM 33,749.9 (Acc 0.60%)、4K 5.5229 (-0.074)、OW 79.19%、SOW 54.69%、sp2tok 65.62%、Needle 12.5%/18.8%、er_floor 0.5%、cg_mid 0.354；铁证 S2C_8 跨层闭环增益来自纯粹结构机制而非增参（FP32 causal_prefix==0.0e+00）')
+                                                                                                                              ],
+                                                                                                                              numbers: 'S2D_1_s2c8_isoparam · 68.846M (-0.511M vs v7) · 8818 · 42.5k tok/s · 10.72 GiB · Last20=4.7682 · Wiki=400.14 (-7.44) · Slim=117.96 (-2.59, D9=2.8929) · LAM=33,749.9 (Acc 0.60%) · 4K=5.5229 (-0.074) · OW=79.19% · SOW=54.69% · sp2=65.62% · Needle=12.5/18.8% · flr=0.5% · cg_mid=0.354',
+                                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                            },
+                                                                                                                            {
+                                                                                                                              id: 'gen9_s2d_2',
+                                                                                                                              gen: 'Gen 9 · Stage 2D LOO',
+                                                                                                                              name: 'S2D_2 (S2C_8 LOO-1: 去 prev_og→β/e)',
+                                                                                                                              status: 'eliminated',
+                                                                                                                              tag: '🔬 LOO 证实 prev_og→β/e 必留',
+                                                                                                                              cardHyp: 'LOO：仅留96D prev_og→og_mid + 全ec',
+                                                                                                                              cardEff: 'Wiki 401.88(+4.75)·Slim +2.05!',
+                                                                                                                              metric: '12L / 57.7M: Wiki 401.88 (+4.75 vs S2C_8) · Slim 118.73 (+2.05) · LAM 33,308 (+2,095)',
+                                                                                                                              hypotheses: [
+                                                                                                                                H('S2C_8 内部 LOO-1：撤去 prev_og→beta/erase（仅留 prev_og→og_mid + 全门控 prev_ec），验证写擦是否只需 16D prev_ec 即可', 'eliminated', '🔬 LOO 证实 prev_og→β/e 必留（撤去立退 +4.75 Wiki / +2.05 Slim / +2,095 LAM）', '撤去 prev_og→beta/erase 后全线大幅回退：Wiki 397.13→401.88 (+4.75)、Slim 116.68→118.73 (+2.05，D9 2.8546)、Last20 4.7723、LAM 33,308.3 (+2,095，Acc 0.40%)、4K 5.5533、OW 79.63%、SOW 62.50%、sp2tok 60.94% (-4.68%)、Needle 12.5%/18.8%、er_floor 0.8%、cg_mid 0.283；铁证 96D prev_og 驱动下层写擦门控贡献了近半数突破')
+                                                                                                                              ],
+                                                                                                                              numbers: 'S2D_2_s2c8_no_prev_og_be · 69.566M (+0.209M) · 8818 · 41.3k tok/s · 11.27 GiB · Last20=4.7723 · Wiki=401.88 (+4.75 vs S2C_8) · Slim=118.73 (+2.05, D9=2.8546) · LAM=33,308.3 (+2,095, Acc 0.40%) · 4K=5.5533 · OW=79.63% · SOW=62.50% · sp2=60.94% (-4.68%) · Needle=12.5/18.8% · flr=0.8% · cg_mid=0.283',
+                                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                            },
+                                                                                                                            {
+                                                                                                                              id: 'gen9_s2d_3',
+                                                                                                                              gen: 'Gen 9 · Stage 2D LOO',
+                                                                                                                              name: 'S2D_3 (S2C_8 LOO-2: 去 prev_ec→decay/vg)',
+                                                                                                                              status: 'eliminated',
+                                                                                                                              tag: '🔬 LOO 证实 decay/vg 必留',
+                                                                                                                              cardHyp: 'LOO：拆解decay/vg vs skip谁解锁闭环',
+                                                                                                                              cardEff: 'Wiki 399.56(+2.43)·Slim +0.87!',
+                                                                                                                              metric: '12L / 57.7M: Wiki 399.56 (+2.43 vs S2C_8) · Slim 117.55 (+0.87) · LAM 32,748 (+1,535)',
+                                                                                                                              hypotheses: [
+                                                                                                                                H('S2C_8 内部 LOO-2：撤去 prev_ec→decay/v_gate（仅留 prev_og 高速路 + prev_ec→be/og/skips），精准定位 -8.06 PPL 闭环解锁源', 'eliminated', '🔬 LOO 证实 decay/vg 必留（回退 +2.43 Wiki / +0.87 Slim，且仍优于 S2C_4 -5.63）', '撤去 prev_ec→(decay, v_gate) 后回退：Wiki 397.13→399.56 (+2.43)、Slim 116.68→117.55 (+0.87，D9 2.8495)、Last20 4.7653、LAM 32,747.6 (+1,535，Acc 0.60%)、4K 5.5221、OW 79.70%、SOW 57.81%、sp2tok 65.62%、Needle 12.5%/18.8%、er_floor 0.6%、cg_mid 0.332；同时仍比 S2C_4 (405.19) 优 -5.63 PPL，铁证 prev_ec→(og_skip, cg_skip) 与 prev_ec→(decay, v_gate) 两条链路均不可或缺')
+                                                                                                                              ],
+                                                                                                                              numbers: 'S2D_3_s2c8_no_ec_decay_vg · 69.561M (+0.204M) · 8818 · 41.3k tok/s · 11.27 GiB · Last20=4.7653 · Wiki=399.56 (+2.43 vs S2C_8) · Slim=117.55 (+0.87, D9=2.8495) · LAM=32,747.6 (+1,535, Acc 0.60%) · 4K=5.5221 · OW=79.70% · SOW=57.81% · sp2=65.62% · Needle=12.5/18.8% · flr=0.6% · cg_mid=0.332',
+                                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                            },
+                                                                                                                            {
+                                                                                                                              id: 'gen9_s2d_4',
+                                                                                                                              gen: 'Gen 9 · Stage 2D 终极合流',
+                                                                                                                              name: 'S2D_4 (S2C_8 + 跨层累积总线 EMA ec_bus)',
+                                                                                                                              status: 'promoted',
+                                                                                                                              tag: '👑 Stage 2D 总冠军 (Plan A 候选)',
+                                                                                                                              cardHyp: '合流#1 S2C_8 与 #2 S2C_5 EMA总线',
+                                                                                                                              cardEff: 'Wiki 394.88(-12.70!)·首破395!',
+                                                                                                                              metric: '12L / 57.7M: Wiki 394.88 (-12.70 #1!) · Slim 116.39 (-4.16 #1!, D9 2.8039 #1!) · Last20 4.7552 (#1!) · ind_rare 5.1155 (#1!)',
+                                                                                                                              hypotheses: [
+                                                                                                                                H('正交合流 Stage 2C 冠亚军（S2C_8 96D 闭环总线 + S2C_5 跨层累积 EMA ec_bus，+0.272M < +0.30M），冲击 12L 破 395 PPL', 'promoted', '👑 史上首破 395 PPL！横扫 39/39 七项全系列第一（Plan A 头号候选）', 'Iris 12L 史上首次击穿 395 PPL！总参 69.629M (+0.272M < +0.30M，22.9k tok/s 共享卡，10.78 GiB，ec_bus_alpha=0.5009)，全面夺取七项全系列（39/39）第一：Wiki 394.88 (-12.70 vs v7 #1!)、Slim 116.39 (-4.16 #1!)、D9 2.8039 (-0.1053 #1!)、Last20 4.7552 (-0.0298 #1!)、fuzzy_rare 7.2583 (#1)、ind_rare 5.1155 (-0.123 #1!)、LAM Acc 0.70% (并列 #1，LAM 32,660.5 -8.3%)；4K 5.5199 (-0.077 #2)、novel 7.2343 (#2)、ind_exact 3.5382 (#2)、OW 79.33%、SOW 53.12%、sp2tok 60.94%、Needle 12.5%/18.8%、er_floor 0.7%、cg_mid 0.308（FP32 causal_prefix==0.0e+00），锁定 34L Stage 3 Plan A 头号候选')
+                                                                                                                              ],
+                                                                                                                              numbers: 'S2D_4_s2c8_plus_ec_bus · 69.629M (+0.272M) · 8819 · 22.9k tok/s (共享卡) · 10.78 GiB · Last20=4.7552 (-0.0298 #1!) · Wiki=394.88 (-12.70 #1!) · Slim=116.39 (-4.16 #1!, D9=2.8039 -0.1053 #1!) · LAM=32,660.5 (-8.3%, Acc 0.70% #1) · 4K=5.5199 (#2) · novel=7.2343 (#2) · fuzzy_rare=7.2583 (#1) · ind_rare=5.1155 (-0.123 #1!) · ind_exact=3.5382 (#2) · OW=79.33% · SOW=53.12% · sp2=60.94% · Needle=12.5/18.8% · flr=0.7% · cg_mid=0.308 · ec_bus_alpha=0.5009',
+                                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                            },
+                                                                                                                            {
+                                                                                                                              id: 'gen9_s2d_5',
+                                                                                                                              gen: 'Gen 9 · Stage 2D 终极合流',
+                                                                                                                              name: 'S2D_5 (S2C_8 + 零参 Leaky-SiLU 64 槽)',
+                                                                                                                              status: 'promoted',
+                                                                                                                              tag: '🥈 Stage 2D 零参双冠 (Plan B 候选)',
+                                                                                                                              cardHyp: 'S2C_8叠加零参平衡Leaky-SiLU槽寻址',
+                                                                                                                              cardEff: 'Wiki 395.03(-12.55)·Needle 18.8%!',
+                                                                                                                              metric: '12L / 57.7M: Wiki 395.03 (-12.55 #2) · Slim 116.61 (-3.94 #2) · LAM 31,454 (-11.7% #2) · Needle 18.8%/18.8% (#1)',
+                                                                                                                              hypotheses: [
+                                                                                                                                H('在 S2C_8 冠军上叠加 S2C_7 的零参平衡 Leaky-SiLU (0.5*z+0.5*silu(z)) 64 槽寻址，检验能否保持 <397 PPL 并把寻针/覆写推至满格', 'promoted', '🥈 零参再降 -2.10 PPL 逼近 395，横扫 novel/ind_exact/sp2tok/Needle 满格（Plan B 候选）', '较 S2C_8 零额外参数（69.583M，+0.226M vs v7，22.5k tok/s 共享卡，11.65 GiB）再狂降 -2.10 PPL 逼近 395 大关：Wiki 395.03 (-12.55 vs v7 #2，仅差 #1 0.15)、Slim 116.61 (-3.94 #2，D9 2.8423)、Last20 4.7597 (#2)、LAM 31,454.1 (-11.7% #2，领先 S2D_4 -1,206 PPL)；同时横扫 novel 7.2304 (#1)、ind_exact 3.5377 (#1)、sp2tok 65.62% (并列 #1，+4.68% vs S2D_4)、Needle 18.8%/18.8% (并列 #1 全满格)，ind_rare 5.1175 (#2)、4K 5.5302、OW 79.49%、SOW 57.81% (+4.69% vs S2D_4)、er_floor 0.6%、cg_mid 0.340（FP32 causal_prefix==0.0e+00），与 S2D_4 形成完美互补的 34L Stage 3 Plan B 候选')
+                                                                                                                              ],
+                                                                                                                              numbers: 'S2D_5_s2c8_plus_leaky_silu · 69.583M (+0.226M, 较S2C_8零增参) · 8819 · 22.5k tok/s (共享卡) · 11.65 GiB · Last20=4.7597 (#2) · Wiki=395.03 (-12.55 #2) · Slim=116.61 (-3.94 #2, D9=2.8423) · LAM=31,454.1 (-11.7% #2) · novel=7.2304 (#1) · ind_exact=3.5377 (#1) · ind_rare=5.1175 (#2) · 4K=5.5302 · OW=79.49% · SOW=57.81% · sp2=65.62% (#1) · Needle=18.8/18.8% (#1) · flr=0.6% · cg_mid=0.340',
+                                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                            },
+                                                                                                                            {
+                                                                                                                              id: 'gen9_s2d_6',
+                                                                                                                              gen: 'Gen 9 · Stage 2D 合体探顶',
+                                                                                                                              name: 'S2D_6 (S2C_8 + ec_bus + Leaky-SiLU)',
+                                                                                                                              status: 'eliminated',
+                                                                                                                              tag: '🔬 合体次可加淘汰',
+                                                                                                                              cardHyp: '硬叠S2D_4(ec_bus)+S2D_5(Leaky-SiLU)',
+                                                                                                                              cardEff: 'Wiki 395.27·Slim 117.05·LAM 33.5k(次可加)',
+                                                                                                                              metric: '12L / 57.7M: Wiki 395.27 (#3, +0.39/+0.24) · Slim 117.05 (+0.66) · LAM 33,536 (+2,082 vs S2D_5)',
+                                                                                                                              hypotheses: [
+                                                                                                                                H('合体探顶：在 S2C_8 上同时叠加 S2D_4（跨层累积 EMA ec_bus）与 S2D_5（零参 Leaky-SiLU 64 槽寻址，总参 69.629M / +0.272M），验证两项正交增益能否继续叠加击穿 393 PPL', 'eliminated', '🔬 证伪直接硬叠：呈次可加效应，过锐化致 Slim/LAMBADA 回退，正式锁定 Plan A=S2D_4 vs Plan B=S2D_5！', '8818 独立卡 41.7k tok/s (1,381.8s，11.18 GiB，FP32 causal_prefix==0.0e+00) 实测：Wiki 395.27 (-12.31 vs v7 #3，劣于 S2D_4 394.88 +0.39 且劣于 S2D_5 395.03 +0.24)、Slim 117.05 (D9 2.8393，劣于 S2D_4 +0.66、劣于 S2D_5 +0.44、甚至劣于 S2C_8 116.68 +0.37)、Last20 4.7611 (劣于 S2D_4/S2D_5/S2C_8)、LAM 33,535.6 (Acc 0.50%，劣于 S2D_5 +2,082、劣于 S2D_4 +875)；仅 4K 5.5162、sp2tok 65.62% (+1.160)、Needle 12.5%/25.0% (d~1010 亮眼但均值 18.8% 与 S2D_5 持平)。机理指纹确诊：cg_mid=0.305（全系列最紧）+ og_skip_std=0.3765 / relay_og_norm=1.8591（全系列最高），两项机制在增强门控锐度上存在部分重叠，硬叠反致过锐化。严格实验成功规避 Stage 3 盲叠陷阱，一锤定音锁定 S2D_4（Plan A）与 S2D_5（Plan B）为 34L Stage 3 终极双强！')
+                                                                                                                              ],
+                                                                                                                              numbers: 'S2D_6_s2c8_ec_bus_leaky_silu · 69.629M (+0.272M) · 8818 · 41.7k tok/s · 11.18 GiB · Last20=4.7611 · Wiki=395.27 (-12.31 #3, +0.39 vs S2D_4) · Slim=117.05 (D9=2.8393) · LAM=33,535.6 (Acc 0.50%) · novel=7.2311 · fuzzy_rare=7.2723 · ind_rare=5.1357 · ind_exact=3.5451 · 4K=5.5162 · OW=79.47% · SOW=56.25% · sp2=65.62%(+1.160) · Needle=12.5/25.0% · flr=0.6% · cg_mid=0.305 · og_skip_std=0.3765 · relay_og_norm=1.8591 · ec_bus_alpha=0.5010',
+                                                                                                                              docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                            }
+                                                                                                                          ]
+                                                                                                                        }
+                                                                                                                      ]
+                                                                                                                    },
+                                                                                                                    {
+                                                                                                                      id: 'gen9_s2b_8',
+                                                                                                                      gen: 'Gen 9 · Stage 2B LOO',
+                                                                                                                      name: 'S2B_8 (LOO: S2_8 去 lm_head_bias)',
+                                                                                                                      status: 'eliminated',
+                                                                                                                      tag: '🔬 LOO 证实 V8_5 必留',
+                                                                                                                      cardHyp: 'LOO：验证V8_5在S2_8上的独立净增益',
+                                                                                                                      cardEff: 'Wiki 406.13(+1.53)·Slim +1.01!',
+                                                                                                                      metric: '12L / 57.7M: Wiki 406.13 (+1.53 vs S2_8) · Slim 120.75 (+1.01) · D9 +0.086',
+                                                                                                                      hypotheses: [
+                                                                                                                        H('在 S2_8 冠军基座上撤去 V8_5 lm_head_bias（纯 Mixer +0.013M），量化词频偏置独立边际贡献', 'partial', '🔬 LOO 铁证 V8_5 不可或缺（撤去全线暴退）', '撤去 lm_head_bias 后全线大幅倒退：Wiki 404.60→406.13 (+1.53)、Slim 119.74→120.75 (+1.01)、D9 2.8766→2.9623 (+0.086!)、LAM 32,622→34,150 (+1,528)、Last20 +0.0070，铁证 B34 词频偏置解耦 100% 必留')
+                                                                                                                      ],
+                                                                                                                      numbers: 'S2B_8_s28_no_v85 · 69.370M (+0.013M) · 8819 · Last20=4.7861 · Wiki=406.13 (+1.53 vs S2_8) · Slim=120.75 (+1.01) · D9=2.9623 · LAM=34,149.5',
+                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                    }
+                                                                                                                  ]
+                                                                                                                },
+                                                                                                                {
+                                                                                                                  id: 'gen9_s2_s29',
+                                                                                                                  gen: 'Gen 9 · Stage 2 机理精调',
+                                                                                                                  name: 'S2_9 (All-3 + 严格抑制 FFN 门 [0.5,1.0])',
+                                                                                                                  status: 'eliminated',
+                                                                                                                  tag: '❌ 淘汰（封盘 FFN 门）',
+                                                                                                                  cardHyp: '修正V8_3：1-0.5*sig(e_hit,c_hc)只抑不放',
+                                                                                                                  cardEff: 'Wiki 408.80(+1.22)·门控僵死',
+                                                                                                                  metric: '12L / 57.7M: Wiki 408.80 (+1.22) · Slim 120.67 (+0.12) · g_ffn=0.953±0.003',
+                                                                                                                  hypotheses: [
+                                                                                                                    H('Stage 2 修正 V8_3 上漂缺陷：以 (e_hit, c_hc) 驱动严格有界 [0.5, 1.0] 抑制型 FFN 门，尝试让 FFN 在记忆命中时只抑不放', 'eliminated', '❌ 证伪淘汰（彻底封盘逐 token FFN 输出门）', 'Wiki 退至 408.80 (+1.22 vs base, +3.20 vs S2_2)、Slim 120.67 (+0.12)、LAM 34,832；遥测 g_ffn_mean=0.9525±0.0031 几乎僵死不动，证明用乘性门压 FFN 走不通，须改由跨层解耦残差流 (S2B_2/S2B_7) 让历史信号绕开 FFN！')
+                                                                                                                  ],
+                                                                                                                  numbers: 'S2_9_all3_suppressive_ffn_gate · 69.420M (+0.063M) · 8819 · Last20=4.7847 · Wiki=408.80 (+1.22) · Slim=120.67 (+0.12) · LAM=34,831.7 · g_ffn=0.9525±0.0031',
+                                                                                                                  docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                  docUrl: GEN9_DOC
+                                                                                                                }
+                                                                                                              ]
                                                                                                             },
                                                                                                             {
                                                                                                               id: 'gen9_s1_v88_h86',
                                                                                                               gen: 'Gen 9 · Stage 1 单因子',
                                                                                                               name: 'V8_8 (H8-6 FFN SubLN 预归一化)',
-                                                                                                              status: 'running',
-                                                                                                              tag: '⏳ Stage 1 运行中',
+                                                                                                              status: 'eliminated',
+                                                                                                              tag: '❌ 淘汰',
                                                                                                               cardHyp: 'B33/B35：SiLU(g)*u与down间RMSNorm',
-                                                                                                              cardEff: '⏳ 验证中（稳taper谱率·+0.016M）',
-                                                                                                              metric: '12L / 57.7M tok · +0.016M 参 · 1x LR (2e-3) · Stage 1 运行中',
+                                                                                                              cardEff: 'Wiki 436.26(+28.68)·毁幅值',
+                                                                                                              metric: '12L / 57.7M: Wiki 436.26 (+28.68) · Slim 128.75 (+8.20) · LAM 45,967 (+29.1%)',
                                                                                                               hypotheses: [
-                                                                                                                H('针对 B33/B35：在 SiLU(gate)*up 与 down_proj 间引入轻量 RMSNorm（+0.016M 参），稳定 taper=0.60 跨宽度 Muon 梯度与深层 FFN 谱利用率', 'running', '⏳ Stage 1 运行中', '等待 12L / 57.7M tok 严格 1x LR 单因子实测结果...')
+                                                                                                                H('针对 B33/B35：在 SiLU(gate)*up 与 down_proj 间引入轻量 RMSNorm（+0.017M 参），稳定 taper=0.60 跨宽度 Muon 梯度与深层 FFN 谱利用率', 'eliminated', '❌ 严重证伪淘汰（抹除 SwiGLU 门控幅值）', '全场最差：Wiki 436.26 (+28.68)、Slim 128.75 (+8.20, D9 3.1137)、LAMBADA 45,967.3 (+29.1%, acc 0.10%)、Last20 4.8510 (+0.0660)、we_er 塌缩 17.4→13.9。强力证明 SwiGLU 的乘法门控幅值携带关键置信度信息，不能在 down_proj 前做归一化抹平')
                                                                                                               ],
-                                                                                                              numbers: 'V8_8 (H8-6 FFN SubLN 预归一化) · 12L / 57.7M tok · +0.016M 参 · 1x LR (2e-3) · seed 2027 · 靶向 B33/B35',
+                                                                                                              numbers: 'V8_8_H8_6_ffn_subln · 69.374M (+0.017M) · 8819 · 25.9k tok/s · Last20=4.8510 · Wiki=436.26 (+28.68) · Slim=128.75 (+8.20) · LAM=45,967.3 (+29.1%) · we_er=13.9',
                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
                                                                                                               docUrl: GEN9_DOC
                                                                                                             }
