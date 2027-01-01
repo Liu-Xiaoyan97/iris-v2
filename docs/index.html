@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 8 / v7)</title>
-  <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 7 / Iris-1C-v6), every promoted milestone and falsified hypothesis." />
+  <title>Iris-v2 · 全实验假设族谱图 (Gen 0 → Gen 9 / v8 Stage 3A)</title>
+  <meta name="description" content="Iris-v2 Pure-Diagonal Multi-Slot Linear Recurrent LLM — Interactive Experiment Genealogy Tree (Gen 0 to Gen 9 / Iris-1C-v8 Stage 3A), every promoted milestone and falsified hypothesis." />
   <style>
     :root {
       --background: #f8fafc;
@@ -440,7 +440,7 @@
     <div class="panel header">
       <div class="header-top">
         <div class="title-block">
-          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 8 / Iris-1C-v7</span> · 严格一块一假设）</h1>
+          <h1>Iris-v2 全实验假设族谱图（<span class="mono">Gen 0</span> → <span class="mono">Gen 9 / Iris-1C-v8 Stage 3A</span> · 严格一块一假设）</h1>
           <p>
             100% 纯 Iris 原生纯对角多槽线性循环语言模型演进全记录 · 每个节点 = 1 项真实实验，点击任意节点在右侧逐条核查 <b>假设内容 / 状态 / 实测效果</b> 并直达 GitHub 实验文档 / 提交
           </p>
@@ -479,7 +479,7 @@
         </div>
       </div>
 
-      <p>旧 Exp 11（v6 12L/34L 峰值 LR 二分调优）已按 2026-12-27 用户指令<strong>作废归档</strong>，不参与当前决策；见 <a href="archive/2026-12-27-v6-lr-bisection-void/VOID.md">归档说明 VOID.md</a>。v6 与 v7 全部正式 0.25B 终版权重均已归档至 HF 独立分支。</p>
+      <p>旧 Exp 11（v6 12L/34L 峰值 LR 二分调优）已按 2026-12-27 用户指令<strong>作废归档</strong>，不参与当前决策；见 <a href="archive/2026-12-27-v6-lr-bisection-void/VOID.md">归档说明 VOID.md</a>。v6 与 v7 全部正式 0.25B 终版权重均已归档至 HF 独立分支。Gen 9 (Iris-1C-v8) 已完成 40/40 12L 消融与 Stage 3A 核融合（branch v8 @ ce0a242，21/21 核 0B spill，Gate 3A VERIFIER-PASS 并合入 main），34L / 0.25B Plan A (S2D_4) 实训进行中。</p>
 
       <!-- Filters & Legend -->
       <div class="controls-row">
@@ -516,7 +516,7 @@
       <!-- Left: Scrollable, Drag-Pannable & Zoomable Genealogy Tree -->
       <div class="panel tree-panel">
         <div class="tree-toolbar">
-          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 9 / v8 消融</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
+          <span>左 → 右展开（<span class="mono">Gen 0 → Gen 9 / v8 Stage 3A–3B</span>），可拖动平移或点击任意实验节点，绿色粗干为晋级主血脉</span>
           <div class="zoom-controls">
             <button id="zoom-out" class="zoom-btn" type="button">缩小 −</button>
             <span id="zoom-label" class="mono">80%</span>
@@ -1852,7 +1852,7 @@
                                                                                                       hypotheses: [
                                                                                                         H('将 Stage 2 全量通道门组合 S2_1（对称 SoftRMSNorm + 96→512 通道级内容门 + 键值双感知 Softplus4 软擦写 + L0 零擦，+1.96M 至 151.13M）投入 34L/0.25B 严格 1x LR 对决，检验高维通道门在大深度下能否反超 96→8 头级门 Plan A', 'eliminated', '🥈 0.25B 亚军（仍大胜 v6，长距寻针领先）', '相对 Iris-1C-v6 仍全面领先：WikiText-2 90.82 (-1.37, 51/62 篇胜 v6, 8/8 不交桶全胜)、Slim Full Val 35.75 (-0.59, 1,466/2,000 窗胜 v6)、LAMBADA 479.19 PPL (-33.33 vs v6-965) / 14.17% (730)、4K 4.1188，且在 8-Key Needle 长距寻针 d~260..2020 以 65.6%/65.6%/50.0%/34.4% 领先 Plan A；但在 7/8 核心轴上败给少 6.5× 增参的 Plan A（Wiki +0.69 输 39/62 篇、Slim +0.22 输 1,208/2,000 窗、LAMBADA PPL +16.87、OpenSLM strict BF16 IntIdx 6.32 vs 7.11、合成覆写 89.1% vs 98.4%），MRI 证实 96→512 梯度发散仅学出 1.45× 门衰减 (0.525→0.363→0.538) 拖累 res_out 至 0.501，正式定档精英亚军！')
                                                                                                       ],
-                                                                                                      numbers: 'HF归档: architecture-v7-stage-3-planb-s21-34l (hf_commit 4b9b4d333b · sha256 36700977fbff · 605,115,709 B · 无training_state) · branch feat/iris-1c-v7 · 8819 · 34L taper=0.6 · 151.13M (+1.96M) · mb=16 / 25.12 GiB (同机共存 11,915s; 独立基准 40.51k tok/s -2.43%) · strict 1x LR · Last20=3.6736 · EMA(0.65)=3.5797 · Wiki=90.82 (-1.37) · Slim=35.75 (-0.59, D9=4.5214) · LAMBADA=14.17%(730)/479.19 · OW=87.37%(+4.7135) · SynthOW=89.1%(+2.296) · 4K=4.1188 · Needle d~260..2020=65.6/65.6/50.0/34.4% · lm_eval(0-shot,strict bf16): IntIdx(norm)=6.32 (acc 5.63) | HS 27.13% / ARC-E 31.90% / ARC-C 22.53% / PIQA 56.58%',
+                                                                                                      numbers: 'HF归档: architecture-v7-stage-3-planb-s21-34l (hf_commit 4b9b4d333b · sha256 36700977fbff · 605,115,709 B · 无training_state) · branch v7 (55d5168, merged to main) · 8819 · 34L taper=0.6 · 151.13M (+1.96M) · mb=16 / 25.12 GiB (同机共存 11,915s; 独立基准 40.51k tok/s -2.43%) · strict 1x LR · Last20=3.6736 · EMA(0.65)=3.5797 · Wiki=90.82 (-1.37) · Slim=35.75 (-0.59, D9=4.5214) · LAMBADA=14.17%(730)/479.19 · OW=87.37%(+4.7135) · SynthOW=89.1%(+2.296) · 4K=4.1188 · Needle d~260..2020=65.6/65.6/50.0/34.4% · lm_eval(0-shot,strict bf16): IntIdx(norm)=6.32 (acc 5.63) | HS 27.13% / ARC-E 31.90% / ARC-C 22.53% / PIQA 56.58%',
                                                                                                       docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
                                                                                                       docUrl: GEN8_DOC
                                                                                                     }
@@ -1932,7 +1932,7 @@
                                                                                                   cardEff: '407.47(-19.03!)·横扫全场纪录',
                                                                                                   metric: '12L / 57.7M: Wiki 407.47 (-19.03!) · Slim 120.43 (-4.87!) · LAM 34,426 (-14.1%)',
                                                                                                   hypotheses: [
-                                                                                                    H('将轻量头门 S2_4 与全量 V7_2 键值双感知软擦写组合（总增参仅 +0.10M 至 69.36M），验证近零增参全功能组合能否追平甚至反超 S2_1', 'promoted', '👑 Stage 2 总冠军（拟定 Plan A）', '全场绝对第一（34L 仅 +0.28M = 149.45M）：Wiki=407.47 (-19.03 vs v6 426.50!! 较 S2_1 再赢 -2.50 PPL)、Slim=120.43 (-4.87!, d9=2.9158 -0.1182!)、LAMBADA=34,426 (-14.1%, acc=0.3%, pn=11.394)、novel_all=7.2424、ind_rare=5.2512 (-0.1798!)、ind_exact=3.6124 (-0.1134!)、OW=79.27% (margin 3.499 纪录!)、synth_ow=53.12%、sp2tok=60.94%、ctx4k=5.6015 (-0.0480!)、needle=6.2/18.8%、er_act L0=0.0%/deep=7.90%、res_out=0.895–0.964；已在 Stage 3 (feat/iris-1c-v7) 以 Plan A 与 S2_1 (Plan B) 并行完成 34L/0.25B 决战并夺冠！')
+                                                                                                    H('将轻量头门 S2_4 与全量 V7_2 键值双感知软擦写组合（总增参仅 +0.10M 至 69.36M），验证近零增参全功能组合能否追平甚至反超 S2_1', 'promoted', '👑 Stage 2 总冠军（拟定 Plan A）', '全场绝对第一（34L 仅 +0.28M = 149.45M）：Wiki=407.47 (-19.03 vs v6 426.50!! 较 S2_1 再赢 -2.50 PPL)、Slim=120.43 (-4.87!, d9=2.9158 -0.1182!)、LAMBADA=34,426 (-14.1%, acc=0.3%, pn=11.394)、novel_all=7.2424、ind_rare=5.2512 (-0.1798!)、ind_exact=3.6124 (-0.1134!)、OW=79.27% (margin 3.499 纪录!)、synth_ow=53.12%、sp2tok=60.94%、ctx4k=5.6015 (-0.0480!)、needle=6.2/18.8%、er_act L0=0.0%/deep=7.90%、res_out=0.895–0.964；已在 Stage 3 (branch v7 @ 55d5168, merged to main) 以 Plan A 与 S2_1 (Plan B) 并行完成 34L/0.25B 决战并夺冠！')
                                                                                                   ],
                                                                                                   numbers: 'S2_8_v71_headgate_v72 · 12L / 57.7M tok · 69.36M (+0.10M; 34L=149.47M +0.30M) · 44,224 tok/s · 1x LR · seed 2027 · FP32 parity=0.000e+00 · Wiki=407.47 (-19.03 #1) · Slim=120.43 (-4.87, d9=2.9158 -0.1182) · LAM=34,426 (-14.1%, acc=0.3%, pn=11.394) · novel_all=7.2424 · ind_rare=5.2512 (-0.1798) · ind_exact=3.6124 (-0.1134) · OW=79.27% (margin 3.499 #1) · synth_ow=53.12% · sp2tok=60.94% · ctx4k=5.6015 (-0.0480) · needle=6.2/18.8% · er_act L0=0.0%/deep=7.90% · res_out=0.895–0.964',
                                                                                                   docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
@@ -1952,7 +1952,7 @@
                                                                                                         H('将 Gen 8 Stage 2 总冠军 S2_8（对称 SoftRMSNorm + 96→8 头级状态协同内容门 + 键值双感知 Softplus4 软擦写 + L0 零擦，仅 +0.30M 参数、4 核 0B spills）投入 34L/0.25B 严格 1x LR 全量决战，验证能否正面击败 Iris-1C-v6 与通道门 Plan B', 'promoted', '👑 官方总冠军 (7/8 轴完胜)', '横扫 7/8 核心轴：WikiText-2 90.14 (-2.05 vs v6 92.19, -24.92/-21.66% vs RWKV-7, 48/62 篇胜 v6, 39/62 胜 Plan B, 8/8 不交桶全胜, 配对胜率 51.47% / -0.01997 nats)、SlimPajama Full Val 35.54 (-0.81, 1,627/2,000 窗胜 v6, D9 4.5148)、OpenAI LAMBADA 462.32 PPL 全场历史第一 (-50.20 vs v6-965, -37.10 vs v6-100, LL 胜率 53.27%, Acc 14.01%/722)、OpenSLM 统一 strict BF16 IntIdx(norm)=7.11 (+0.19 vs v6 6.92, 史上首破 7.0! PIQA 57.94% #1) 且 IntIdx(acc)=6.44 同步登顶全 14 模型第一、4K 外推 4.1089 (d129-512=1.9800 史上首破 2.0, d513-1024=2.8462, d1025-2048=3.5472, d2049-4096=3.9277 全部 #1)、合成覆写 98.4% (+3.251 #1)、真实覆写 87.64% (margin +4.7162 #1)！'),
                                                                                                         H('34L DeepMRI 机理与效率核证：96→8 头级协同门为何以 1/6.5 参数正面碾压 96→512 通道门 Plan B，且零溢出 Triton 融合开销是否可控', 'promoted', '🔬 12.7× 动态关断证实', '完美复现 v6 标量胜向量规律：96→8 集中 Muon 梯度学出 12.7× 中核动态关断（L00 0.342 → L20 0.027 → L33 0.302，9/9 探针层与 e_hit 全部负相关 r=-0.12..-0.33），将 v6 坍缩的 res_out 从 0.416 解放至 0.7604，且 L0=0.0%、L30 er_act_h47 压至健康 0.9%（v6 为 11.9%）；反观 96→512 通道门梯度发散仅学出 1.45× 衰减（0.525→0.363→0.538）反拖累 res_out 至 0.501。独立隔离基准实测仅 +0.30M、41.05k tok/s (-1.13%)、+0.05 GiB！')
                                                                                                       ],
-                                                                                                      numbers: 'HF归档: architecture-v7-stage-3-plana-s28-34l (hf_commit dba8ea148a · sha256 a58ebe514f18 · 598,465,789 B · 无training_state) · branch feat/iris-1c-v7 · 8818 · 34L taper=0.6 · 149.47M (+0.30M) · mb=16 / 24.57 GiB (同机共存 9,816s; 独立基准 41.05k tok/s -1.13%) · strict 1x LR · Last20=3.6681 · EMA(0.65)=3.5737 · Wiki=90.14 (-2.05) · Slim=35.54 (-0.81, D9=4.5148) · LAMBADA=14.01%(722)/462.32 (#1) · OW=87.64%(+4.7162 #1) · SynthOW=98.4%(+3.251 #1) · 4K=4.1089 (d129=1.9800 #1) · lm_eval(0-shot,strict bf16): IntIdx(norm)=7.11 (#1, acc 6.44 #1) | HS 27.02% / ARC-E 31.78% / ARC-C 22.35% / PIQA 57.94% (#1)',
+                                                                                                      numbers: 'HF归档: architecture-v7-stage-3-plana-s28-34l (hf_commit dba8ea148a · sha256 a58ebe514f18 · 598,465,789 B · 无training_state) · branch v7 (55d5168, merged to main) · 8818 · 34L taper=0.6 · 149.47M (+0.30M) · mb=16 / 24.57 GiB (同机共存 9,816s; 独立基准 41.05k tok/s -1.13%) · strict 1x LR · Last20=3.6681 · EMA(0.65)=3.5737 · Wiki=90.14 (-2.05) · Slim=35.54 (-0.81, D9=4.5148) · LAMBADA=14.01%(722)/462.32 (#1) · OW=87.64%(+4.7162 #1) · SynthOW=98.4%(+3.251 #1) · 4K=4.1089 (d129=1.9800 #1) · lm_eval(0-shot,strict bf16): IntIdx(norm)=7.11 (#1, acc 6.44 #1) | HS 27.02% / ARC-E 31.78% / ARC-C 22.35% / PIQA 57.94% (#1)',
                                                                                                       docLabel: '打开 Exp 12 完整实验报告 (docs/exp-12-iris-1c-v7-025b.md)',
                                                                                                       docUrl: GEN8_DOC,
                                                                                                       children: [
@@ -2533,7 +2533,43 @@
                                                                                                                               ],
                                                                                                                               numbers: 'S2D_4_s2c8_plus_ec_bus · 69.629M (+0.272M) · 8819 · 22.9k tok/s (共享卡) · 10.78 GiB · Last20=4.7552 (-0.0298 #1!) · Wiki=394.88 (-12.70 #1!) · Slim=116.39 (-4.16 #1!, D9=2.8039 -0.1053 #1!) · LAM=32,660.5 (-8.3%, Acc 0.70% #1) · 4K=5.5199 (#2) · novel=7.2343 (#2) · fuzzy_rare=7.2583 (#1) · ind_rare=5.1155 (-0.123 #1!) · ind_exact=3.5382 (#2) · OW=79.33% · SOW=53.12% · sp2=60.94% · Needle=12.5/18.8% · flr=0.7% · cg_mid=0.308 · ec_bus_alpha=0.5009',
                                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
-                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                              docUrl: GEN9_DOC,
+                                                                                                                              children: [
+                                                                                                                                {
+                                                                                                                                  id: 'gen9_s3a_v8_plana',
+                                                                                                                                  gen: 'Gen 9 · Stage 3A 核融合 (Gate 3A 通过)',
+                                                                                                                                  name: 'Iris-1C-v8 Stage 3A · Plan A (ce0a242)',
+                                                                                                                                  status: 'eng',
+                                                                                                                                  tag: '⚙️ Gate 3A 通过',
+                                                                                                                                  cardHyp: '6开关默认关+4融合GEMM+7零溢出Triton核',
+                                                                                                                                  cardEff: '57.6k tok/s(-3.95%)·21/21 0B spill!',
+                                                                                                                                  metric: '34L Plan A: 150.181M (+0.48%) · 57,595 tok/s (-3.95%, 47.17 GiB) · 21/21 0B spill · 23/23 PASS',
+                                                                                                                                  hypotheses: [
+                                                                                                                                    H('将 S2D_4 全栈组件以 6 个默认 False 的 opt-in 开关（--h47-steep-shifted-erase / --lm-head-bias / --agree-sym-skips / --cross-layer-control-bus / --ec-cumulative-bus）落地 4 个堆叠 cuBLAS GEMM + 7 个新零溢出 Triton 核，验证老点位级 0.000e+00 零偏差与 34L 生产吞吐', 'eng', '⚙️ Gate 3A VERIFIER-PASS（已 --no-ff 合入 main）', 'A800 独立只读复核 (20270101-122926) 全项通过：23/23 测试 PASS（test_iris_v7 13/13 + test_iris_v8 10/10）；相对锁定 v7 (55d5168) 跨仓库 FP32 parity max_logit_diff=0.000e+00、loss_diff=0.000e+00（keys=275, params=47,508,434）；21/21 Triton 核 0B register spills / 0 PTX .local、0 tl.atomic_add、0 额外 use_cache 隐态张量；34L B=256 (8×mb=32) 生产吞吐 57,595 tok/s（-3.95% vs v7 59,962 tok/s，显存 47.17 GiB vs 45.94 GiB；mb=16 44,365 tok/s / 24.68 GiB），严格 1x LR=2e-3 不变，已 --no-ff 合入 main @ 8f368a5。')
+                                                                                                                                  ],
+                                                                                                                                  numbers: 'branch v8 @ ce0a242 (merged --no-ff to main @ 8f368a5) · Gate 3A VERIFIER-PASS (20270101-122926) · 34L Plan A (S2D_4): 150,181,423 params (+0.48% vs v7) · 23/23 tests PASS · FP32 parity vs 55d5168: max_logit_diff=0.000e+00, loss_diff=0.000e+00 · 21/21 Triton kernels 0B spills / 0 PTX .local · 0 tl.atomic_add · 0 extra cache tensors · 34L A800 BF16 B=256 (8×mb=32): 57,595 tok/s (-3.95%) / 47.17 GiB (mb=16: 44,365 tok/s -10.41% / 24.68 GiB)',
+                                                                                                                                  docLabel: '查看 Stage 3A 代码与测试 (branch v8 @ ce0a242)',
+                                                                                                                                  docUrl: GEN9_DOC,
+                                                                                                                                  children: [
+                                                                                                                                    {
+                                                                                                                                      id: 'gen9_s3b_v8_plana_025b',
+                                                                                                                                      gen: 'Gen 9 · Stage 3B 0.25B 决战 (实训中)',
+                                                                                                                                      name: 'Iris-1C-v8 Plan A · 0.25B (S2D_4 实训中)',
+                                                                                                                                      status: 'running',
+                                                                                                                                      tag: '🔥 34L 实训中',
+                                                                                                                                      cardHyp: '34L/0.25B 严格1x LR决战Plan A (S2D_4)',
+                                                                                                                                      cardEff: '8818 实训中 · 完训后六榜+MRI+HF归档',
+                                                                                                                                      metric: '34L / 0.25B: 150.181M (+0.48%) · 8818 实训中 (954步, B=256 8×mb=32, 1x LR)',
+                                                                                                                                      hypotheses: [
+                                                                                                                                        H('在统一 0.25B SlimPajama 协议（34L, 954 步, warmup=25, B=256 8×mb=32, seq=1024, seed=2027, residual_x_init=0.965, ffn_taper_ratio=0.60, strict 1x LR=2e-3）下正式实训 Plan A (S2D_4)，验证 12L 首破 395 的增益在 34L/0.25B 六榜与 OpenSLM 上的真实放大表现', 'running', '🔥 8818 正式实训进行中（尚无完训分数）', '当前正在 8818 A800 上以严格 1x LR=2e-3 与 B=256 (8×mb=32) 全速训练；完训后将统一执行 FP32 WikiText-2 / SlimPajama Full Val / OpenAI LAMBADA、严格 BF16 lm_eval OpenSLM 四榜、DeepMRI 机理核验及 HF 独立分支纯权重归档。')
+                                                                                                                                      ],
+                                                                                                                                      numbers: 'branch v8 @ ce0a242 · 8818 实训中 · 34L taper=0.60 · 150,181,423 params (+0.48% vs v7) · 954 steps, warmup=25, B=256 (8×mb=32), seq=1024, seed=2027, residual_x_init=0.965, strict 1x LR=2e-3 · 尚无完训 0.25B 分数',
+                                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                                    }
+                                                                                                                                  ]
+                                                                                                                                }
+                                                                                                                              ]
                                                                                                                             },
                                                                                                                             {
                                                                                                                               id: 'gen9_s2d_5',
@@ -2549,7 +2585,43 @@
                                                                                                                               ],
                                                                                                                               numbers: 'S2D_5_s2c8_plus_leaky_silu · 69.583M (+0.226M, 较S2C_8零增参) · 8819 · 22.5k tok/s (共享卡) · 11.65 GiB · Last20=4.7597 (#2) · Wiki=395.03 (-12.55 #2) · Slim=116.61 (-3.94 #2, D9=2.8423) · LAM=31,454.1 (-11.7% #2) · novel=7.2304 (#1) · ind_exact=3.5377 (#1) · ind_rare=5.1175 (#2) · 4K=5.5302 · OW=79.49% · SOW=57.81% · sp2=65.62% (#1) · Needle=18.8/18.8% (#1) · flr=0.6% · cg_mid=0.340',
                                                                                                                               docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
-                                                                                                                              docUrl: GEN9_DOC
+                                                                                                                              docUrl: GEN9_DOC,
+                                                                                                                              children: [
+                                                                                                                                {
+                                                                                                                                  id: 'gen9_s3a_v8_planb',
+                                                                                                                                  gen: 'Gen 9 · Stage 3A 核融合 (Gate 3A 通过)',
+                                                                                                                                  name: 'Iris-1C-v8 Stage 3A · Plan B (ce0a242)',
+                                                                                                                                  status: 'eng',
+                                                                                                                                  tag: '⚙️ Gate 3A 通过',
+                                                                                                                                  cardHyp: 'S2D_5零参Leaky-SiLU+4融合GEMM+零溢出核',
+                                                                                                                                  cardEff: '55.2k tok/s(-8.01%)·21/21 0B spill!',
+                                                                                                                                  metric: '34L Plan B: 150.046M (+0.38%) · 55,157 tok/s (-8.01%, 47.07 GiB) · 21/21 0B spill · 23/23 PASS',
+                                                                                                                                  hypotheses: [
+                                                                                                                                    H('将 S2D_5 零参平衡 Leaky-SiLU 槽寻址（--leaky-silu-slot）与 v8 融合算子全栈纳入同一套 6 开关零溢出实现，验证老点位级 0.000e+00 零偏差与 34L 生产吞吐', 'eng', '⚙️ Gate 3A VERIFIER-PASS（已 --no-ff 合入 main）', 'A800 独立只读复核 (20270101-122926) 全项通过：23/23 测试 PASS（test_iris_v7 13/13 + test_iris_v8 10/10）；相对锁定 v7 (55d5168) FP32 parity=0.000e+00；21/21 Triton 核 0B register spills / 0 PTX .local、0 tl.atomic_add、0 额外 use_cache 隐态张量；34L B=256 (8×mb=32) 生产吞吐 55,157 tok/s（-8.01% vs v7 59,962 tok/s，显存 47.07 GiB；mb=16 45,898 tok/s -7.32% / 24.64 GiB），严格 1x LR=2e-3 不变，已 --no-ff 合入 main @ 8f368a5。')
+                                                                                                                                  ],
+                                                                                                                                  numbers: 'branch v8 @ ce0a242 (merged --no-ff to main @ 8f368a5) · Gate 3A VERIFIER-PASS (20270101-122926) · 34L Plan B (S2D_5): 150,045,743 params (+0.38% vs v7) · 23/23 tests PASS · FP32 parity vs 55d5168: 0.000e+00 · 21/21 Triton kernels 0B spills / 0 PTX .local · 0 tl.atomic_add · 0 extra cache tensors · 34L A800 BF16 B=256 (8×mb=32): 55,157 tok/s (-8.01%) / 47.07 GiB (mb=16: 45,898 tok/s -7.32% / 24.64 GiB)',
+                                                                                                                                  docLabel: '查看 Stage 3A 代码与测试 (branch v8 @ ce0a242)',
+                                                                                                                                  docUrl: GEN9_DOC,
+                                                                                                                                  children: [
+                                                                                                                                    {
+                                                                                                                                      id: 'gen9_s3b_v8_planb_025b',
+                                                                                                                                      gen: 'Gen 9 · Stage 3B 0.25B 决战 (排队中)',
+                                                                                                                                      name: 'Iris-1C-v8 Plan B · 0.25B (S2D_5 排队中)',
+                                                                                                                                      status: 'running',
+                                                                                                                                      tag: '⏳ 34L 排队中',
+                                                                                                                                      cardHyp: '34L/0.25B 严格1x LR决战Plan B (S2D_5)',
+                                                                                                                                      cardEff: '待8819空闲或8818接力启动',
+                                                                                                                                      metric: '34L / 0.25B: 150.046M (+0.38%) · 待启动 (954步, B=256, 1x LR)',
+                                                                                                                                      hypotheses: [
+                                                                                                                                        H('在统一 0.25B SlimPajama 协议（34L, 954 步, warmup=25, B=256, seq=1024, seed=2027, residual_x_init=0.965, ffn_taper_ratio=0.60, strict 1x LR=2e-3）下正式实训 Plan B (S2D_5)，与 Plan A (S2D_4) 形成 0.25B 双决赛对照', 'running', '⏳ 等待 8819 空闲或 8818 接力启动（尚无完训分数）', '排队待 8819 空闲或 8818 完成 Plan A 后立即启动；完训后将按完全一致的六榜（FP32 Wiki/Slim/LAMBADA + 严格 BF16 lm_eval OpenSLM）与 DeepMRI 协议同台验收并归档至 HF 独立分支。')
+                                                                                                                                      ],
+                                                                                                                                      numbers: 'branch v8 @ ce0a242 · 排队中 (待8819空闲或8818接力) · 34L taper=0.60 · 150,045,743 params (+0.38% vs v7) · 954 steps, warmup=25, B=256, seq=1024, seed=2027, residual_x_init=0.965, strict 1x LR=2e-3 · 尚无完训 0.25B 分数',
+                                                                                                                                      docLabel: 'Gen 9 / Iris-1C-v8 实验报告（规划中: docs/exp-13-iris-1c-v8-025b.md）',
+                                                                                                                                      docUrl: GEN9_DOC
+                                                                                                                                    }
+                                                                                                                                  ]
+                                                                                                                                }
+                                                                                                                              ]
                                                                                                                             },
                                                                                                                             {
                                                                                                                               id: 'gen9_s2d_6',
