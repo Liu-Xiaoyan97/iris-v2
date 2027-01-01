@@ -74,6 +74,19 @@ def make_optimizer(model, p):
                 "res_hist_scale",
                 "res_out_scale",
                 "content_norm_weight",
+                "agree_energy_proj.weight",
+                "cg_direct_skip.weight",
+                "og_direct_skip.weight",
+                "prev_ec_beta_proj.weight",
+                "prev_ec_erase_proj.weight",
+                "prev_ec_og_proj.weight",
+                "prev_ec_decay_proj.weight",
+                "prev_ec_vg_proj.weight",
+                "prev_ec_og_skip.weight",
+                "prev_ec_cg_skip.weight",
+                "prev_og_beta_proj.weight",
+                "prev_og_erase_proj.weight",
+                "ec_bus_alpha",
             )
             or name.endswith(
                 (
@@ -88,6 +101,19 @@ def make_optimizer(model, p):
                     ".res_hist_scale",
                     ".res_out_scale",
                     ".content_norm_weight",
+                    ".agree_energy_proj.weight",
+                    ".cg_direct_skip.weight",
+                    ".og_direct_skip.weight",
+                    ".prev_ec_beta_proj.weight",
+                    ".prev_ec_erase_proj.weight",
+                    ".prev_ec_og_proj.weight",
+                    ".prev_ec_decay_proj.weight",
+                    ".prev_ec_vg_proj.weight",
+                    ".prev_ec_og_skip.weight",
+                    ".prev_ec_cg_skip.weight",
+                    ".prev_og_beta_proj.weight",
+                    ".prev_og_erase_proj.weight",
+                    ".ec_bus_alpha",
                 )
             )
         )
