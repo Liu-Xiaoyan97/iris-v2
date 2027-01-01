@@ -132,6 +132,20 @@ def arguments():
     cli.add_argument("--cross-layer-control-bus", action="store_true")
     cli.add_argument("--ec-cumulative-bus", action="store_true")
     cli.add_argument("--leaky-silu-slot", action="store_true")
+    # Iris-1C-v9 opt-in enhancements (all default off/legacy for v3..v8 backward compatibility)
+    cli.add_argument(
+        "--tied-lm-head-norm-mode",
+        choices=("none", "unit_inv_sqrt_c", "mean_rms"),
+        default="none",
+    )
+    cli.add_argument(
+        "--we-init-mode",
+        choices=("rwkv7_1e4", "std_inv_sqrt_c"),
+        default="rwkv7_1e4",
+    )
+    cli.add_argument("--pre-head-adapter", action="store_true")
+    cli.add_argument("--prev-og-to-decay-vg", action="store_true")
+    cli.add_argument("--h47-leaky-silu-slot", action="store_true")
 
     args = cli.parse_args()
     if args.min_lr is not None and args.min_lr_ratio is not None:
@@ -203,6 +217,11 @@ def arguments():
         use_cross_layer_control_bus=args.cross_layer_control_bus,
         use_ec_cumulative_bus=args.ec_cumulative_bus,
         use_leaky_silu_slot=args.leaky_silu_slot,
+        tied_lm_head_norm_mode=args.tied_lm_head_norm_mode,
+        we_init_mode=args.we_init_mode,
+        use_pre_head_adapter=args.pre_head_adapter,
+        use_prev_og_to_decay_vg=args.prev_og_to_decay_vg,
+        use_h47_leaky_silu_slot=args.h47_leaky_silu_slot,
     )
 
     p = dict(

@@ -4513,8 +4513,9 @@ if _HAS_TRITON:
         ZERO_ERASE: tl.constexpr = False,
         USE_H47_STEEP_SHIFTED: tl.constexpr = False,
         USE_LEAKY_SILU_SLOT: tl.constexpr = False,
+        USE_H47_LEAKY_SILU_SLOT: tl.constexpr = False,
     ):
-        """Zero-transpose native band-split read/write/decay/erase prep fwd (Plan A, Plan B, v6, v7 & v8)."""
+        """Zero-transpose native band-split read/write/decay/erase prep fwd (Plan A, Plan B, v6, v7, v8 & v9)."""
         h = tl.program_id(0).to(tl.int64)
         ibt = tl.program_id(1).to(tl.int64)
 
@@ -4547,6 +4548,9 @@ if _HAS_TRITON:
             rg = rg + rb[None, :]
         if USE_LEAKY_SILU_SLOT:
             rg = 0.5 * rg * (1.0 + tl.sigmoid(rg))
+        elif USE_H47_LEAKY_SILU_SLOT:
+            if is_hi:
+                rg = 0.5 * rg * (1.0 + tl.sigmoid(rg))
         r_mean = tl.sum(tl.where(mask_m[None, :], rg, 0.0), axis=1) * inv_m
         r_c = tl.where(mask_m[None, :], rg - r_mean[:, None], 0.0)
         r_norm = tl.sqrt(tl.sum(r_c * r_c, axis=1))
@@ -4569,6 +4573,9 @@ if _HAS_TRITON:
             wg = wg + wb[None, :]
         if USE_LEAKY_SILU_SLOT:
             wg = 0.5 * wg * (1.0 + tl.sigmoid(wg))
+        elif USE_H47_LEAKY_SILU_SLOT:
+            if is_hi:
+                wg = 0.5 * wg * (1.0 + tl.sigmoid(wg))
         w_mean = tl.sum(tl.where(mask_m[None, :], wg, 0.0), axis=1) * inv_m
         w_c = tl.where(mask_m[None, :], wg - w_mean[:, None], 0.0)
         w_norm = tl.sqrt(tl.sum(w_c * w_c, axis=1))
@@ -4694,6 +4701,7 @@ if _HAS_TRITON:
         STEP_ROWS: tl.constexpr,
         BLOCK_M: tl.constexpr,
         USE_LEAKY_SILU_SLOT: tl.constexpr = False,
+        USE_H47_LEAKY_SILU_SLOT: tl.constexpr = False,
     ):
         """Low-register zero-transpose read-gate backward kernel (64 regs, 0 spills, 0 atomics)."""
         h = tl.program_id(0).to(tl.int64)
@@ -4725,10 +4733,14 @@ if _HAS_TRITON:
             ).to(tl.float32)
             if HAS_R_BIAS:
                 rg = rg + rb[None, :]
-            if USE_LEAKY_SILU_SLOT:
+            if USE_LEAKY_SILU_SLOT or USE_H47_LEAKY_SILU_SLOT:
                 rg_raw = rg
                 sig_r = tl.sigmoid(rg_raw)
-                rg = 0.5 * rg_raw * (1.0 + sig_r)
+                rg_leaky = 0.5 * rg_raw * (1.0 + sig_r)
+                if USE_LEAKY_SILU_SLOT:
+                    rg = rg_leaky
+                else:
+                    rg = tl.where(is_hi, rg_leaky, rg_raw)
             drw = tl.load(drw_ptr + out_offs, mask=mask_rm, other=0.0).to(tl.float32)
             r_mean = tl.load(r_mean_ptr + rows, mask=mask_bt, other=0.0).to(tl.float32)
             r_norm = tl.load(r_norm_ptr + rows, mask=mask_bt, other=0.0).to(tl.float32)
@@ -4739,8 +4751,12 @@ if _HAS_TRITON:
             r_proj = tl.where(r_norm > EPS, dot_drw_rc * (r_inv * r_inv), 0.0)
             d_rc = tl.where(mask_m[None, :], r_inv[:, None] * (drw - r_c * r_proj[:, None]), 0.0)
             drg = d_rc - (tl.sum(d_rc, axis=1) * inv_m)[:, None]
-            if USE_LEAKY_SILU_SLOT:
-                drg = drg * (0.5 + 0.5 * sig_r * (1.0 + rg_raw * (1.0 - sig_r)))
+            if USE_LEAKY_SILU_SLOT or USE_H47_LEAKY_SILU_SLOT:
+                deriv_r = 0.5 + 0.5 * sig_r * (1.0 + rg_raw * (1.0 - sig_r))
+                if USE_LEAKY_SILU_SLOT:
+                    drg = drg * deriv_r
+                else:
+                    drg = tl.where(is_hi, drg * deriv_r, drg)
             tl.store(
                 tl.where(is_hi, drg1_ptr + rg_offs, drg0_ptr + rg_offs),
                 drg,
@@ -4799,8 +4815,9 @@ if _HAS_TRITON:
         ZERO_ERASE: tl.constexpr = False,
         USE_H47_STEEP_SHIFTED: tl.constexpr = False,
         USE_LEAKY_SILU_SLOT: tl.constexpr = False,
+        USE_H47_LEAKY_SILU_SLOT: tl.constexpr = False,
     ):
-        """Zero-transpose native band-split write/decay/erase backward (Plan A, Plan B, v6, v7 & v8, 0 spills)."""
+        """Zero-transpose native band-split write/decay/erase backward (Plan A, Plan B, v6, v7, v8 & v9, 0 spills)."""
         h = tl.program_id(0).to(tl.int64)
         ibt = tl.program_id(1).to(tl.int64)
         offs_m = tl.arange(0, BLOCK_M)
@@ -4846,6 +4863,9 @@ if _HAS_TRITON:
                 wg = wg + wb[None, :]
             if USE_LEAKY_SILU_SLOT:
                 wg = 0.5 * wg * (1.0 + tl.sigmoid(wg))
+            elif USE_H47_LEAKY_SILU_SLOT:
+                if is_hi:
+                    wg = 0.5 * wg * (1.0 + tl.sigmoid(wg))
             w_mean = tl.sum(tl.where(mask_m[None, :], wg, 0.0), axis=1) * inv_m
             w_c = tl.where(mask_m[None, :], wg - w_mean[:, None], 0.0)
             w_norm = tl.sqrt(tl.sum(w_c * w_c, axis=1))
@@ -5032,6 +5052,13 @@ if _HAS_TRITON:
                     wg_raw = wg_raw + wb[None, :]
                 sig_w = tl.sigmoid(wg_raw)
                 d_wg = d_wg * (0.5 + 0.5 * sig_w * (1.0 + wg_raw * (1.0 - sig_w)))
+            elif USE_H47_LEAKY_SILU_SLOT:
+                if is_hi:
+                    wg_raw = tl.load(wp_base + wp_wg_offs, mask=mask_rm, other=0.0).to(tl.float32)
+                    if HAS_W_BIAS:
+                        wg_raw = wg_raw + wb[None, :]
+                    sig_w = tl.sigmoid(wg_raw)
+                    d_wg = d_wg * (0.5 + 0.5 * sig_w * (1.0 + wg_raw * (1.0 - sig_w)))
             tl.store(dwp_base + wp_wg_offs, d_wg, mask=mask_rm)
             if HAS_W_BIAS:
                 acc_dwbias += tl.sum(tl.where(mask_rm, d_wg, 0.0), axis=0)
@@ -6065,6 +6092,7 @@ if _HAS_TRITON:
         c_ptr,
         out_ptr,
         n_rows,
+        stride_a,
         stride_b,
         stride_c,
         C: tl.constexpr,
@@ -6080,9 +6108,9 @@ if _HAS_TRITON:
         mask_c = offs_c < C
         mask_rc = mask_r[:, None] & mask_c[None, :]
 
-        s = tl.load(a_ptr + offs_r[:, None] * C + offs_c[None, :], mask=mask_rc, other=0.0).to(
-            tl.float32
-        )
+        s = tl.load(
+            a_ptr + offs_r[:, None] * stride_a + offs_c[None, :], mask=mask_rc, other=0.0
+        ).to(tl.float32)
         s = s + tl.load(
             b_ptr + offs_r[:, None] * stride_b + offs_c[None, :], mask=mask_rc, other=0.0
         ).to(tl.float32)
@@ -6096,14 +6124,18 @@ if _HAS_TRITON:
     def _add2_tanh_fwd_kernel(
         a_ptr,
         b_ptr,
+        c_ptr,
         out_ptr,
         n_rows,
+        stride_a,
         stride_b,
+        stride_c,
         R: tl.constexpr,
+        HAS_C: tl.constexpr,
         ROWS_PER_CTA: tl.constexpr,
         BLOCK_R: tl.constexpr,
     ):
-        """Zero-spill zero-copy fused add + tanh: out = tanh(a + b)."""
+        """Zero-spill zero-copy fused 2-way or 3-way row-strided add + tanh: out = tanh(a + b (+ c))."""
         pid = tl.program_id(0).to(tl.int64)
         offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
         offs_c = tl.arange(0, BLOCK_R)
@@ -6111,13 +6143,16 @@ if _HAS_TRITON:
         mask_c = offs_c < R
         mask_rc = mask_r[:, None] & mask_c[None, :]
 
-        a = tl.load(a_ptr + offs_r[:, None] * R + offs_c[None, :], mask=mask_rc, other=0.0).to(
-            tl.float32
-        )
-        b = tl.load(
+        x = tl.load(
+            a_ptr + offs_r[:, None] * stride_a + offs_c[None, :], mask=mask_rc, other=0.0
+        ).to(tl.float32)
+        x = x + tl.load(
             b_ptr + offs_r[:, None] * stride_b + offs_c[None, :], mask=mask_rc, other=0.0
         ).to(tl.float32)
-        x = a + b
+        if HAS_C:
+            x = x + tl.load(
+                c_ptr + offs_r[:, None] * stride_c + offs_c[None, :], mask=mask_rc, other=0.0
+            ).to(tl.float32)
         y = 2.0 * tl.sigmoid(2.0 * x) - 1.0
         tl.store(out_ptr + offs_r[:, None] * R + offs_c[None, :], y, mask=mask_rc)
 
@@ -7848,6 +7883,7 @@ def _fused_read_write_decay_h47_coupled_prep(
     zero_erase: bool = False,
     use_h47_steep_shifted: bool = False,
     use_leaky_silu_slot: bool = False,
+    use_h47_leaky_silu_slot: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Fused FP32 read/write/decay prep with H0..H/2-1 dense erase and H/2..H-1 sparse coupled erase."""
     if (
@@ -7855,6 +7891,7 @@ def _fused_read_write_decay_h47_coupled_prep(
         and (not zero_erase)
         and (not use_h47_steep_shifted)
         and (not use_leaky_silu_slot)
+        and (not use_h47_leaky_silu_slot)
         and _HAS_TRITON
         and read_logits.is_cuda
         and write_logits.is_cuda
@@ -7895,6 +7932,9 @@ def _fused_read_write_decay_h47_coupled_prep(
         rl = rl + r_bias.float()
     if use_leaky_silu_slot:
         rl = 0.5 * rl + 0.5 * F.silu(rl)
+    elif use_h47_leaky_silu_slot:
+        rl_hi = rl[:, :, half_h:]
+        rl = torch.cat((rl[:, :, :half_h], 0.5 * rl_hi + 0.5 * F.silu(rl_hi)), dim=2)
     read_weights = F.normalize(rl - rl.mean(dim=-1, keepdim=True), dim=-1, eps=1e-5)
 
     wl = write_logits.float()
@@ -7902,6 +7942,9 @@ def _fused_read_write_decay_h47_coupled_prep(
         wl = wl + w_bias.float()
     if use_leaky_silu_slot:
         wl = 0.5 * wl + 0.5 * F.silu(wl)
+    elif use_h47_leaky_silu_slot:
+        wl_hi = wl[:, :, half_h:]
+        wl = torch.cat((wl[:, :, :half_h], 0.5 * wl_hi + 0.5 * F.silu(wl_hi)), dim=2)
     w_dir = F.normalize(wl - wl.mean(dim=-1, keepdim=True), dim=-1, eps=1e-5)
 
     decay_in = decay_logits.float()
@@ -9181,6 +9224,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         zero_erase: bool = False,
         use_h47_steep_shifted: bool = False,
         use_leaky_silu_slot: bool = False,
+        use_h47_leaky_silu_slot: bool = False,
     ):
         rg0_c = rg0.contiguous()
         rg1_c = rg1.contiguous()
@@ -9202,6 +9246,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         use_softerase_b = bool(use_softerase) and (not zero_erase_b)
         use_h47_steep_b = bool(use_h47_steep_shifted) and use_softerase_b and coupled_b
         use_leaky_silu_b = bool(use_leaky_silu_slot)
+        use_h47_leaky_silu_b = bool(use_h47_leaky_silu_slot) and (not use_leaky_silu_b)
         has_prior = retention_prior is not None
         has_b_beta = b_beta is not None
         has_b_erase = (b_erase is not None) and (not zero_erase_b)
@@ -9283,6 +9328,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 ZERO_ERASE=zero_erase_b,
                 USE_H47_STEEP_SHIFTED=use_h47_steep_b,
                 USE_LEAKY_SILU_SLOT=use_leaky_silu_b,
+                USE_H47_LEAKY_SILU_SLOT=use_h47_leaky_silu_b,
                 num_warps=4,
             )
 
@@ -9300,6 +9346,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         ctx.zero_erase = zero_erase_b
         ctx.use_h47_steep_shifted = use_h47_steep_b
         ctx.use_leaky_silu_slot = use_leaky_silu_b
+        ctx.use_h47_leaky_silu_slot = use_h47_leaky_silu_b
         ctx.has_prior = has_prior
         ctx.has_b_beta = has_b_beta
         ctx.has_b_erase = has_b_erase
@@ -9333,7 +9380,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
             and grad_a_dc is None
             and grad_b_dc is None
         ):
-            return (None,) * 22
+            return (None,) * 23
 
         rg0_c, rg1_c, r_mean, r_norm, wp_c, be_u_c, td_out, bb_c, be_c, rep_c, rb_c, wb_c = (
             ctx.saved_tensors
@@ -9404,6 +9451,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 STEP_ROWS=step_rows,
                 BLOCK_M=block_m,
                 USE_LEAKY_SILU_SLOT=ctx.use_leaky_silu_slot,
+                USE_H47_LEAKY_SILU_SLOT=ctx.use_h47_leaky_silu_slot,
                 num_warps=4,
             )
             d_r_bias = (
@@ -9491,6 +9539,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 ZERO_ERASE=ctx.zero_erase,
                 USE_H47_STEEP_SHIFTED=ctx.use_h47_steep_shifted,
                 USE_LEAKY_SILU_SLOT=ctx.use_leaky_silu_slot,
+                USE_H47_LEAKY_SILU_SLOT=ctx.use_h47_leaky_silu_slot,
                 num_warps=4,
                 num_stages=1,
             )
@@ -9556,6 +9605,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
             None,
             None,
             dbe_u,
+            None,
             None,
             None,
             None,
@@ -11368,26 +11418,27 @@ class _FusedAddStrided(torch.autograd.Function):
     def forward(
         ctx, a: torch.Tensor, b: torch.Tensor, c: torch.Tensor | None = None
     ) -> torch.Tensor:
-        a_c = a.contiguous()
+        a_s, stride_a = _row_strided_2d(a)
         b_s, stride_b = _row_strided_2d(b)
         has_c = c is not None
         if has_c:
             c_s, stride_c = _row_strided_2d(c)
         else:
-            c_s = a_c.new_empty(1)
-            stride_c = a_c.size(-1)
-        C = a_c.size(-1)
-        n_rows = a_c.numel() // C
-        out = torch.empty_like(a_c)
+            c_s = a_s.new_empty(1)
+            stride_c = a.size(-1)
+        C = a.size(-1)
+        n_rows = a.numel() // C
+        out = torch.empty(a.shape, device=a.device, dtype=a.dtype)
         if n_rows > 0:
             block_c = max(16, triton.next_power_of_2(C))
             rows_per_cta = 16 if block_c <= 32 else (8 if block_c <= 64 else 4)
             _add3_strided_fwd_kernel[(triton.cdiv(n_rows, rows_per_cta),)](
-                a_c,
+                a_s,
                 b_s,
                 c_s,
                 out,
                 n_rows,
+                stride_a,
                 stride_b,
                 stride_c,
                 C=C,
@@ -11424,29 +11475,42 @@ def _fused_add_strided(
 
 
 class _FusedAdd2Tanh(torch.autograd.Function):
-    """Zero-copy fused tanh(a + b) where b may be row-strided."""
+    """Zero-copy fused tanh(a + b (+ c)) where all inputs may be row-strided."""
 
     @staticmethod
-    def forward(ctx, a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
-        a_c = a.contiguous()
+    def forward(
+        ctx, a: torch.Tensor, b: torch.Tensor, c: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        a_s, stride_a = _row_strided_2d(a)
         b_s, stride_b = _row_strided_2d(b)
-        R = a_c.size(-1)
-        n_rows = a_c.numel() // R
-        out = torch.empty_like(a_c)
+        has_c = c is not None
+        if has_c:
+            c_s, stride_c = _row_strided_2d(c)
+        else:
+            c_s = a_s.new_empty(1)
+            stride_c = a.size(-1)
+        R = a.size(-1)
+        n_rows = a.numel() // R
+        out = torch.empty(a.shape, device=a.device, dtype=a.dtype)
         if n_rows > 0:
             block_r = max(16, triton.next_power_of_2(R))
             rows_per_cta = 8 if block_r <= 64 else 4
             _add2_tanh_fwd_kernel[(triton.cdiv(n_rows, rows_per_cta),)](
-                a_c,
+                a_s,
                 b_s,
+                c_s,
                 out,
                 n_rows,
+                stride_a,
                 stride_b,
+                stride_c,
                 R=R,
+                HAS_C=has_c,
                 ROWS_PER_CTA=rows_per_cta,
                 BLOCK_R=block_r,
                 num_warps=4,
             )
+        ctx.has_c = has_c
         ctx.save_for_backward(out)
         return out
 
@@ -11461,21 +11525,29 @@ class _FusedAdd2Tanh(torch.autograd.Function):
             _add2_tanh_bwd_kernel[(triton.cdiv(n_elements, BLOCK),)](
                 y, dy_c, ds, n_elements, BLOCK=BLOCK, num_warps=4
             )
-        return ds, ds
+        return ds, ds, (ds if ctx.has_c else None)
 
 
-def _fused_add2_tanh(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+def _fused_add2_tanh(
+    a: torch.Tensor, b: torch.Tensor, c: torch.Tensor | None = None
+) -> torch.Tensor:
     if (
         _HAS_TRITON
         and a.is_cuda
         and b.is_cuda
+        and (c is None or c.is_cuda)
         and a.shape == b.shape
+        and (c is None or a.shape == c.shape)
         and a.dtype == b.dtype
+        and (c is None or a.dtype == c.dtype)
         and a.size(-1) <= 256
         and a.dtype in (torch.float32, torch.bfloat16, torch.float16)
     ):
-        return _FusedAdd2Tanh.apply(a, b)
-    return torch.tanh(a + b.to(a.dtype))
+        return _FusedAdd2Tanh.apply(a, b, c)
+    s = a + b.to(a.dtype)
+    if c is not None:
+        s = s + c.to(a.dtype)
+    return torch.tanh(s)
 
 
 class _FusedAddV8SiLU(torch.autograd.Function):
@@ -11825,7 +11897,7 @@ class _FusedEcInProj(torch.autograd.Function):
 
 
 class _FusedPrevOgProj(torch.autograd.Function):
-    """Single stacked cuBLAS GEMM for all 3 prev_og_* control-bus projections (zero-copy sliced views)."""
+    """Single stacked cuBLAS GEMM for all 3 (or 5 with v9 decay+vg) prev_og_* projections (zero-copy views)."""
 
     @staticmethod
     def forward(
@@ -11834,75 +11906,108 @@ class _FusedPrevOgProj(torch.autograd.Function):
         w_hw: torch.Tensor,
         w_beta: torch.Tensor,
         w_erase: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+        w_decay: torch.Tensor | None = None,
+        w_vg: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
         amp_dtype = _cuda_autocast_dtype()
         gemm_dtype = (
             amp_dtype if amp_dtype is not None else torch.promote_types(prev_og.dtype, w_hw.dtype)
         )
         B, T, R = prev_og.shape
         bt = B * T
+        has_dec = w_decay is not None
+        has_vg = w_vg is not None
         c_hw = w_hw.size(0)
         c_b = w_beta.size(0)
         c_e = w_erase.size(0)
-        c_tot = c_hw + c_b + c_e
+        c_be = c_b + c_e
+        c_dec = w_decay.size(0) if has_dec else 0
+        c_vg = w_vg.size(0) if has_vg else 0
+        c_tot = c_hw + c_be + c_dec + c_vg
 
         with torch.autocast(device_type="cuda", enabled=False):
             og_g = prev_og.to(gemm_dtype).contiguous().view(bt, R)
-            W_all = torch.cat((w_hw, w_beta, w_erase), dim=0).to(gemm_dtype).contiguous()
+            parts = [w_hw, w_beta, w_erase]
+            if has_dec:
+                parts.append(w_decay)
+            if has_vg:
+                parts.append(w_vg)
+            W_all = torch.cat(parts, dim=0).to(gemm_dtype).contiguous()
             Y = torch.empty((bt, c_tot), device=prev_og.device, dtype=gemm_dtype)
             if bt > 0:
                 torch.mm(og_g, W_all.t(), out=Y)
 
         Y3 = Y.view(B, T, c_tot)
+        o0 = c_hw
+        o1 = o0 + c_be
+        o2 = o1 + c_dec
         ctx.B = B
         ctx.T = T
-        ctx.sizes = (c_hw, c_b, c_e)
+        ctx.has_dec = has_dec
+        ctx.has_vg = has_vg
+        ctx.sizes = (c_hw, c_b, c_e, c_dec, c_vg)
         ctx.og_dtype = prev_og.dtype
         ctx.gemm_dtype = gemm_dtype
-        ctx.w_dtypes = (w_hw.dtype, w_beta.dtype, w_erase.dtype)
+        ctx.w_dtypes = (
+            w_hw.dtype,
+            w_beta.dtype,
+            w_erase.dtype,
+            w_decay.dtype if has_dec else torch.float32,
+            w_vg.dtype if has_vg else torch.float32,
+        )
         ctx.save_for_backward(og_g, W_all)
-        return Y3[:, :, :c_hw], Y3[:, :, c_hw:]
+        return (
+            Y3[:, :, :o0],
+            Y3[:, :, o0:o1],
+            (Y3[:, :, o1:o2] if has_dec else None),
+            (Y3[:, :, o2:] if has_vg else None),
+        )
 
     @staticmethod
-    def backward(ctx, g_hw: torch.Tensor | None, g_be: torch.Tensor | None):
-        if g_hw is None and g_be is None:
-            return None, None, None, None
+    def backward(
+        ctx,
+        g_hw: torch.Tensor | None,
+        g_be: torch.Tensor | None,
+        g_dec: torch.Tensor | None,
+        g_vg: torch.Tensor | None,
+    ):
+        if g_hw is None and g_be is None and g_dec is None and g_vg is None:
+            return None, None, None, None, None, None
         og_g, W_all = ctx.saved_tensors
         B, T = ctx.B, ctx.T
         bt, R = og_g.shape
-        c_hw, c_b, c_e = ctx.sizes
+        c_hw, c_b, c_e, c_dec, c_vg = ctx.sizes
         c_be = c_b + c_e
         gemm_dtype = ctx.gemm_dtype
         dev = og_g.device
 
         if bt == 0:
-            return (
+            d_og = (
                 torch.empty((B, T, R), device=dev, dtype=ctx.og_dtype)
                 if ctx.needs_input_grad[0]
-                else None,
-                torch.zeros((c_hw, R), device=dev, dtype=ctx.w_dtypes[0])
-                if ctx.needs_input_grad[1]
-                else None,
-                torch.zeros((c_b, R), device=dev, dtype=ctx.w_dtypes[1])
-                if ctx.needs_input_grad[2]
-                else None,
-                torch.zeros((c_e, R), device=dev, dtype=ctx.w_dtypes[2])
-                if ctx.needs_input_grad[3]
-                else None,
+                else None
             )
+            dw_list = []
+            active = (True, True, True, ctx.has_dec, ctx.has_vg)
+            for idx, (act, sz, dt) in enumerate(zip(active, ctx.sizes, ctx.w_dtypes)):
+                if act and ctx.needs_input_grad[idx + 1]:
+                    dw_list.append(torch.zeros((sz, R), device=dev, dtype=dt))
+                else:
+                    dw_list.append(None)
+            return (d_og, *dw_list)
+
+        def _prep(g, cols):
+            if g is None:
+                return torch.zeros((bt, cols), device=dev, dtype=gemm_dtype)
+            return g.to(gemm_dtype).reshape(bt, cols)
 
         with torch.autocast(device_type="cuda", enabled=False):
-            gh = (
-                g_hw.to(gemm_dtype).reshape(bt, c_hw)
-                if g_hw is not None
-                else torch.zeros((bt, c_hw), device=dev, dtype=gemm_dtype)
-            )
-            gb = (
-                g_be.to(gemm_dtype).reshape(bt, c_be)
-                if g_be is not None
-                else torch.zeros((bt, c_be), device=dev, dtype=gemm_dtype)
-            )
-            g_all = torch.cat((gh, gb), dim=-1)
+            g_parts = [_prep(g_hw, c_hw), _prep(g_be, c_be)]
+            if ctx.has_dec:
+                g_parts.append(_prep(g_dec, c_dec))
+            if ctx.has_vg:
+                g_parts.append(_prep(g_vg, c_vg))
+            g_all = torch.cat(g_parts, dim=-1)
             d_og = (
                 torch.mm(g_all, W_all).to(ctx.og_dtype).view(B, T, R)
                 if ctx.needs_input_grad[0]
@@ -11910,18 +12015,28 @@ class _FusedPrevOgProj(torch.autograd.Function):
             )
             if any(ctx.needs_input_grad[1:]):
                 dW_all = torch.mm(g_all.t(), og_g)
-                if ctx.w_dtypes[0] == ctx.w_dtypes[1] == ctx.w_dtypes[2]:
-                    dW_c = dW_all.to(ctx.w_dtypes[0])
-                    dw_hw = dW_c[:c_hw].contiguous() if ctx.needs_input_grad[1] else None
-                    dw_b = dW_c[c_hw : c_hw + c_b].contiguous() if ctx.needs_input_grad[2] else None
-                    dw_e = dW_c[c_hw + c_b :].contiguous() if ctx.needs_input_grad[3] else None
-                else:
-                    dw_hw = dW_all[:c_hw].to(ctx.w_dtypes[0]).contiguous() if ctx.needs_input_grad[1] else None
-                    dw_b = dW_all[c_hw : c_hw + c_b].to(ctx.w_dtypes[1]).contiguous() if ctx.needs_input_grad[2] else None
-                    dw_e = dW_all[c_hw + c_b :].to(ctx.w_dtypes[2]).contiguous() if ctx.needs_input_grad[3] else None
+                active = (True, True, True, ctx.has_dec, ctx.has_vg)
+                base_dt = ctx.w_dtypes[0]
+                same_dt = all(dt == base_dt for act, dt in zip(active, ctx.w_dtypes) if act)
+                dW_c = dW_all.to(base_dt) if same_dt else None
+                dw_list = []
+                cur = 0
+                for idx, (act, sz, dt) in enumerate(zip(active, ctx.sizes, ctx.w_dtypes)):
+                    if not act:
+                        dw_list.append(None)
+                        continue
+                    nxt = cur + sz
+                    if ctx.needs_input_grad[idx + 1]:
+                        if dW_c is not None:
+                            dw_list.append(dW_c[cur:nxt].contiguous())
+                        else:
+                            dw_list.append(dW_all[cur:nxt].to(dt).contiguous())
+                    else:
+                        dw_list.append(None)
+                    cur = nxt
             else:
-                dw_hw = dw_b = dw_e = None
-        return d_og, dw_hw, dw_b, dw_e
+                dw_list = [None] * 5
+        return (d_og, *dw_list)
 
 
 class _FusedCurEcProj(torch.autograd.Function):
@@ -13288,13 +13403,15 @@ class Mixer(nn.Module):
             self.register_parameter("content_norm_weight", None)
             self.content_gate_up = None
 
-        # Iris-1C-v8 opt-in pure-Iris enhancements (all default False for v3..v7 compatibility).
+        # Iris-1C-v8 & v9 opt-in pure-Iris enhancements (all default False for backward compatibility).
         for flag_name in (
             "use_h47_steep_shifted_erase",
             "use_agree_sym_skips",
             "use_cross_layer_control_bus",
             "use_ec_cumulative_bus",
             "use_leaky_silu_slot",
+            "use_prev_og_to_decay_vg",
+            "use_h47_leaky_silu_slot",
         ):
             val = getattr(config, flag_name, False)
             if not isinstance(val, bool):
@@ -13305,6 +13422,8 @@ class Mixer(nn.Module):
         self.use_cross_layer_control_bus = getattr(config, "use_cross_layer_control_bus", False)
         self.use_ec_cumulative_bus = getattr(config, "use_ec_cumulative_bus", False)
         self.use_leaky_silu_slot = getattr(config, "use_leaky_silu_slot", False)
+        self.use_prev_og_to_decay_vg = getattr(config, "use_prev_og_to_decay_vg", False)
+        self.use_h47_leaky_silu_slot = getattr(config, "use_h47_leaky_silu_slot", False)
 
         if self.use_h47_steep_shifted_erase and (
             not self.causal_split_projection.use_dual_key_softerase
@@ -13346,6 +13465,19 @@ class Mixer(nn.Module):
             )
         if self.use_ec_cumulative_bus and (not self.use_cross_layer_control_bus):
             raise ValueError("use_ec_cumulative_bus=True requires use_cross_layer_control_bus=True")
+        if self.use_prev_og_to_decay_vg and (not self.use_cross_layer_control_bus):
+            raise ValueError(
+                "use_prev_og_to_decay_vg=True requires use_cross_layer_control_bus=True"
+            )
+        if self.use_h47_leaky_silu_slot and (
+            not self.use_h47_sparse_coupled_erase
+            or self.num_slots == 1
+            or self.use_leaky_silu_slot
+        ):
+            raise ValueError(
+                "use_h47_leaky_silu_slot=True requires use_h47_sparse_coupled_erase=True, "
+                "num_slots > 1, and use_leaky_silu_slot=False"
+            )
 
         H = self.num_attention_heads
         if self.use_agree_sym_skips:
@@ -13379,6 +13511,16 @@ class Mixer(nn.Module):
             self.prev_og_highway_proj = nn.Linear(self.out_gate_rank, self.out_gate_rank, bias=False)
             self.prev_og_beta_proj = nn.Linear(self.out_gate_rank, H, bias=False)
             self.prev_og_erase_proj = nn.Linear(self.out_gate_rank, H, bias=False)
+            if self.use_prev_og_to_decay_vg:
+                self.prev_og_decay_proj = nn.Linear(
+                    self.out_gate_rank, self.causal_split_projection.decay_lora_rank, bias=False
+                )
+                self.prev_og_vg_proj = nn.Linear(
+                    self.out_gate_rank, self.value_gate_rank, bias=False
+                )
+            else:
+                self.prev_og_decay_proj = None
+                self.prev_og_vg_proj = None
             with torch.no_grad():
                 for mod in (
                     self.prev_ec_beta_proj,
@@ -13391,8 +13533,11 @@ class Mixer(nn.Module):
                     self.prev_og_highway_proj,
                     self.prev_og_beta_proj,
                     self.prev_og_erase_proj,
+                    self.prev_og_decay_proj,
+                    self.prev_og_vg_proj,
                 ):
-                    nn.init.zeros_(mod.weight)
+                    if mod is not None:
+                        nn.init.zeros_(mod.weight)
         else:
             self.register_parameter("ec_bus_alpha", None)
             self.prev_ec_beta_proj = None
@@ -13405,6 +13550,8 @@ class Mixer(nn.Module):
             self.prev_og_highway_proj = None
             self.prev_og_beta_proj = None
             self.prev_og_erase_proj = None
+            self.prev_og_decay_proj = None
+            self.prev_og_vg_proj = None
 
     def _combine_history_out(
         self, hist_out: torch.Tensor, ctx_out: torch.Tensor
@@ -13657,6 +13804,8 @@ class Mixer(nn.Module):
             ec_oc_skip = None
             og_hw = None
             og_be_add = None
+            og_decay_add = None
+            og_vg_add = None
 
             if (
                 ec_in is not None
@@ -13694,13 +13843,41 @@ class Mixer(nn.Module):
                 and _linear_is_plain_no_bias(self.prev_og_highway_proj)
                 and _linear_is_plain_no_bias(self.prev_og_beta_proj)
                 and _linear_is_plain_no_bias(self.prev_og_erase_proj)
+                and (
+                    not self.use_prev_og_to_decay_vg
+                    or (
+                        _linear_is_plain_no_bias(self.prev_og_decay_proj)
+                        and (not need_vg or _linear_is_plain_no_bias(self.prev_og_vg_proj))
+                    )
+                )
             ):
-                og_hw, og_be_add = _FusedPrevOgProj.apply(
+                og_hw, og_be_add, og_decay_add, og_vg_add = _FusedPrevOgProj.apply(
                     prev_og_in,
                     self.prev_og_highway_proj.weight,
                     self.prev_og_beta_proj.weight,
                     self.prev_og_erase_proj.weight,
+                    self.prev_og_decay_proj.weight if self.use_prev_og_to_decay_vg else None,
+                    (
+                        self.prev_og_vg_proj.weight
+                        if (self.use_prev_og_to_decay_vg and need_vg)
+                        else None
+                    ),
                 )
+            elif (
+                prev_og_in is not None
+                and self.use_cross_layer_control_bus
+                and self.layer_id > 0
+                and self.use_prev_og_to_decay_vg
+            ):
+                og_decay_add = self.prev_og_decay_proj(prev_og_in)
+                if need_vg:
+                    og_vg_add = self.prev_og_vg_proj(prev_og_in)
+
+            if og_decay_add is not None:
+                if decay_pre_add is not None:
+                    decay_pre_add = _fused_add_strided(decay_pre_add, og_decay_add)
+                else:
+                    decay_pre_add = og_decay_add
 
             rg0, rg1, wh_packed, td_band, gamma_logits, next_conv_past = csp._project_band_fast(
                 u,
@@ -13786,10 +13963,20 @@ class Mixer(nn.Module):
                         )
                     next_value_first = value_first
                     vg_pre = vg_down_out if vg_down_out is not None else self.value_gate_down(u)
-                    if ec_vg_add is not None:
+                    if ec_vg_add is None and ec_in is not None:
+                        ec_vg_add = self.prev_ec_vg_proj(ec_in)
+                    if (
+                        og_vg_add is None
+                        and self.use_prev_og_to_decay_vg
+                        and prev_og_in is not None
+                    ):
+                        og_vg_add = self.prev_og_vg_proj(prev_og_in)
+                    if ec_vg_add is not None and og_vg_add is not None:
+                        vg_act = _fused_add2_tanh(vg_pre, ec_vg_add, og_vg_add)
+                    elif ec_vg_add is not None:
                         vg_act = _fused_add2_tanh(vg_pre, ec_vg_add)
-                    elif ec_in is not None:
-                        vg_act = torch.tanh(vg_pre + self.prev_ec_vg_proj(ec_in).to(vg_pre.dtype))
+                    elif og_vg_add is not None:
+                        vg_act = _fused_add2_tanh(vg_pre, og_vg_add)
                     else:
                         vg_act = torch.tanh(vg_pre)
                     v_gate_logits = self.value_gate_up(vg_act)
@@ -13831,6 +14018,7 @@ class Mixer(nn.Module):
                     csp.zero_erase_layer,
                     self.use_h47_steep_shifted_erase,
                     self.use_leaky_silu_slot,
+                    self.use_h47_leaky_silu_slot,
                 )
             )
 
@@ -14011,6 +14199,14 @@ class Mixer(nn.Module):
         )
         if need_aux:
             decay_pre_add = self.prev_ec_decay_proj(ec_in) if ec_in is not None else None
+            if (
+                self.use_cross_layer_control_bus
+                and self.layer_id > 0
+                and self.use_prev_og_to_decay_vg
+                and prev_og_in is not None
+            ):
+                og_dec = self.prev_og_decay_proj(prev_og_in)
+                decay_pre_add = og_dec if decay_pre_add is None else (decay_pre_add + og_dec)
             (
                 read_gate,
                 write_gate,
@@ -14112,6 +14308,13 @@ class Mixer(nn.Module):
                 vg_pre = self.value_gate_down(u)
                 if ec_in is not None:
                     vg_pre = vg_pre + self.prev_ec_vg_proj(ec_in).to(vg_pre.dtype)
+                if (
+                    self.use_cross_layer_control_bus
+                    and self.layer_id > 0
+                    and self.use_prev_og_to_decay_vg
+                    and prev_og_in is not None
+                ):
+                    vg_pre = vg_pre + self.prev_og_vg_proj(prev_og_in).to(vg_pre.dtype)
                 v_gate_logits = self.value_gate_up(torch.tanh(vg_pre))
                 write_val = _fused_value_residual(ctx, value_first, v_gate_logits)
         else:
@@ -14138,6 +14341,7 @@ class Mixer(nn.Module):
                 zero_erase=self.causal_split_projection.zero_erase_layer,
                 use_h47_steep_shifted=self.use_h47_steep_shifted_erase,
                 use_leaky_silu_slot=self.use_leaky_silu_slot,
+                use_h47_leaky_silu_slot=self.use_h47_leaky_silu_slot,
             )
         elif self.causal_split_projection.use_write_strength:
             # write_gate from CausalSplitProjection is already FP32 zero-mean beta * w_dir.
