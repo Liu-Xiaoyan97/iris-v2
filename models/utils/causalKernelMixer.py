@@ -4441,8 +4441,11 @@ if _HAS_TRITON:
         EPS: tl.constexpr,
         ROWS_PER_CTA: tl.constexpr,
         BLOCK_M: tl.constexpr,
+        HAS_BE_KEY: tl.constexpr = False,
+        USE_SOFTERASE: tl.constexpr = False,
+        ZERO_ERASE: tl.constexpr = False,
     ):
-        """Zero-transpose native band-split read/write/decay/erase prep fwd (Plan A, Plan B & v6)."""
+        """Zero-transpose native band-split read/write/decay/erase prep fwd (Plan A, Plan B, v6 & v7)."""
         h = tl.program_id(0).to(tl.int64)
         ibt = tl.program_id(1).to(tl.int64)
 
@@ -4457,6 +4460,7 @@ if _HAS_TRITON:
         h_loc = tl.where(is_hi, h - HALF_H, h)
         half_gate: tl.constexpr = HALF_H * M
         inv_m: tl.constexpr = 1.0 / M
+        be_stride: tl.constexpr = H if ZERO_ERASE else 2 * H
 
         rows = offs_bt * H + h
         out_offs = rows[:, None] * M + offs_m[None, :]
@@ -4501,8 +4505,12 @@ if _HAS_TRITON:
 
         if HAS_BE_U:
             bl = tl.load(
-                be_u_ptr + offs_bt * (2 * H) + h, mask=mask_bt, other=0.0
+                be_u_ptr + offs_bt * be_stride + h, mask=mask_bt, other=0.0
             ).to(tl.float32)
+            if HAS_BE_KEY:
+                bl = bl + tl.load(
+                    wp_base + offs_bt * STRIDE_WP + OFF_BETA + h_loc, mask=mask_bt, other=0.0
+                ).to(tl.float32)
         else:
             bl = tl.load(
                 wp_base + offs_bt * STRIDE_WP + OFF_BETA + h_loc, mask=mask_bt, other=0.0
@@ -4511,36 +4519,50 @@ if _HAS_TRITON:
             bl = bl + tl.load(b_beta_ptr + h).to(tl.float32)
         beta = tl.sigmoid(bl)
 
-        if HAS_BE_U:
-            el = tl.load(
-                be_u_ptr + offs_bt * (2 * H) + H + h, mask=mask_bt, other=0.0
-            ).to(tl.float32)
+        if ZERO_ERASE:
+            keep = 1.0
+            w_out = beta[:, None] * w_dir
         else:
-            el = tl.load(
-                wp_base + offs_bt * STRIDE_WP + OFF_ERASE + h_loc, mask=mask_bt, other=0.0
-            ).to(tl.float32)
-        if HAS_B_ERASE:
-            el = el + tl.load(b_erase_ptr + h).to(tl.float32)
-
-        if COUPLED_H47:
-            if is_hi:
-                alpha = tl.minimum(tl.maximum(el, 0.0), 2.5)
-                sp = tl.maximum(w_dir_sq * M - 1.5, 0.0)
-                e = tl.minimum(alpha[:, None] * sp, 10.0)
-                keep = tl.exp(-e)
-                rep_s = tl.load(rep_s_ptr + h_loc).to(tl.float32)
-                rep = tl.sigmoid(rep_s) * (1.0 - keep)
-                w_out = (beta[:, None] + rep) * w_dir
+            if HAS_BE_U:
+                el = tl.load(
+                    be_u_ptr + offs_bt * be_stride + H + h, mask=mask_bt, other=0.0
+                ).to(tl.float32)
+                if HAS_BE_KEY:
+                    el = el + tl.load(
+                        wp_base + offs_bt * STRIDE_WP + OFF_ERASE + h_loc, mask=mask_bt, other=0.0
+                    ).to(tl.float32)
             else:
-                alpha = tl.minimum(tl.maximum(el, 0.0), 2.0)
+                el = tl.load(
+                    wp_base + offs_bt * STRIDE_WP + OFF_ERASE + h_loc, mask=mask_bt, other=0.0
+                ).to(tl.float32)
+            if HAS_B_ERASE:
+                el = el + tl.load(b_erase_ptr + h).to(tl.float32)
+
+            if USE_SOFTERASE:
+                z4 = 4.0 * el
+                alpha_base = 0.25 * (tl.maximum(z4, 0.0) + tl.log(1.0 + tl.exp(-tl.abs(z4))))
+            else:
+                alpha_base = tl.maximum(el, 0.0)
+
+            if COUPLED_H47:
+                if is_hi:
+                    alpha = tl.minimum(alpha_base, 2.5)
+                    sp = tl.maximum(w_dir_sq * M - 1.5, 0.0)
+                    e = tl.minimum(alpha[:, None] * sp, 10.0)
+                    keep = tl.exp(-e)
+                    rep_s = tl.load(rep_s_ptr + h_loc).to(tl.float32)
+                    rep = tl.sigmoid(rep_s) * (1.0 - keep)
+                    w_out = (beta[:, None] + rep) * w_dir
+                else:
+                    alpha = tl.minimum(alpha_base, 2.0)
+                    e = tl.minimum((alpha * M)[:, None] * w_dir_sq, 10.0)
+                    keep = tl.exp(-e)
+                    w_out = beta[:, None] * w_dir
+            else:
+                alpha = tl.minimum(alpha_base, 2.0)
                 e = tl.minimum((alpha * M)[:, None] * w_dir_sq, 10.0)
                 keep = tl.exp(-e)
                 w_out = beta[:, None] * w_dir
-        else:
-            alpha = tl.minimum(tl.maximum(el, 0.0), 2.0)
-            e = tl.minimum((alpha * M)[:, None] * w_dir_sq, 10.0)
-            keep = tl.exp(-e)
-            w_out = beta[:, None] * w_dir
 
         tl.store(w_out_ptr + out_offs, w_out, mask=mask_rm)
 
@@ -4678,8 +4700,11 @@ if _HAS_TRITON:
         BLOCK_BT: tl.constexpr,
         STEP_ROWS: tl.constexpr,
         BLOCK_M: tl.constexpr,
+        HAS_BE_KEY: tl.constexpr = False,
+        USE_SOFTERASE: tl.constexpr = False,
+        ZERO_ERASE: tl.constexpr = False,
     ):
-        """Zero-transpose native band-split write/decay/erase backward (Plan A, Plan B & v6, 0 spills)."""
+        """Zero-transpose native band-split write/decay/erase backward (Plan A, Plan B, v6 & v7, 0 spills)."""
         h = tl.program_id(0).to(tl.int64)
         ibt = tl.program_id(1).to(tl.int64)
         offs_m = tl.arange(0, BLOCK_M)
@@ -4690,6 +4715,7 @@ if _HAS_TRITON:
         h_loc = tl.where(is_hi, h - HALF_H, h)
         half_gate: tl.constexpr = HALF_H * M
         inv_m: tl.constexpr = 1.0 / M
+        be_stride: tl.constexpr = H if ZERO_ERASE else 2 * H
 
         wp_base = wp_ptr + (g * BT_total) * STRIDE_WP
         dwp_base = dwp_ptr + (g * BT_total) * STRIDE_WP
@@ -4701,11 +4727,11 @@ if _HAS_TRITON:
         if HAS_PRIOR:
             acc_dprior = tl.zeros([BLOCK_M], dtype=tl.float32)
         b_beta_h = tl.load(b_beta_ptr + h).to(tl.float32) if HAS_B_BETA else 0.0
-        b_erase_h = tl.load(b_erase_ptr + h).to(tl.float32) if HAS_B_ERASE else 0.0
+        b_erase_h = tl.load(b_erase_ptr + h).to(tl.float32) if (HAS_B_ERASE and (not ZERO_ERASE)) else 0.0
         acc_db_beta = 0.0
         acc_db_erase = 0.0
 
-        if COUPLED_H47:
+        if COUPLED_H47 and (not ZERO_ERASE):
             rep_s = tl.load(rep_s_ptr + h_loc, mask=is_hi, other=0.0).to(tl.float32)
             rep_sig = tl.sigmoid(rep_s)
             acc_drep_m = tl.zeros([BLOCK_M], dtype=tl.float32)
@@ -4729,34 +4755,44 @@ if _HAS_TRITON:
             w_dir = w_c * w_inv[:, None]
             w_dir_sq = w_dir * w_dir
 
+            be_bl_offs = offs_bt * be_stride + h
+            wp_bl_offs = offs_bt * STRIDE_WP + OFF_BETA + h_loc
             if HAS_BE_U:
-                be_bl_offs = offs_bt * (2 * H) + h
-                be_el_offs = offs_bt * (2 * H) + H + h
                 bl = tl.load(be_u_ptr + be_bl_offs, mask=mask_bt, other=0.0).to(tl.float32) + b_beta_h
-                el = tl.load(be_u_ptr + be_el_offs, mask=mask_bt, other=0.0).to(tl.float32) + b_erase_h
+                if HAS_BE_KEY:
+                    bl = bl + tl.load(wp_base + wp_bl_offs, mask=mask_bt, other=0.0).to(tl.float32)
             else:
-                wp_bl_offs = offs_bt * STRIDE_WP + OFF_BETA + h_loc
-                wp_el_offs = offs_bt * STRIDE_WP + OFF_ERASE + h_loc
-                bl = (
-                    tl.load(wp_base + wp_bl_offs, mask=mask_bt, other=0.0).to(tl.float32) + b_beta_h
-                )
-                el = (
-                    tl.load(wp_base + wp_el_offs, mask=mask_bt, other=0.0).to(tl.float32) + b_erase_h
-                )
+                bl = tl.load(wp_base + wp_bl_offs, mask=mask_bt, other=0.0).to(tl.float32) + b_beta_h
             beta = tl.sigmoid(bl)
 
-            if COUPLED_H47:
-                if is_hi:
-                    alpha = tl.minimum(tl.maximum(el, 0.0), 2.5)
-                    e_raw = alpha[:, None] * tl.maximum(w_dir_sq * M - 1.5, 0.0)
+            if not ZERO_ERASE:
+                be_el_offs = offs_bt * be_stride + H + h
+                wp_el_offs = offs_bt * STRIDE_WP + OFF_ERASE + h_loc
+                if HAS_BE_U:
+                    el = tl.load(be_u_ptr + be_el_offs, mask=mask_bt, other=0.0).to(tl.float32) + b_erase_h
+                    if HAS_BE_KEY:
+                        el = el + tl.load(wp_base + wp_el_offs, mask=mask_bt, other=0.0).to(tl.float32)
                 else:
-                    alpha = tl.minimum(tl.maximum(el, 0.0), 2.0)
+                    el = tl.load(wp_base + wp_el_offs, mask=mask_bt, other=0.0).to(tl.float32) + b_erase_h
+
+                if USE_SOFTERASE:
+                    z4 = 4.0 * el
+                    alpha_base = 0.25 * (tl.maximum(z4, 0.0) + tl.log(1.0 + tl.exp(-tl.abs(z4))))
+                else:
+                    alpha_base = tl.maximum(el, 0.0)
+
+                if COUPLED_H47:
+                    if is_hi:
+                        alpha = tl.minimum(alpha_base, 2.5)
+                        e_raw = alpha[:, None] * tl.maximum(w_dir_sq * M - 1.5, 0.0)
+                    else:
+                        alpha = tl.minimum(alpha_base, 2.0)
+                        e_raw = (alpha * M)[:, None] * w_dir_sq
+                else:
+                    alpha = tl.minimum(alpha_base, 2.0)
                     e_raw = (alpha * M)[:, None] * w_dir_sq
-            else:
-                alpha = tl.minimum(tl.maximum(el, 0.0), 2.0)
-                e_raw = (alpha * M)[:, None] * w_dir_sq
-            e = tl.minimum(e_raw, 10.0)
-            keep = tl.exp(-e)
+                e = tl.minimum(e_raw, 10.0)
+                keep = tl.exp(-e)
 
             if HAS_DA or (HAS_DA_DC and (not is_hi)):
                 a = tl.load(a_ptr + out_offs, mask=mask_rm, other=0.0).to(tl.float32)
@@ -4773,26 +4809,31 @@ if _HAS_TRITON:
                             * inv_m
                         )[:, None]
                 d_td_raw = tl.where((a > 1e-5) & mask_rm, da, 0.0)
-                td_base = tl.minimum(a * tl.exp(e), 1.0)
+                if ZERO_ERASE:
+                    td_base = tl.minimum(a, 1.0)
+                else:
+                    td_base = tl.minimum(a * tl.exp(e), 1.0)
                 d_td = d_td_raw * a * (1.0 - td_base)
                 tl.store(dtd_base + td_offs, d_td, mask=mask_rm)
                 if HAS_PRIOR:
                     acc_dprior += tl.sum(tl.where(mask_rm, d_td, 0.0), axis=0)
-                d_e_slot = -d_td_raw * a
+                if not ZERO_ERASE:
+                    d_e_slot = -d_td_raw * a
             else:
                 tl.store(
                     dtd_base + td_offs,
                     tl.zeros([STEP_ROWS, BLOCK_M], dtype=tl.float32),
                     mask=mask_rm,
                 )
-                d_e_slot = tl.zeros([STEP_ROWS, BLOCK_M], dtype=tl.float32)
+                if not ZERO_ERASE:
+                    d_e_slot = tl.zeros([STEP_ROWS, BLOCK_M], dtype=tl.float32)
 
             if HAS_DW or (HAS_DB_DC and (not is_hi)):
                 if HAS_DW:
                     dw = tl.load(dw_ptr + out_offs, mask=mask_rm, other=0.0).to(tl.float32)
                     dw_dot_wdir = dw * w_dir
                     d_beta = tl.sum(tl.where(mask_rm, dw_dot_wdir, 0.0), axis=1)
-                    if COUPLED_H47:
+                    if COUPLED_H47 and (not ZERO_ERASE):
                         if is_hi:
                             omk = 1.0 - keep
                             d_w_dir = dw * (beta[:, None] + rep_sig * omk)
@@ -4815,45 +4856,52 @@ if _HAS_TRITON:
                 d_bl = d_beta * beta * (1.0 - beta)
                 if HAS_BE_U:
                     tl.store(dbe_u_ptr + be_bl_offs, d_bl, mask=mask_bt)
-                else:
+                if HAS_BE_KEY or (not HAS_BE_U):
                     tl.store(dwp_base + wp_bl_offs, d_bl, mask=mask_bt)
                 if HAS_B_BETA:
                     acc_db_beta += tl.sum(tl.where(mask_bt, d_bl, 0.0), axis=0)
             else:
+                z_bl = tl.zeros([STEP_ROWS], dtype=tl.float32)
                 if HAS_BE_U:
-                    tl.store(
-                        dbe_u_ptr + be_bl_offs, tl.zeros([STEP_ROWS], dtype=tl.float32), mask=mask_bt
-                    )
-                else:
-                    tl.store(
-                        dwp_base + wp_bl_offs, tl.zeros([STEP_ROWS], dtype=tl.float32), mask=mask_bt
-                    )
+                    tl.store(dbe_u_ptr + be_bl_offs, z_bl, mask=mask_bt)
+                if HAS_BE_KEY or (not HAS_BE_U):
+                    tl.store(dwp_base + wp_bl_offs, z_bl, mask=mask_bt)
                 d_w_dir = tl.zeros([STEP_ROWS, BLOCK_M], dtype=tl.float32)
 
-            d_e_raw = tl.where((e_raw < 10.0) & mask_rm, d_e_slot, 0.0)
-            if COUPLED_H47:
-                if is_hi:
-                    sp_active = (w_dir_sq * M > 1.5) & mask_rm
-                    d_alpha = tl.sum(d_e_raw * tl.maximum(w_dir_sq * M - 1.5, 0.0), axis=1)
-                    d_el = tl.where((el > 0.0) & (el < 2.5), d_alpha, 0.0)
-                    d_w_dir = d_w_dir + tl.where(
-                        sp_active, d_e_raw * (2.0 * alpha * M)[:, None] * w_dir, 0.0
-                    )
+            if not ZERO_ERASE:
+                d_e_raw = tl.where((e_raw < 10.0) & mask_rm, d_e_slot, 0.0)
+                if COUPLED_H47:
+                    if is_hi:
+                        sp_active = (w_dir_sq * M > 1.5) & mask_rm
+                        d_alpha = tl.sum(d_e_raw * tl.maximum(w_dir_sq * M - 1.5, 0.0), axis=1)
+                        if USE_SOFTERASE:
+                            d_el = tl.where(alpha_base < 2.5, d_alpha * tl.sigmoid(z4), 0.0)
+                        else:
+                            d_el = tl.where((el > 0.0) & (el < 2.5), d_alpha, 0.0)
+                        d_w_dir = d_w_dir + tl.where(
+                            sp_active, d_e_raw * (2.0 * alpha * M)[:, None] * w_dir, 0.0
+                        )
+                    else:
+                        d_alpha = tl.sum(d_e_raw * w_dir_sq, axis=1) * M
+                        if USE_SOFTERASE:
+                            d_el = tl.where(alpha_base < 2.0, d_alpha * tl.sigmoid(z4), 0.0)
+                        else:
+                            d_el = tl.where((el > 0.0) & (el < 2.0), d_alpha, 0.0)
+                        d_w_dir = d_w_dir + d_e_raw * (2.0 * alpha * M)[:, None] * w_dir
                 else:
                     d_alpha = tl.sum(d_e_raw * w_dir_sq, axis=1) * M
-                    d_el = tl.where((el > 0.0) & (el < 2.0), d_alpha, 0.0)
+                    if USE_SOFTERASE:
+                        d_el = tl.where(alpha_base < 2.0, d_alpha * tl.sigmoid(z4), 0.0)
+                    else:
+                        d_el = tl.where((el > 0.0) & (el < 2.0), d_alpha, 0.0)
                     d_w_dir = d_w_dir + d_e_raw * (2.0 * alpha * M)[:, None] * w_dir
-            else:
-                d_alpha = tl.sum(d_e_raw * w_dir_sq, axis=1) * M
-                d_el = tl.where((el > 0.0) & (el < 2.0), d_alpha, 0.0)
-                d_w_dir = d_w_dir + d_e_raw * (2.0 * alpha * M)[:, None] * w_dir
 
-            if HAS_BE_U:
-                tl.store(dbe_u_ptr + be_el_offs, d_el, mask=mask_bt)
-            else:
-                tl.store(dwp_base + wp_el_offs, d_el, mask=mask_bt)
-            if HAS_B_ERASE:
-                acc_db_erase += tl.sum(tl.where(mask_bt, d_el, 0.0), axis=0)
+                if HAS_BE_U:
+                    tl.store(dbe_u_ptr + be_el_offs, d_el, mask=mask_bt)
+                if HAS_BE_KEY or (not HAS_BE_U):
+                    tl.store(dwp_base + wp_el_offs, d_el, mask=mask_bt)
+                if HAS_B_ERASE:
+                    acc_db_erase += tl.sum(tl.where(mask_bt, d_el, 0.0), axis=0)
 
             dot_dw_wc = tl.sum(d_w_dir * w_c, axis=1)
             w_proj = tl.where(w_norm > EPS, dot_dw_wc * (w_inv * w_inv), 0.0)
@@ -4871,9 +4919,9 @@ if _HAS_TRITON:
             tl.store(part_dwbias_ptr + (ibt * H + h) * M + offs_m, acc_dwbias, mask=mask_m)
         if HAS_B_BETA:
             tl.store(part_db_beta_ptr + ibt * H + h, acc_db_beta)
-        if HAS_B_ERASE:
+        if HAS_B_ERASE and (not ZERO_ERASE):
             tl.store(part_db_erase_ptr + ibt * H + h, acc_db_erase)
-        if COUPLED_H47:
+        if COUPLED_H47 and (not ZERO_ERASE):
             if is_hi:
                 d_rep_val = (
                     tl.sum(tl.where(mask_m, acc_drep_m, 0.0), axis=0)
@@ -5378,6 +5426,141 @@ if _HAS_TRITON:
         if COMPUTE_DS:
             ds_part = tl.sum(tl.where(mask, dy_raw * y, 0.0), axis=0)
             tl.store(part_ds_ptr + pid, ds_part)
+
+    @triton.jit
+    def _coord_content_norm_gate_fwd_kernel(
+        x_ptr,
+        cg_ptr,
+        w_ptr,
+        scale_ptr,
+        out_ptr,
+        rstd_ptr,
+        n_rows,
+        D: tl.constexpr,
+        eps,
+        IS_HEAD_GATE: tl.constexpr,
+        HAS_SCALE: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        """Fused Iris-1C-v7 forward: y = s * sigmoid(cg) * SoftRMSNorm(SiLU(x), w, eps) (0 spills)."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_r = offs_r < n_rows
+        mask_d = offs_d < D
+        mask_rd = mask_r[:, None] & mask_d[None, :]
+        offs_rd = offs_r[:, None] * D + offs_d[None, :]
+        inv_d: tl.constexpr = 1.0 / D
+
+        x = tl.load(x_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+        u = x * tl.sigmoid(x)
+        mean_sq = tl.sum(tl.where(mask_rd, u * u, 0.0), axis=1) * inv_d
+        rstd = tl.rsqrt(mean_sq + eps)
+        tl.store(rstd_ptr + offs_r, rstd, mask=mask_r)
+
+        w = tl.load(w_ptr + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+        if IS_HEAD_GATE:
+            cg = tl.load(cg_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+            g = tl.sigmoid(cg)[:, None]
+        else:
+            cg = tl.load(cg_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+            g = tl.sigmoid(cg)
+
+        y = g * u * rstd[:, None] * w[None, :]
+        if HAS_SCALE:
+            s = tl.load(scale_ptr).to(tl.float32)
+            y = y * s
+        tl.store(out_ptr + offs_rd, y, mask=mask_rd)
+
+    @triton.jit
+    def _coord_content_norm_gate_bwd_recomp_kernel(
+        x_ptr,
+        cg_ptr,
+        w_ptr,
+        rstd_ptr,
+        dout_ptr,
+        scale_ptr,
+        dx_ptr,
+        dcg_ptr,
+        y_recomp_ptr,
+        part_dw_ptr,
+        part_ds_ptr,
+        n_rows,
+        D: tl.constexpr,
+        IS_HEAD_GATE: tl.constexpr,
+        HAS_SCALE: tl.constexpr,
+        COMPUTE_DS: tl.constexpr,
+        ROWS_PER_BLOCK: tl.constexpr,
+        STEP_ROWS: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        """Fused Iris-1C-v7 backward + recompute y + zero-atomic partial (dw, ds) (0 spills)."""
+        bid = tl.program_id(0).to(tl.int64)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_d = offs_d < D
+        inv_d: tl.constexpr = 1.0 / D
+
+        w = tl.load(w_ptr + offs_d, mask=mask_d, other=0.0).to(tl.float32)
+        s = tl.load(scale_ptr).to(tl.float32) if HAS_SCALE else 1.0
+        acc_dw = tl.zeros([BLOCK_D], dtype=tl.float32)
+        acc_ds = 0.0
+
+        row_base = bid * ROWS_PER_BLOCK
+        for k in range(0, ROWS_PER_BLOCK, STEP_ROWS):
+            offs_r = row_base + k + tl.arange(0, STEP_ROWS)
+            mask_r = offs_r < n_rows
+            mask_rd = mask_r[:, None] & mask_d[None, :]
+            offs_rd = offs_r[:, None] * D + offs_d[None, :]
+
+            x = tl.load(x_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+            r = tl.load(rstd_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+            dy_raw = tl.load(dout_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+
+            sig_x = tl.sigmoid(x)
+            u = x * sig_x
+            n = u * r[:, None]
+            nw = n * w[None, :]
+
+            if IS_HEAD_GATE:
+                cg = tl.load(cg_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+                g_1d = tl.sigmoid(cg)
+                g = g_1d[:, None]
+            else:
+                cg = tl.load(cg_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+                g = tl.sigmoid(cg)
+
+            y_unscaled = g * nw
+            if HAS_SCALE:
+                y_out = y_unscaled * s
+                dy_u = dy_raw * s
+            else:
+                y_out = y_unscaled
+                dy_u = dy_raw
+
+            tl.store(y_recomp_ptr + offs_rd, y_out, mask=mask_rd)
+            if COMPUTE_DS:
+                acc_ds = acc_ds + tl.sum(
+                    tl.sum(tl.where(mask_rd, dy_raw * y_unscaled, 0.0), axis=1), axis=0
+                )
+
+            if IS_HEAD_GATE:
+                d_g = tl.sum(tl.where(mask_rd, dy_u * nw, 0.0), axis=1)
+                tl.store(dcg_ptr + offs_r, d_g * g_1d * (1.0 - g_1d), mask=mask_r)
+            else:
+                tl.store(dcg_ptr + offs_rd, dy_u * nw * g * (1.0 - g), mask=mask_rd)
+
+            acc_dw = acc_dw + tl.sum(tl.where(mask_rd, dy_u * g * n, 0.0), axis=0)
+
+            d_n = dy_u * g * w[None, :]
+            dot = tl.sum(tl.where(mask_rd, d_n * u, 0.0), axis=1)
+            d_u = r[:, None] * d_n - (r * r * r * inv_d * dot)[:, None] * u
+            d_x = d_u * sig_x * (1.0 + x * (1.0 - sig_x))
+            tl.store(dx_ptr + offs_rd, d_x, mask=mask_rd)
+
+        tl.store(part_dw_ptr + bid * D + offs_d, acc_dw, mask=mask_d)
+        if COMPUTE_DS:
+            tl.store(part_ds_ptr + bid, acc_ds)
 
 
 class _TritonLinearScan(torch.autograd.Function):
@@ -7001,19 +7184,25 @@ def _fused_read_write_decay_h47_coupled_prep(
     decay_logits: torch.Tensor,
     retention_prior: torch.Tensor | None,
     beta_logits: torch.Tensor,
-    erase_logits: torch.Tensor,
-    replenish_scale_h47: torch.Tensor,
+    erase_logits: torch.Tensor | None,
+    replenish_scale_h47: torch.Tensor | None,
     r_bias: torch.Tensor | None = None,
     w_bias: torch.Tensor | None = None,
+    use_softerase: bool = False,
+    zero_erase: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Fused FP32 read/write/decay prep with H0..H/2-1 dense erase and H/2..H-1 sparse coupled erase."""
     if (
-        _HAS_TRITON
+        (not use_softerase)
+        and (not zero_erase)
+        and _HAS_TRITON
         and read_logits.is_cuda
         and write_logits.is_cuda
         and decay_logits.is_cuda
         and beta_logits.is_cuda
+        and erase_logits is not None
         and erase_logits.is_cuda
+        and replenish_scale_h47 is not None
         and replenish_scale_h47.is_cuda
         and read_logits.size(-1) <= 1024
         and read_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
@@ -7057,9 +7246,18 @@ def _fused_read_write_decay_h47_coupled_prep(
     td_base = torch.sigmoid(decay_in)
 
     beta = torch.sigmoid(beta_logits.float()).unsqueeze(-1)
+    if zero_erase:
+        time_decay = td_base.clamp(min=1e-5, max=1.0)
+        write_gate = beta * w_dir
+        return read_weights, write_gate, time_decay
+
     el_f = erase_logits.float().unsqueeze(-1)
-    alpha_lo = F.relu(el_f[:, :, :half_h]).clamp(max=2.0)
-    alpha_hi = F.relu(el_f[:, :, half_h:]).clamp(max=2.5)
+    if use_softerase:
+        alpha_lo = (0.25 * F.softplus(4.0 * el_f[:, :, :half_h])).clamp(max=2.0)
+        alpha_hi = (0.25 * F.softplus(4.0 * el_f[:, :, half_h:])).clamp(max=2.5)
+    else:
+        alpha_lo = F.relu(el_f[:, :, :half_h]).clamp(max=2.0)
+        alpha_hi = F.relu(el_f[:, :, half_h:]).clamp(max=2.5)
     e_lo = (alpha_lo * (M * w_dir[:, :, :half_h].square())).clamp(max=10.0)
     e_hi = (alpha_hi * F.relu(M * w_dir[:, :, half_h:].square() - 1.5)).clamp(max=10.0)
     keep_lo = torch.exp(-e_lo)
@@ -7858,23 +8056,29 @@ class _FusedBandsplitWHProj(torch.autograd.Function):
         _, B, T, C = wh_c.shape
         bt = B * T
         dtype = wh_c.dtype
-        has_be = (w_beta is not None) and (w_erase is not None)
+        has_b = w_beta is not None
+        has_e = w_erase is not None
         half_gate = w_write.size(0) // 2
         R = w_dd.size(0)
-        half_h = (w_beta.size(0) // 2) if has_be else 0
-        P = half_gate + R + 2 * half_h
+        half_hb = (w_beta.size(0) // 2) if has_b else 0
+        half_he = (w_erase.size(0) // 2) if has_e else 0
+        P = half_gate + R + half_hb + half_he
 
         w_w = w_write.to(dtype)
         w_d = w_dd.to(dtype)
         w_u = w_du.to(dtype)
-        if has_be:
+        parts0 = [w_w[:half_gate], w_d]
+        parts1 = [w_w[half_gate:], w_d]
+        if has_b:
             w_b = w_beta.to(dtype)
+            parts0.append(w_b[:half_hb])
+            parts1.append(w_b[half_hb:])
+        if has_e:
             w_e = w_erase.to(dtype)
-            W0 = torch.cat((w_w[:half_gate], w_d, w_b[:half_h], w_e[:half_h]), dim=0).contiguous()
-            W1 = torch.cat((w_w[half_gate:], w_d, w_b[half_h:], w_e[half_h:]), dim=0).contiguous()
-        else:
-            W0 = torch.cat((w_w[:half_gate], w_d), dim=0).contiguous()
-            W1 = torch.cat((w_w[half_gate:], w_d), dim=0).contiguous()
+            parts0.append(w_e[:half_he])
+            parts1.append(w_e[half_he:])
+        W0 = torch.cat(parts0, dim=0).contiguous()
+        W1 = torch.cat(parts1, dim=0).contiguous()
         w_du0 = w_u[:half_gate].contiguous()
         w_du1 = w_u[half_gate:].contiguous()
 
@@ -7904,16 +8108,18 @@ class _FusedBandsplitWHProj(torch.autograd.Function):
             torch.mm(decay_h[0], w_du0.t(), out=td_band[0])
             torch.mm(decay_h[1], w_du1.t(), out=td_band[1])
 
-        ctx.has_be = has_be
+        ctx.has_b = has_b
+        ctx.has_e = has_e
         ctx.half_gate = half_gate
         ctx.R = R
-        ctx.half_h = half_h
+        ctx.half_hb = half_hb
+        ctx.half_he = half_he
         ctx.P = P
         ctx.w_write_dtype = w_write.dtype
         ctx.w_dd_dtype = w_dd.dtype
         ctx.w_du_dtype = w_du.dtype
-        ctx.w_beta_dtype = w_beta.dtype if has_be else torch.float32
-        ctx.w_erase_dtype = w_erase.dtype if has_be else torch.float32
+        ctx.w_beta_dtype = w_beta.dtype if has_b else torch.float32
+        ctx.w_erase_dtype = w_erase.dtype if has_e else torch.float32
         ctx.save_for_backward(wh_c, W0, W1, decay_h, w_du0, w_du1)
         return packed.view(2, B, T, P), td_band.view(2, B, T, half_gate)
 
@@ -7928,7 +8134,8 @@ class _FusedBandsplitWHProj(torch.autograd.Function):
         dtype = wh_c.dtype
         half_gate = ctx.half_gate
         R = ctx.R
-        half_h = ctx.half_h
+        half_hb = ctx.half_hb
+        half_he = ctx.half_he
         P = ctx.P
 
         if bt == 0:
@@ -7938,13 +8145,13 @@ class _FusedBandsplitWHProj(torch.autograd.Function):
                 torch.zeros((R, C), device=wh_c.device, dtype=ctx.w_dd_dtype),
                 torch.zeros((2 * half_gate, R), device=wh_c.device, dtype=ctx.w_du_dtype),
                 (
-                    torch.zeros((2 * half_h, C), device=wh_c.device, dtype=ctx.w_beta_dtype)
-                    if ctx.has_be
+                    torch.zeros((2 * half_hb, C), device=wh_c.device, dtype=ctx.w_beta_dtype)
+                    if ctx.has_b
                     else None
                 ),
                 (
-                    torch.zeros((2 * half_h, C), device=wh_c.device, dtype=ctx.w_erase_dtype)
-                    if ctx.has_be
+                    torch.zeros((2 * half_he, C), device=wh_c.device, dtype=ctx.w_erase_dtype)
+                    if ctx.has_e
                     else None
                 ),
             )
@@ -8008,13 +8215,17 @@ class _FusedBandsplitWHProj(torch.autograd.Function):
         off_b = half_gate + R
         dw_write = torch.cat((dW0[:half_gate], dW1[:half_gate]), dim=0).to(ctx.w_write_dtype)
         dw_dd = (dW0[half_gate:off_b].float() + dW1[half_gate:off_b].float()).to(ctx.w_dd_dtype)
-        if ctx.has_be:
-            off_e = off_b + half_h
-            dw_beta = torch.cat((dW0[off_b:off_e], dW1[off_b:off_e]), dim=0).to(ctx.w_beta_dtype)
-            dw_erase = torch.cat((dW0[off_e:P], dW1[off_e:P]), dim=0).to(ctx.w_erase_dtype)
-        else:
-            dw_beta = None
-            dw_erase = None
+        off_e = off_b + half_hb
+        dw_beta = (
+            torch.cat((dW0[off_b:off_e], dW1[off_b:off_e]), dim=0).to(ctx.w_beta_dtype)
+            if ctx.has_b
+            else None
+        )
+        dw_erase = (
+            torch.cat((dW0[off_e:P], dW1[off_e:P]), dim=0).to(ctx.w_erase_dtype)
+            if ctx.has_e
+            else None
+        )
         return d_wh.view(2, B, T, C), dw_write, dw_dd, dw_du, dw_beta, dw_erase
 
 
@@ -8222,6 +8433,9 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         coupled_h47: bool,
         return_short_dc: bool,
         be_u: torch.Tensor | None = None,
+        has_be_key: bool = False,
+        use_softerase: bool = False,
+        zero_erase: bool = False,
     ):
         rg0_c = rg0.contiguous()
         rg1_c = rg1.contiguous()
@@ -8236,10 +8450,14 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         n_rows = bt_total * H
         stride_wp = wp_c.shape[-1]
 
+        zero_erase_b = bool(zero_erase)
+        coupled_b = bool(coupled_h47) and (not zero_erase_b)
         has_be_u = be_u is not None
+        has_be_key_b = bool(has_be_key)
+        use_softerase_b = bool(use_softerase) and (not zero_erase_b)
         has_prior = retention_prior is not None
         has_b_beta = b_beta is not None
-        has_b_erase = b_erase is not None
+        has_b_erase = (b_erase is not None) and (not zero_erase_b)
         has_r_bias = r_bias is not None
         has_w_bias = w_bias is not None
         dummy = rg0_c.new_empty(1)
@@ -8250,7 +8468,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         be_c = b_erase.contiguous() if has_b_erase else dummy
         rep_c = (
             replenish_scale_h47.contiguous()
-            if (coupled_h47 and replenish_scale_h47 is not None)
+            if (coupled_b and replenish_scale_h47 is not None)
             else dummy
         )
         rb_c = r_bias.contiguous() if has_r_bias else dummy
@@ -8302,7 +8520,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 OFF_BETA=int(off_beta),
                 OFF_ERASE=int(off_erase),
                 HALF_H=half_h,
-                COUPLED_H47=bool(coupled_h47),
+                COUPLED_H47=coupled_b,
                 HAS_BE_U=has_be_u,
                 HAS_PRIOR=has_prior,
                 HAS_B_BETA=has_b_beta,
@@ -8313,6 +8531,9 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 EPS=1e-5,
                 ROWS_PER_CTA=rows_per_cta,
                 BLOCK_M=block_m,
+                HAS_BE_KEY=has_be_key_b,
+                USE_SOFTERASE=use_softerase_b,
+                ZERO_ERASE=zero_erase_b,
                 num_warps=4,
             )
 
@@ -8322,9 +8543,12 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         ctx.stride_wp = stride_wp
         ctx.off_beta = int(off_beta)
         ctx.off_erase = int(off_erase)
-        ctx.coupled_h47 = bool(coupled_h47)
+        ctx.coupled_h47 = coupled_b
         ctx.return_short_dc = bool(return_short_dc)
         ctx.has_be_u = has_be_u
+        ctx.has_be_key = has_be_key_b
+        ctx.use_softerase = use_softerase_b
+        ctx.zero_erase = zero_erase_b
         ctx.has_prior = has_prior
         ctx.has_b_beta = has_b_beta
         ctx.has_b_erase = has_b_erase
@@ -8335,7 +8559,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         ctx.be_dtype = b_erase.dtype if has_b_erase else torch.float32
         ctx.rep_dtype = (
             replenish_scale_h47.dtype
-            if (coupled_h47 and replenish_scale_h47 is not None)
+            if (coupled_b and replenish_scale_h47 is not None)
             else torch.float32
         )
         ctx.rb_dtype = r_bias.dtype if has_r_bias else torch.float32
@@ -8358,7 +8582,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
             and grad_a_dc is None
             and grad_b_dc is None
         ):
-            return (None,) * 17
+            return (None,) * 20
 
         rg0_c, rg1_c, r_mean, r_norm, wp_c, be_u_c, td_out, bb_c, be_c, rep_c, rb_c, wb_c = (
             ctx.saved_tensors
@@ -8509,6 +8733,9 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 BLOCK_BT=block_bt,
                 STEP_ROWS=step_rows,
                 BLOCK_M=block_m,
+                HAS_BE_KEY=ctx.has_be_key,
+                USE_SOFTERASE=ctx.use_softerase,
+                ZERO_ERASE=ctx.zero_erase,
                 num_warps=4,
             )
             d_prior = (
@@ -8573,6 +8800,9 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
             None,
             None,
             dbe_u,
+            None,
+            None,
+            None,
         )
 
 
@@ -9299,7 +9529,9 @@ class _FusedMixerUProj(torch.autograd.Function):
         bt = B * T
         has_og = w_og is not None
         has_vg = w_vg is not None
-        has_be = (w_beta is not None) and (w_erase is not None)
+        has_b = w_beta is not None
+        has_e = w_erase is not None
+        has_be = has_b or has_e
         dummy = u.new_empty(1, dtype=gemm_dtype)
 
         with torch.autocast(device_type="cuda", enabled=False):
@@ -9307,13 +9539,18 @@ class _FusedMixerUProj(torch.autograd.Function):
             w_ctx_g = w_ctx.to(gemm_dtype).contiguous()
             w_og_g = w_og.to(gemm_dtype).contiguous() if has_og else dummy
             w_vg_g = w_vg.to(gemm_dtype).contiguous() if has_vg else dummy
-            if has_be:
-                h_be = w_beta.size(0)
+            h_b = w_beta.size(0) if has_b else 0
+            h_e = w_erase.size(0) if has_e else 0
+            be_cols = h_b + h_e
+            if has_b and has_e:
                 w_be_g = torch.cat(
                     (w_beta.to(gemm_dtype), w_erase.to(gemm_dtype)), dim=0
                 ).contiguous()
+            elif has_b:
+                w_be_g = w_beta.to(gemm_dtype).contiguous()
+            elif has_e:
+                w_be_g = w_erase.to(gemm_dtype).contiguous()
             else:
-                h_be = 0
                 w_be_g = dummy
 
             c_ctx = w_ctx_g.size(0)
@@ -9329,7 +9566,7 @@ class _FusedMixerUProj(torch.autograd.Function):
                 else None
             )
             be_out = (
-                torch.empty((bt, 2 * h_be), device=u.device, dtype=gemm_dtype)
+                torch.empty((bt, be_cols), device=u.device, dtype=gemm_dtype)
                 if has_be
                 else None
             )
@@ -9346,21 +9583,24 @@ class _FusedMixerUProj(torch.autograd.Function):
         ctx.T = T
         ctx.has_og = has_og
         ctx.has_vg = has_vg
+        ctx.has_b = has_b
+        ctx.has_e = has_e
         ctx.has_be = has_be
-        ctx.h_be = h_be
+        ctx.h_b = h_b
+        ctx.h_e = h_e
         ctx.u_dtype = u.dtype
         ctx.gemm_dtype = gemm_dtype
         ctx.w_ctx_dtype = w_ctx.dtype
         ctx.w_og_dtype = w_og.dtype if has_og else torch.float32
         ctx.w_vg_dtype = w_vg.dtype if has_vg else torch.float32
-        ctx.w_beta_dtype = w_beta.dtype if has_be else torch.float32
-        ctx.w_erase_dtype = w_erase.dtype if has_be else torch.float32
+        ctx.w_beta_dtype = w_beta.dtype if has_b else torch.float32
+        ctx.w_erase_dtype = w_erase.dtype if has_e else torch.float32
         ctx.save_for_backward(u_g, w_ctx_g, w_og_g, w_vg_g, w_be_g)
         return (
             ctx_out.view(B, T, c_ctx),
             (og_out.view(B, T, w_og_g.size(0)) if has_og else None),
             (vg_out.view(B, T, w_vg_g.size(0)) if has_vg else None),
-            (be_out.view(B, T, 2 * h_be) if has_be else None),
+            (be_out.view(B, T, be_cols) if has_be else None),
         )
 
     @staticmethod
@@ -9379,8 +9619,8 @@ class _FusedMixerUProj(torch.autograd.Function):
         need_dw_ctx = ctx.needs_input_grad[1]
         need_dw_og = ctx.has_og and ctx.needs_input_grad[2]
         need_dw_vg = ctx.has_vg and ctx.needs_input_grad[3]
-        need_dw_beta = ctx.has_be and ctx.needs_input_grad[4]
-        need_dw_erase = ctx.has_be and ctx.needs_input_grad[5]
+        need_dw_beta = ctx.has_b and ctx.needs_input_grad[4]
+        need_dw_erase = ctx.has_e and ctx.needs_input_grad[5]
 
         if bt == 0:
             return (
@@ -9401,12 +9641,12 @@ class _FusedMixerUProj(torch.autograd.Function):
                     else None
                 ),
                 (
-                    torch.zeros((ctx.h_be, C), device=u_g.device, dtype=ctx.w_beta_dtype)
+                    torch.zeros((ctx.h_b, C), device=u_g.device, dtype=ctx.w_beta_dtype)
                     if need_dw_beta
                     else None
                 ),
                 (
-                    torch.zeros((ctx.h_be, C), device=u_g.device, dtype=ctx.w_erase_dtype)
+                    torch.zeros((ctx.h_e, C), device=u_g.device, dtype=ctx.w_erase_dtype)
                     if need_dw_erase
                     else None
                 ),
@@ -9457,7 +9697,7 @@ class _FusedMixerUProj(torch.autograd.Function):
                 )
 
             if ctx.has_be and grad_be is not None:
-                gb = grad_be.to(gemm_dtype).contiguous().view(bt, 2 * ctx.h_be)
+                gb = grad_be.to(gemm_dtype).contiguous().view(bt, ctx.h_b + ctx.h_e)
                 if need_du:
                     if d_u_g is None:
                         d_u_g = torch.mm(gb, w_be_g)
@@ -9465,19 +9705,19 @@ class _FusedMixerUProj(torch.autograd.Function):
                         d_u_g.addmm_(gb, w_be_g)
                 if need_dw_beta or need_dw_erase:
                     dw_be = torch.mm(gb.t(), u_g)
-                    dw_beta = dw_be[: ctx.h_be].to(ctx.w_beta_dtype) if need_dw_beta else None
-                    dw_erase = dw_be[ctx.h_be :].to(ctx.w_erase_dtype) if need_dw_erase else None
+                    dw_beta = dw_be[: ctx.h_b].to(ctx.w_beta_dtype) if need_dw_beta else None
+                    dw_erase = dw_be[ctx.h_b :].to(ctx.w_erase_dtype) if need_dw_erase else None
                 else:
                     dw_beta = None
                     dw_erase = None
             else:
                 dw_beta = (
-                    torch.zeros((ctx.h_be, C), device=u_g.device, dtype=ctx.w_beta_dtype)
+                    torch.zeros((ctx.h_b, C), device=u_g.device, dtype=ctx.w_beta_dtype)
                     if need_dw_beta
                     else None
                 )
                 dw_erase = (
-                    torch.zeros((ctx.h_be, C), device=u_g.device, dtype=ctx.w_erase_dtype)
+                    torch.zeros((ctx.h_e, C), device=u_g.device, dtype=ctx.w_erase_dtype)
                     if need_dw_erase
                     else None
                 )
@@ -9546,6 +9786,293 @@ def _fused_history_out_proj(
     gated_states = _fused_sigmoid_mul(og_logits, norm_states.flatten(-2))
     hist_out = history_proj(gated_states)
     ctx_out = out_proj(F.silu(ctx_in).flatten(-2))
+    if res_hist_scale is not None:
+        hist_out = res_hist_scale.to(hist_out.dtype) * hist_out
+    if res_out_scale is not None:
+        ctx_out = res_out_scale.to(ctx_out.dtype) * ctx_out
+    return hist_out + ctx_out
+
+
+class _FusedHistoryOutProjCoord(torch.autograd.Function):
+    """Fused Iris-1C-v7 readout:
+    ``s_hist * history_proj(sigmoid(og) * norm_states) + s_out * out_proj(sigmoid(cg) * SoftRMSNorm(SiLU(ctx), w, eps))``.
+
+    Supports both per-head (B, T, H) and per-channel (B, T, H*D) coordinated content gates
+    with zero-spill Triton recomputation in backward and zero atomic adds.
+    """
+
+    @staticmethod
+    def forward(
+        ctx,
+        og_logits: torch.Tensor,
+        norm_states: torch.Tensor,
+        ctx_in: torch.Tensor,
+        cg_logits: torch.Tensor,
+        content_norm_w: torch.Tensor,
+        w_hist: torch.Tensor,
+        w_out: torch.Tensor,
+        s_hist: torch.Tensor | None,
+        s_out: torch.Tensor | None,
+        eps: float,
+        is_head_gate: bool,
+    ) -> torch.Tensor:
+        og_c = og_logits.contiguous()
+        ns_c = norm_states.contiguous()
+        ctx_c = ctx_in.contiguous()
+        cg_c = cg_logits.contiguous()
+        cnw_c = content_norm_w.contiguous()
+        B, T, H, D = ns_c.shape
+        C_in = H * D
+        C_out = w_hist.size(0)
+        bt = B * T
+        n_rows = bt * H
+        dtype = ctx_c.dtype
+        n_elements = bt * C_in
+
+        has_s_hist = s_hist is not None
+        has_s_out = s_out is not None
+        dummy = ctx_c.new_empty(1)
+        sh_c = s_hist.contiguous().reshape(1) if has_s_hist else dummy
+        so_c = s_out.contiguous().reshape(1) if has_s_out else dummy
+
+        wh_t = w_hist.to(dtype)
+        wo_t = w_out.to(dtype)
+        mixed = torch.empty((bt, C_out), device=ctx_c.device, dtype=dtype)
+        rstd = torch.empty((n_rows,), device=ctx_c.device, dtype=torch.float32)
+
+        block_d = max(16, triton.next_power_of_2(D))
+        rows_per_cta = 8 if block_d <= 64 else 4
+
+        if bt > 0:
+            BLOCK = 1024
+            grid_el = (triton.cdiv(n_elements, BLOCK),)
+            gated_h = torch.empty((bt, C_in), device=ctx_c.device, dtype=dtype)
+            _sigmoid_mul_fwd_kernel[grid_el](
+                og_c, ns_c, gated_h, sh_c, n_elements, HAS_SCALE=has_s_hist, BLOCK=BLOCK, num_warps=4
+            )
+            torch.mm(gated_h, wh_t.t(), out=mixed)
+            del gated_h
+
+            gated_c = torch.empty((bt, C_in), device=ctx_c.device, dtype=dtype)
+            _coord_content_norm_gate_fwd_kernel[(triton.cdiv(n_rows, rows_per_cta),)](
+                ctx_c,
+                cg_c,
+                cnw_c,
+                so_c,
+                gated_c,
+                rstd,
+                n_rows,
+                D=D,
+                eps=float(eps),
+                IS_HEAD_GATE=bool(is_head_gate),
+                HAS_SCALE=has_s_out,
+                ROWS_PER_CTA=rows_per_cta,
+                BLOCK_D=block_d,
+                num_warps=4,
+            )
+            mixed.addmm_(gated_c, wo_t.t())
+            del gated_c
+
+        ctx.block_d = block_d
+        ctx.is_head_gate = bool(is_head_gate)
+        ctx.w_hist_dtype = w_hist.dtype
+        ctx.w_out_dtype = w_out.dtype
+        ctx.cnw_dtype = content_norm_w.dtype
+        ctx.has_s_hist = has_s_hist
+        ctx.has_s_out = has_s_out
+        ctx.s_hist_dtype = s_hist.dtype if has_s_hist else torch.float32
+        ctx.s_out_dtype = s_out.dtype if has_s_out else torch.float32
+        ctx.s_hist_shape = s_hist.shape if has_s_hist else ()
+        ctx.s_out_shape = s_out.shape if has_s_out else ()
+        ctx.save_for_backward(og_c, ns_c, ctx_c, cg_c, cnw_c, rstd, wh_t, wo_t, sh_c, so_c)
+        return mixed.view(B, T, C_out)
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor | None):
+        if grad_out is None:
+            return (None,) * 11
+
+        og_c, ns_c, ctx_c, cg_c, cnw_c, rstd, wh_t, wo_t, sh_c, so_c = ctx.saved_tensors
+        B, T, H, D = ns_c.shape
+        C_in = H * D
+        C_out = wh_t.size(0)
+        bt = B * T
+        n_rows = bt * H
+        dtype = ctx_c.dtype
+        n_elements = bt * C_in
+
+        compute_dsh = ctx.has_s_hist and ctx.needs_input_grad[7]
+        compute_dso = ctx.has_s_out and ctx.needs_input_grad[8]
+
+        if bt == 0:
+            return (
+                torch.empty_like(og_c),
+                torch.empty_like(ns_c),
+                torch.empty_like(ctx_c),
+                torch.empty_like(cg_c),
+                torch.zeros_like(cnw_c),
+                torch.zeros((C_out, C_in), device=ctx_c.device, dtype=ctx.w_hist_dtype),
+                torch.zeros((C_out, C_in), device=ctx_c.device, dtype=ctx.w_out_dtype),
+                (
+                    torch.zeros(ctx.s_hist_shape, device=ctx_c.device, dtype=ctx.s_hist_dtype)
+                    if compute_dsh
+                    else None
+                ),
+                (
+                    torch.zeros(ctx.s_out_shape, device=ctx_c.device, dtype=ctx.s_out_dtype)
+                    if compute_dso
+                    else None
+                ),
+                None,
+                None,
+            )
+
+        g_out = grad_out.to(dtype).contiguous().view(bt, C_out)
+        BLOCK = 1024
+        num_el_blocks = triton.cdiv(n_elements, BLOCK)
+        dummy = ctx_c.new_empty(1)
+
+        d_gated_h = torch.mm(g_out, wh_t)
+        d_og = torch.empty_like(og_c)
+        d_ns = torch.empty_like(ns_c)
+        gated_h_recomp = torch.empty((bt, C_in), device=ctx_c.device, dtype=dtype)
+        part_dsh = (
+            torch.empty((num_el_blocks,), device=ctx_c.device, dtype=torch.float32)
+            if compute_dsh
+            else dummy
+        )
+        _sigmoid_mul_bwd_recomp_kernel[(num_el_blocks,)](
+            og_c,
+            ns_c,
+            d_gated_h,
+            sh_c,
+            d_og,
+            d_ns,
+            gated_h_recomp,
+            part_dsh,
+            n_elements,
+            HAS_SCALE=ctx.has_s_hist,
+            COMPUTE_DS=compute_dsh,
+            BLOCK=BLOCK,
+            num_warps=4,
+        )
+        del d_gated_h
+        dw_hist = torch.mm(g_out.t(), gated_h_recomp).to(ctx.w_hist_dtype)
+        del gated_h_recomp
+        d_s_hist = (
+            part_dsh.sum(dtype=torch.float32).reshape(ctx.s_hist_shape).to(ctx.s_hist_dtype)
+            if compute_dsh
+            else None
+        )
+
+        d_gated_c = torch.mm(g_out, wo_t)
+        d_ctx = torch.empty_like(ctx_c)
+        d_cg = torch.empty_like(cg_c)
+        gated_c_recomp = torch.empty((bt, C_in), device=ctx_c.device, dtype=dtype)
+        block_d = ctx.block_d
+        step_rows = 8 if block_d <= 64 else 4
+        rows_per_block = (
+            256 if n_rows >= 256 else max(step_rows, triton.next_power_of_2(max(n_rows, 1)))
+        )
+        num_row_blocks = triton.cdiv(n_rows, rows_per_block)
+        part_dw = torch.empty((num_row_blocks, D), device=ctx_c.device, dtype=torch.float32)
+        part_dso = (
+            torch.empty((num_row_blocks,), device=ctx_c.device, dtype=torch.float32)
+            if compute_dso
+            else dummy
+        )
+        _coord_content_norm_gate_bwd_recomp_kernel[(num_row_blocks,)](
+            ctx_c,
+            cg_c,
+            cnw_c,
+            rstd,
+            d_gated_c,
+            so_c,
+            d_ctx,
+            d_cg,
+            gated_c_recomp,
+            part_dw,
+            part_dso,
+            n_rows,
+            D=D,
+            IS_HEAD_GATE=ctx.is_head_gate,
+            HAS_SCALE=ctx.has_s_out,
+            COMPUTE_DS=compute_dso,
+            ROWS_PER_BLOCK=rows_per_block,
+            STEP_ROWS=step_rows,
+            BLOCK_D=block_d,
+            num_warps=4,
+        )
+        del d_gated_c
+        dw_out = torch.mm(g_out.t(), gated_c_recomp).to(ctx.w_out_dtype)
+        del gated_c_recomp
+        d_cnw = part_dw.sum(dim=0).to(ctx.cnw_dtype)
+        d_s_out = (
+            part_dso.sum(dtype=torch.float32).reshape(ctx.s_out_shape).to(ctx.s_out_dtype)
+            if compute_dso
+            else None
+        )
+        return d_og, d_ns, d_ctx, d_cg, d_cnw, dw_hist, dw_out, d_s_hist, d_s_out, None, None
+
+
+def _fused_history_out_proj_coord(
+    og_logits: torch.Tensor,
+    norm_states: torch.Tensor,
+    ctx_in: torch.Tensor,
+    cg_logits: torch.Tensor,
+    content_norm_weight: torch.Tensor,
+    eps: float,
+    history_proj: nn.Linear,
+    out_proj: nn.Linear,
+    res_hist_scale: torch.Tensor | None = None,
+    res_out_scale: torch.Tensor | None = None,
+    is_head_gate: bool = True,
+) -> torch.Tensor:
+    """Fused Iris-1C-v7 history + state-coordinated SoftRMSNorm content readout with CPU fallback."""
+    if (
+        _HAS_TRITON
+        and og_logits.is_cuda
+        and norm_states.is_cuda
+        and ctx_in.is_cuda
+        and cg_logits.is_cuda
+        and content_norm_weight.is_cuda
+        and _linear_is_plain_no_bias(history_proj)
+        and _linear_is_plain_no_bias(out_proj)
+        and history_proj.weight.is_cuda
+        and out_proj.weight.is_cuda
+        and (res_hist_scale is None or (res_hist_scale.is_cuda and res_hist_scale.numel() == 1))
+        and (res_out_scale is None or (res_out_scale.is_cuda and res_out_scale.numel() == 1))
+        and norm_states.size(-1) <= 1024
+        and og_logits.numel() == norm_states.numel() == ctx_in.numel()
+        and ctx_in.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and norm_states.dtype == ctx_in.dtype
+        and og_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and cg_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    ):
+        return _FusedHistoryOutProjCoord.apply(
+            og_logits,
+            norm_states,
+            ctx_in,
+            cg_logits,
+            content_norm_weight,
+            history_proj.weight,
+            out_proj.weight,
+            res_hist_scale,
+            res_out_scale,
+            float(eps),
+            bool(is_head_gate),
+        )
+    gated_states = _fused_sigmoid_mul(og_logits, norm_states.flatten(-2))
+    hist_out = history_proj(gated_states)
+    u_ctx = F.silu(ctx_in.float())
+    rstd = torch.rsqrt(u_ctx.square().mean(dim=-1, keepdim=True) + float(eps))
+    norm_ctx = u_ctx * rstd * content_norm_weight.float()
+    g_ctx = torch.sigmoid(cg_logits.float())
+    if is_head_gate:
+        gated_ctx = (g_ctx.unsqueeze(-1) * norm_ctx).flatten(-2).to(ctx_in.dtype)
+    else:
+        gated_ctx = (g_ctx * norm_ctx.flatten(-2)).to(ctx_in.dtype)
+    ctx_out = out_proj(gated_ctx)
     if res_hist_scale is not None:
         hist_out = res_hist_scale.to(hist_out.dtype) * hist_out
     if res_out_scale is not None:
@@ -9808,8 +10335,9 @@ def parallel_associative_scan(
 class CausalSplitProjection(nn.Module):
     """Strictly causal depthwise Conv1d followed by projection to (read_gate, write_gate, time_decay)."""
 
-    def __init__(self, config):
+    def __init__(self, config, layer_id: int = 0):
         super().__init__()
+        self.layer_id = int(layer_id)
         self.hidden_size = getattr(config, "hidden_size", None) or getattr(config, "n_embd")
         self.expansion = getattr(config, "expansion", 1)
         self.mixer_dim = getattr(config, "mixer_dim", None) or self.hidden_size * self.expansion
@@ -9904,6 +10432,25 @@ class CausalSplitProjection(nn.Module):
             )
         self.use_content_aware_write_erase = raw_use_ca_we
 
+        raw_use_dk_se = getattr(config, "use_dual_key_softerase", False)
+        if not isinstance(raw_use_dk_se, bool):
+            raise ValueError(
+                f"use_dual_key_softerase must be a bool, got {raw_use_dk_se!r}"
+            )
+        if raw_use_dk_se and (
+            not self.use_content_aware_write_erase
+            or not self.use_slot_erase
+            or not self.use_write_strength
+            or not self.use_bandsplit_conv
+            or self.num_slots == 1
+        ):
+            raise ValueError(
+                "use_dual_key_softerase=True requires use_content_aware_write_erase=True, "
+                "use_slot_erase=True, use_write_strength=True, use_bandsplit_conv=True, and num_slots > 1"
+            )
+        self.use_dual_key_softerase = raw_use_dk_se
+        self.zero_erase_layer = self.use_dual_key_softerase and (self.layer_id == 0)
+
         # Depthwise causal Conv1d (no symmetric padding; we left-pad explicitly).
         self.causalconv = nn.Conv1d(
             in_channels=self.hidden_size,
@@ -9992,7 +10539,7 @@ class CausalSplitProjection(nn.Module):
         else:
             self.write_strength_proj = None
 
-        if self.use_slot_erase:
+        if self.use_slot_erase and (not self.zero_erase_layer):
             self.erase_proj = nn.Linear(
                 self.hidden_size, self.num_attention_heads, bias=True
             )
@@ -10005,6 +10552,24 @@ class CausalSplitProjection(nn.Module):
                 nn.init.constant_(self.erase_proj.bias, -0.1)
         else:
             self.erase_proj = None
+
+        if self.use_dual_key_softerase:
+            self.write_strength_key_proj = nn.Linear(
+                self.hidden_size, self.num_attention_heads, bias=False
+            )
+            with torch.no_grad():
+                nn.init.zeros_(self.write_strength_key_proj.weight)
+            if self.zero_erase_layer:
+                self.erase_key_proj = None
+            else:
+                self.erase_key_proj = nn.Linear(
+                    self.hidden_size, self.num_attention_heads, bias=False
+                )
+                with torch.no_grad():
+                    nn.init.zeros_(self.erase_key_proj.weight)
+        else:
+            self.write_strength_key_proj = None
+            self.erase_key_proj = None
 
     def _prepare_conv_input(
         self,
@@ -10199,7 +10764,23 @@ class CausalSplitProjection(nn.Module):
 
         beta_logits = None
         if self.use_write_strength:
-            if self.use_content_aware_write_erase:
+            if self.use_dual_key_softerase:
+                half_heads = self.num_attention_heads // 2
+                w_bk = (
+                    self.write_strength_key_proj.weight.to(wh_proj.dtype).view(
+                        2, half_heads, self.hidden_size
+                    )
+                )
+                beta_key = (
+                    torch.bmm(
+                        wh_proj.view(2, batch_size * seq_len, self.hidden_size),
+                        w_bk.transpose(1, 2),
+                    )
+                    .transpose(0, 1)
+                    .reshape(batch_size, seq_len, self.num_attention_heads)
+                )
+                beta_logits = self.write_strength_proj(hidden_states) + beta_key
+            elif self.use_content_aware_write_erase:
                 beta_logits = self.write_strength_proj(hidden_states)
             elif self.use_bandsplit_conv:
                 half_heads = self.num_attention_heads // 2
@@ -10230,7 +10811,23 @@ class CausalSplitProjection(nn.Module):
 
         if return_aux:
             if self.erase_proj is not None:
-                if self.use_content_aware_write_erase:
+                if self.use_dual_key_softerase:
+                    half_heads = self.num_attention_heads // 2
+                    w_ek = (
+                        self.erase_key_proj.weight.to(wh_proj.dtype).view(
+                            2, half_heads, self.hidden_size
+                        )
+                    )
+                    erase_key = (
+                        torch.bmm(
+                            wh_proj.view(2, batch_size * seq_len, self.hidden_size),
+                            w_ek.transpose(1, 2),
+                        )
+                        .transpose(0, 1)
+                        .reshape(batch_size, seq_len, self.num_attention_heads)
+                    )
+                    erase_logits = self.erase_proj(hidden_states) + erase_key
+                elif self.use_content_aware_write_erase:
                     erase_logits = self.erase_proj(hidden_states)
                 elif self.use_bandsplit_conv:
                     half_heads = self.num_attention_heads // 2
@@ -10295,8 +10892,12 @@ class CausalSplitProjection(nn.Module):
         w_dc = dc_proj_short.weight if dc_proj_short is not None else None
         b_dc = dc_proj_short.bias if dc_proj_short is not None else None
 
-        w_beta = None if self.use_content_aware_write_erase else self.write_strength_proj.weight
-        w_erase = None if self.use_content_aware_write_erase else self.erase_proj.weight
+        if self.use_dual_key_softerase:
+            w_beta = self.write_strength_key_proj.weight
+            w_erase = None if self.zero_erase_layer else self.erase_key_proj.weight
+        else:
+            w_beta = None if self.use_content_aware_write_erase else self.write_strength_proj.weight
+            w_erase = None if self.use_content_aware_write_erase else self.erase_proj.weight
         rg0, rg1, gamma_logits = _FusedBandsplitRHProj.apply(rh_pair, w_read, w_dc, b_dc)
         wh_packed, td_band = _FusedBandsplitWHProj.apply(
             wh_pair,
@@ -10359,7 +10960,7 @@ class Mixer(nn.Module):
         if self.retention_prior_mode not in ("uniform", "head_stratified"):
             raise ValueError("retention_prior_mode must be 'uniform' or 'head_stratified'")
 
-        self.causal_split_projection = CausalSplitProjection(config)
+        self.causal_split_projection = CausalSplitProjection(config, layer_id=layer_id)
         self.ctx_proj = nn.Linear(self.hidden_size, self.mixer_dim, bias=False)
 
         # Multi-scale retention prior:
@@ -10522,7 +11123,7 @@ class Mixer(nn.Module):
                 "use_write_strength=True, and an even num_attention_heads >= 2"
             )
         self.use_h47_sparse_coupled_erase = raw_use_h47_coupled
-        if self.use_h47_sparse_coupled_erase:
+        if self.use_h47_sparse_coupled_erase and (not self.causal_split_projection.zero_erase_layer):
             self.replenish_scale_h47 = nn.Parameter(
                 torch.full((1, 1, self.num_attention_heads // 2, 1), -1.0)
             )
@@ -10586,6 +11187,41 @@ class Mixer(nn.Module):
         else:
             self.state_energy_proj = None
             self.register_parameter("state_gate_w", None)
+
+        # Iris-1C-v7 opt-in state-coordinated content norm & gate (default False for v3..v6 compatibility).
+        raw_use_coord_cg = getattr(config, "use_coord_content_gate", False)
+        if not isinstance(raw_use_coord_cg, bool):
+            raise ValueError(
+                f"use_coord_content_gate must be a bool, got {raw_use_coord_cg!r}"
+            )
+        raw_cg_mode = getattr(config, "coord_content_gate_mode", "head")
+        if raw_cg_mode not in ("head", "channel"):
+            raise ValueError(
+                f"coord_content_gate_mode must be 'head' or 'channel', got {raw_cg_mode!r}"
+            )
+        if raw_use_coord_cg and (
+            not self.use_state_aware_out_gate
+            or self.num_slots == 1
+            or self.out_gate_rank == 0
+        ):
+            raise ValueError(
+                "use_coord_content_gate=True requires use_state_aware_out_gate=True, "
+                "num_slots > 1, and out_gate_rank > 0"
+            )
+        self.use_coord_content_gate = raw_use_coord_cg
+        self.coord_content_gate_mode = raw_cg_mode
+        if self.use_coord_content_gate:
+            self.content_norm_weight = nn.Parameter(torch.ones(self.head_dim))
+            cg_out_dim = (
+                self.num_attention_heads if self.coord_content_gate_mode == "head" else self.mixer_dim
+            )
+            self.content_gate_up = nn.Linear(self.out_gate_rank, cg_out_dim, bias=True)
+            with torch.no_grad():
+                nn.init.orthogonal_(self.content_gate_up.weight, gain=0.1)
+                nn.init.constant_(self.content_gate_up.bias, 0.5)
+        else:
+            self.register_parameter("content_norm_weight", None)
+            self.content_gate_up = None
 
     def _combine_history_out(
         self, hist_out: torch.Tensor, ctx_out: torch.Tensor
@@ -10674,7 +11310,14 @@ class Mixer(nn.Module):
             and csp.use_write_strength
             and csp.use_slot_erase
             and _linear_has_no_hooks(csp.write_strength_proj)
-            and _linear_has_no_hooks(csp.erase_proj)
+            and (csp.zero_erase_layer or _linear_has_no_hooks(csp.erase_proj))
+            and (
+                not csp.use_dual_key_softerase
+                or (
+                    _linear_is_plain_no_bias(csp.write_strength_key_proj)
+                    and (csp.zero_erase_layer or _linear_is_plain_no_bias(csp.erase_key_proj))
+                )
+            )
             and u.dtype in (torch.float32, torch.bfloat16, torch.float16)
             and (conv_past is None or not conv_past.requires_grad)
             and 1 <= csp.local_kernel_size <= 8
@@ -10698,7 +11341,8 @@ class Mixer(nn.Module):
                 and value_first is not None
             )
             need_og_down = self.out_gate_down is not None
-            need_ca_be = csp.use_content_aware_write_erase
+            need_ca_beta = csp.use_content_aware_write_erase
+            need_ca_erase = csp.use_content_aware_write_erase and (not csp.zero_erase_layer)
             can_fuse_uproj = (
                 _USE_FUSED_MIXER_UPROJ
                 and _linear_is_plain_no_bias(self.ctx_proj)
@@ -10711,8 +11355,8 @@ class Mixer(nn.Module):
                     self.ctx_proj.weight,
                     self.out_gate_down.weight if need_og_down else None,
                     self.value_gate_down.weight if need_vg else None,
-                    csp.write_strength_proj.weight if need_ca_be else None,
-                    csp.erase_proj.weight if need_ca_be else None,
+                    csp.write_strength_proj.weight if need_ca_beta else None,
+                    csp.erase_proj.weight if need_ca_erase else None,
                 )
                 ctx = ctx_flat.reshape(
                     batch_size, seq_len, self.num_attention_heads, self.head_dim
@@ -10723,7 +11367,7 @@ class Mixer(nn.Module):
                 )
                 og_down_out = None
                 vg_down_out = None
-                if need_ca_be:
+                if need_ca_beta and need_ca_erase:
                     be_u = torch.cat(
                         (
                             F.linear(u, csp.write_strength_proj.weight),
@@ -10731,6 +11375,8 @@ class Mixer(nn.Module):
                         ),
                         dim=-1,
                     )
+                elif need_ca_beta:
+                    be_u = F.linear(u, csp.write_strength_proj.weight)
                 else:
                     be_u = None
 
@@ -10751,13 +11397,15 @@ class Mixer(nn.Module):
                 next_value_first = value_first
                 write_val = ctx.float()
 
-            if need_ca_be:
-                off_beta = 0
-                off_erase = 0
-            else:
+            has_wh_be = (not csp.use_content_aware_write_erase) or csp.use_dual_key_softerase
+            if has_wh_be:
                 half_gate = csp.gate_dim // 2
                 off_beta = half_gate + csp.decay_lora_rank
-                off_erase = off_beta + self.num_attention_heads // 2
+                off_erase = 0 if csp.zero_erase_layer else (off_beta + self.num_attention_heads // 2)
+            else:
+                off_beta = 0
+                off_erase = 0
+            coupled_h47_eff = self.use_h47_sparse_coupled_erase and (not csp.zero_erase_layer)
             read_weights, write_gate, time_decay, a_dc, b_dc = (
                 _FusedReadWriteDecayPrepBand.apply(
                     rg0,
@@ -10766,17 +11414,20 @@ class Mixer(nn.Module):
                     td_band,
                     self.retention_prior,
                     csp.write_strength_proj.bias,
-                    csp.erase_proj.bias,
-                    self.replenish_scale_h47 if self.use_h47_sparse_coupled_erase else None,
+                    None if csp.zero_erase_layer else csp.erase_proj.bias,
+                    self.replenish_scale_h47 if coupled_h47_eff else None,
                     csp.r_bias,
                     csp.w_bias,
                     self.num_attention_heads,
                     self.num_slots,
                     off_beta,
                     off_erase,
-                    self.use_h47_sparse_coupled_erase,
+                    coupled_h47_eff,
                     self.use_short_dc_scan,
                     be_u,
+                    csp.use_dual_key_softerase,
+                    csp.use_dual_key_softerase and (not csp.zero_erase_layer),
+                    csp.zero_erase_layer,
                 )
             )
 
@@ -10807,15 +11458,31 @@ class Mixer(nn.Module):
                 og_u = og_down_out if og_down_out is not None else self.out_gate_down(u)
                 og_mid = _fused_add3_silu(og_u, self.state_energy_proj(e_hit), st_feat)
                 og_logits = self.out_gate_up(og_mid)
-                mixed = _fused_history_out_proj(
-                    og_logits,
-                    norm_states,
-                    ctx,
-                    self.history_proj,
-                    self.out_proj,
-                    self.res_hist_scale,
-                    self.res_out_scale,
-                )
+                if self.use_coord_content_gate:
+                    cg_logits = self.content_gate_up(og_mid)
+                    mixed = _fused_history_out_proj_coord(
+                        og_logits,
+                        norm_states,
+                        ctx,
+                        cg_logits,
+                        self.content_norm_weight,
+                        self.group_norm.eps,
+                        self.history_proj,
+                        self.out_proj,
+                        self.res_hist_scale,
+                        self.res_out_scale,
+                        is_head_gate=(self.coord_content_gate_mode == "head"),
+                    )
+                else:
+                    mixed = _fused_history_out_proj(
+                        og_logits,
+                        norm_states,
+                        ctx,
+                        self.history_proj,
+                        self.out_proj,
+                        self.res_hist_scale,
+                        self.res_out_scale,
+                    )
             else:
                 states, final_state = multi_slot_scan(
                     time_decay,
@@ -10838,15 +11505,31 @@ class Mixer(nn.Module):
                     og_u = og_down_out if og_down_out is not None else self.out_gate_down(u)
                     og_mid = _fused_add3_silu(og_u, self.state_energy_proj(e_hit), st_feat)
                     og_logits = self.out_gate_up(og_mid)
-                    mixed = _fused_history_out_proj(
-                        og_logits,
-                        norm_states,
-                        ctx,
-                        self.history_proj,
-                        self.out_proj,
-                        self.res_hist_scale,
-                        self.res_out_scale,
-                    )
+                    if self.use_coord_content_gate:
+                        cg_logits = self.content_gate_up(og_mid)
+                        mixed = _fused_history_out_proj_coord(
+                            og_logits,
+                            norm_states,
+                            ctx,
+                            cg_logits,
+                            self.content_norm_weight,
+                            self.group_norm.eps,
+                            self.history_proj,
+                            self.out_proj,
+                            self.res_hist_scale,
+                            self.res_out_scale,
+                            is_head_gate=(self.coord_content_gate_mode == "head"),
+                        )
+                    else:
+                        mixed = _fused_history_out_proj(
+                            og_logits,
+                            norm_states,
+                            ctx,
+                            self.history_proj,
+                            self.out_proj,
+                            self.res_hist_scale,
+                            self.res_out_scale,
+                        )
                 elif self.out_gate_down is not None:
                     og_u = og_down_out if og_down_out is not None else self.out_gate_down(u)
                     og_logits = self.out_gate_up(F.silu(og_u))
@@ -10991,6 +11674,11 @@ class Mixer(nn.Module):
                 self.replenish_scale_h47,
                 r_bias=self.causal_split_projection.r_bias,
                 w_bias=self.causal_split_projection.w_bias,
+                use_softerase=(
+                    self.causal_split_projection.use_dual_key_softerase
+                    and (not self.causal_split_projection.zero_erase_layer)
+                ),
+                zero_erase=self.causal_split_projection.zero_erase_layer,
             )
         elif self.causal_split_projection.use_write_strength:
             # write_gate from CausalSplitProjection is already FP32 zero-mean beta * w_dir.
@@ -11057,11 +11745,27 @@ class Mixer(nn.Module):
             st_feat = _fused_grouped_head_proj(norm_states, self.state_gate_w)
             og_mid = F.silu(self.out_gate_down(u) + self.state_energy_proj(e_hit) + st_feat)
             og_logits = self.out_gate_up(og_mid)
-            gated_states = _fused_sigmoid_mul(og_logits, norm_states.flatten(-2))
-            mixed = self._combine_history_out(
-                self.history_proj(gated_states),
-                self.out_proj(F.silu(ctx).flatten(-2)),
-            )
+            if self.use_coord_content_gate:
+                cg_logits = self.content_gate_up(og_mid)
+                mixed = _fused_history_out_proj_coord(
+                    og_logits,
+                    norm_states,
+                    ctx,
+                    cg_logits,
+                    self.content_norm_weight,
+                    self.group_norm.eps,
+                    self.history_proj,
+                    self.out_proj,
+                    self.res_hist_scale,
+                    self.res_out_scale,
+                    is_head_gate=(self.coord_content_gate_mode == "head"),
+                )
+            else:
+                gated_states = _fused_sigmoid_mul(og_logits, norm_states.flatten(-2))
+                mixed = self._combine_history_out(
+                    self.history_proj(gated_states),
+                    self.out_proj(F.silu(ctx).flatten(-2)),
+                )
         elif self.out_gate_down is not None:
             og_logits = self.out_gate_up(F.silu(self.out_gate_down(u)))
             if (

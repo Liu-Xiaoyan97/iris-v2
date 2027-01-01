@@ -1277,6 +1277,10 @@ class IrisConfig(PretrainedConfig):
         use_decoupled_residual_stream: bool = False,
         residual_x_init: float = 1.0,
         use_content_aware_write_erase: bool = False,
+        # Iris-1C-v7 opt-in pure-Iris enhancements (all default False / "head" for v3..v6 compatibility)
+        use_coord_content_gate: bool = False,
+        coord_content_gate_mode: str = "head",
+        use_dual_key_softerase: bool = False,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -1386,9 +1390,35 @@ class IrisConfig(PretrainedConfig):
             ("use_state_aware_out_gate", use_state_aware_out_gate),
             ("use_decoupled_residual_stream", use_decoupled_residual_stream),
             ("use_content_aware_write_erase", use_content_aware_write_erase),
+            ("use_coord_content_gate", use_coord_content_gate),
+            ("use_dual_key_softerase", use_dual_key_softerase),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}")
+        if coord_content_gate_mode not in ("head", "channel"):
+            raise ValueError(
+                f"coord_content_gate_mode must be 'head' or 'channel', got {coord_content_gate_mode!r}"
+            )
+        if use_coord_content_gate and (
+            not use_state_aware_out_gate or num_slots == 1 or out_gate_rank == 0
+        ):
+            raise ValueError(
+                "use_coord_content_gate=True requires use_state_aware_out_gate=True, "
+                "num_slots > 1, and out_gate_rank > 0"
+            )
+        if use_dual_key_softerase and (
+            not use_content_aware_write_erase
+            or not use_h47_sparse_coupled_erase
+            or not use_slot_erase
+            or not use_write_strength
+            or not use_bandsplit_conv
+            or num_slots == 1
+        ):
+            raise ValueError(
+                "use_dual_key_softerase=True requires use_content_aware_write_erase=True, "
+                "use_h47_sparse_coupled_erase=True, use_slot_erase=True, use_write_strength=True, "
+                "use_bandsplit_conv=True, and num_slots > 1"
+            )
         if (
             isinstance(residual_x_init, bool)
             or not isinstance(residual_x_init, (int, float))
@@ -1491,6 +1521,9 @@ class IrisConfig(PretrainedConfig):
         self.use_decoupled_residual_stream = use_decoupled_residual_stream
         self.residual_x_init = float(residual_x_init)
         self.use_content_aware_write_erase = use_content_aware_write_erase
+        self.use_coord_content_gate = use_coord_content_gate
+        self.coord_content_gate_mode = coord_content_gate_mode
+        self.use_dual_key_softerase = use_dual_key_softerase
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -1743,6 +1776,18 @@ class IrisForCausalLM(nn.Module):
                     std=0.05 / math.sqrt(self.config.hidden_size),
                 )
                 nn.init.constant_(erase_proj.bias, -0.1)
+
+            # Initialize Iris-1C-v7 opt-in modules AFTER zero-bias loop so content_gate bias=0.5 is preserved.
+            csp = block.mixer.causal_split_projection
+            if csp.write_strength_key_proj is not None:
+                nn.init.zeros_(csp.write_strength_key_proj.weight)
+            if csp.erase_key_proj is not None:
+                nn.init.zeros_(csp.erase_key_proj.weight)
+            if block.mixer.content_norm_weight is not None:
+                nn.init.ones_(block.mixer.content_norm_weight)
+            if block.mixer.content_gate_up is not None:
+                nn.init.orthogonal_(block.mixer.content_gate_up.weight, gain=0.1)
+                nn.init.constant_(block.mixer.content_gate_up.bias, 0.5)
 
     def tie_weights(self):
         self.lm_head.weight = self.we.weight
