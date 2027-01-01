@@ -330,6 +330,189 @@ if _HAS_TRITON:
         if COMPUTE_DSD:
             tl.store(part_dsd_ptr + pid, acc_dsd)
 
+    @triton.jit
+    def _rownorm_unit_fwd_kernel(
+        w_ptr,
+        scale_ptr,
+        out_ptr,
+        rms_out_ptr,
+        V,
+        C: tl.constexpr,
+        EPS: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill 1-pass tied lm_head row-RMS normalization for unit_inv_sqrt_c mode."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < V
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+        inv_c: tl.constexpr = 1.0 / C
+
+        scale = tl.load(scale_ptr).to(tl.float32)
+        w = tl.load(w_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        rms = tl.sqrt(tl.sum(w * w, axis=1) * inv_c + EPS)
+        out = w * (scale / rms)[:, None]
+        tl.store(rms_out_ptr + offs_r, rms, mask=mask_r)
+        tl.store(out_ptr + offs_rc, out, mask=mask_rc)
+
+    @triton.jit
+    def _rownorm_unit_bwd_kernel(
+        w_ptr,
+        dy_ptr,
+        rms_ptr,
+        scale_ptr,
+        dw_ptr,
+        part_dot_ptr,
+        V,
+        C: tl.constexpr,
+        WRITE_DW: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill 1-pass backward for unit_inv_sqrt_c tied lm_head row-RMS norm (0 atomics)."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < V
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+        inv_c: tl.constexpr = 1.0 / C
+
+        scale = tl.load(scale_ptr).to(tl.float32)
+        w = tl.load(w_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        dy = tl.load(dy_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        rms = tl.load(rms_ptr + offs_r, mask=mask_r, other=1.0).to(tl.float32)
+
+        inv_r = 1.0 / rms
+        dot = tl.sum(dy * w, axis=1)
+        dot_over_r = tl.where(mask_r, dot * inv_r, 0.0)
+        tl.store(part_dot_ptr + pid, tl.sum(dot_over_r, axis=0))
+
+        if WRITE_DW:
+            coeff = (dot * inv_r * inv_r * inv_c)[:, None]
+            dw = (scale * inv_r)[:, None] * (dy - coeff * w)
+            tl.store(dw_ptr + offs_rc, dw, mask=mask_rc)
+
+    @triton.jit
+    def _rownorm_rms_fwd_kernel(
+        w_ptr,
+        rms_out_ptr,
+        V,
+        C: tl.constexpr,
+        EPS: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill Pass-1 per-row RMS computation for mean_rms tied lm_head norm."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < V
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+        inv_c: tl.constexpr = 1.0 / C
+
+        w = tl.load(w_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        rms = tl.sqrt(tl.sum(w * w, axis=1) * inv_c + EPS)
+        tl.store(rms_out_ptr + offs_r, rms, mask=mask_r)
+
+    @triton.jit
+    def _rownorm_apply_scale_fwd_kernel(
+        w_ptr,
+        rms_ptr,
+        scale_ptr,
+        out_ptr,
+        V,
+        C: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill Pass-2 row scaling for mean_rms tied lm_head norm (zero CPU sync)."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < V
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+
+        scale = tl.load(scale_ptr).to(tl.float32)
+        w = tl.load(w_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        rms = tl.load(rms_ptr + offs_r, mask=mask_r, other=1.0).to(tl.float32)
+        out = w * (scale / rms)[:, None]
+        tl.store(out_ptr + offs_rc, out, mask=mask_rc)
+
+    @triton.jit
+    def _rownorm_mean_bwd_dot_kernel(
+        w_ptr,
+        dy_ptr,
+        rms_ptr,
+        dot_over_r_ptr,
+        V,
+        C: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill Pass-1 backward for mean_rms: compute d_v = <dy_v, w_v> / rms_v."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < V
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+
+        w = tl.load(w_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        dy = tl.load(dy_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        rms = tl.load(rms_ptr + offs_r, mask=mask_r, other=1.0).to(tl.float32)
+        d_v = tl.sum(dy * w, axis=1) / rms
+        tl.store(dot_over_r_ptr + offs_r, d_v, mask=mask_r)
+
+    @triton.jit
+    def _rownorm_mean_bwd_dw_kernel(
+        w_ptr,
+        dy_ptr,
+        rms_ptr,
+        dot_over_r_ptr,
+        exp_s_ptr,
+        mean_rms_ptr,
+        sum_d_ptr,
+        dw_ptr,
+        V,
+        C: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill Pass-2 backward for mean_rms: exact tangent + mean_rms radial coupling."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < V
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+        inv_c: tl.constexpr = 1.0 / C
+
+        exp_s = tl.load(exp_s_ptr).to(tl.float32)
+        mean_rms = tl.load(mean_rms_ptr).to(tl.float32)
+        mean_d = tl.load(sum_d_ptr).to(tl.float32) / V
+
+        w = tl.load(w_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        dy = tl.load(dy_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        rms = tl.load(rms_ptr + offs_r, mask=mask_r, other=1.0).to(tl.float32)
+        d_v = tl.load(dot_over_r_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+
+        inv_r = 1.0 / rms
+        w_coeff = (mean_d - mean_rms * d_v * inv_r) * inv_c
+        dw = (exp_s * inv_r)[:, None] * (mean_rms * dy + w_coeff[:, None] * w)
+        tl.store(dw_ptr + offs_rc, dw, mask=mask_rc)
+
 
 def _ln_fwd_block_cfg(block_c: int) -> tuple[int, int]:
     if block_c <= 1024:
@@ -1231,6 +1414,216 @@ def _fused_chunked_linear_ce_no_grad(
 
         return ce_sum / n_valid.clamp_min(1).to(torch.float32)
 
+
+def _rownorm_block_cfg(block_c: int) -> tuple[int, int]:
+    if block_c <= 128:
+        return 8, 4
+    if block_c <= 512:
+        return 4, 4
+    return 2, 4
+
+
+class _FusedRowNormTiedWeight(torch.autograd.Function):
+    """Zero-spill, zero-CPU-sync Triton row-RMS normalization for tied lm_head weights."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        weight: torch.Tensor,
+        log_scale: torch.Tensor,
+        mode: str,
+    ) -> torch.Tensor:
+        w_c = weight.contiguous()
+        V, C = w_c.shape
+        out = torch.empty_like(w_c)
+        if V == 0:
+            ctx.empty = True
+            ctx.w_shape = w_c.shape
+            ctx.w_dtype = w_c.dtype
+            ctx.s_shape = log_scale.shape
+            ctx.s_dtype = log_scale.dtype
+            return out
+
+        block_c = max(16, triton.next_power_of_2(C))
+        rows_per_cta, num_warps = _rownorm_block_cfg(block_c)
+        grid = (triton.cdiv(V, rows_per_cta),)
+
+        with torch.autocast(device_type="cuda", enabled=False):
+            s_f = log_scale.float().reshape(1).contiguous()
+            exp_s_1d = torch.exp(s_f.clamp(-4.0, 4.0))
+            rms = torch.empty((V,), device=w_c.device, dtype=torch.float32)
+            if mode == "unit_inv_sqrt_c":
+                scale_1d = exp_s_1d * (0.5 / math.sqrt(float(C)))
+                mean_rms_1d = scale_1d  # unused in unit mode
+                _rownorm_unit_fwd_kernel[grid](
+                    w_c,
+                    scale_1d,
+                    out,
+                    rms,
+                    V,
+                    C=C,
+                    EPS=1e-12,
+                    ROWS_PER_CTA=rows_per_cta,
+                    BLOCK_C=block_c,
+                    num_warps=num_warps,
+                )
+            elif mode == "mean_rms":
+                _rownorm_rms_fwd_kernel[grid](
+                    w_c,
+                    rms,
+                    V,
+                    C=C,
+                    EPS=1e-8,
+                    ROWS_PER_CTA=rows_per_cta,
+                    BLOCK_C=block_c,
+                    num_warps=num_warps,
+                )
+                mean_rms_1d = rms.mean().reshape(1)
+                scale_1d = mean_rms_1d * exp_s_1d
+                _rownorm_apply_scale_fwd_kernel[grid](
+                    w_c,
+                    rms,
+                    scale_1d,
+                    out,
+                    V,
+                    C=C,
+                    ROWS_PER_CTA=rows_per_cta,
+                    BLOCK_C=block_c,
+                    num_warps=num_warps,
+                )
+            else:
+                raise ValueError(f"Unsupported tied_lm_head_norm_mode: {mode!r}")
+
+        ctx.empty = False
+        ctx.mode = mode
+        ctx.C = C
+        ctx.block_c = block_c
+        ctx.rows_per_cta = rows_per_cta
+        ctx.num_warps = num_warps
+        ctx.s_shape = log_scale.shape
+        ctx.s_dtype = log_scale.dtype
+        ctx.save_for_backward(w_c, rms, s_f, exp_s_1d, mean_rms_1d, scale_1d)
+        return out
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor):
+        need_dw = ctx.needs_input_grad[0]
+        need_ds = ctx.needs_input_grad[1]
+        if not need_dw and not need_ds:
+            return None, None, None
+        if ctx.empty:
+            dw = (
+                torch.zeros(ctx.w_shape, device=grad_out.device, dtype=ctx.w_dtype)
+                if need_dw
+                else None
+            )
+            ds = (
+                torch.zeros(ctx.s_shape, device=grad_out.device, dtype=ctx.s_dtype)
+                if need_ds
+                else None
+            )
+            return dw, ds, None
+
+        w_c, rms, s_f, exp_s_1d, mean_rms_1d, scale_1d = ctx.saved_tensors
+        dy_c = grad_out.contiguous()
+        V, C = w_c.shape
+        num_blocks = triton.cdiv(V, ctx.rows_per_cta)
+        grid = (num_blocks,)
+
+        with torch.autocast(device_type="cuda", enabled=False):
+            clamp_mask = ((s_f >= -4.0) & (s_f <= 4.0)).to(torch.float32)
+            if ctx.mode == "unit_inv_sqrt_c":
+                dw = torch.empty_like(w_c) if need_dw else w_c.new_empty(1)
+                part_dot = torch.empty((num_blocks,), device=w_c.device, dtype=torch.float32)
+                _rownorm_unit_bwd_kernel[grid](
+                    w_c,
+                    dy_c,
+                    rms,
+                    scale_1d,
+                    dw,
+                    part_dot,
+                    V,
+                    C=C,
+                    WRITE_DW=need_dw,
+                    ROWS_PER_CTA=ctx.rows_per_cta,
+                    BLOCK_C=ctx.block_c,
+                    num_warps=ctx.num_warps,
+                )
+                d_w_out = dw if need_dw else None
+                if need_ds:
+                    sum_d = part_dot.sum().reshape(1)
+                    d_s_out = (sum_d * scale_1d * clamp_mask).to(ctx.s_dtype).reshape(ctx.s_shape)
+                else:
+                    d_s_out = None
+                return d_w_out, d_s_out, None
+
+            # mode == "mean_rms"
+            dot_over_r = torch.empty((V,), device=w_c.device, dtype=torch.float32)
+            _rownorm_mean_bwd_dot_kernel[grid](
+                w_c,
+                dy_c,
+                rms,
+                dot_over_r,
+                V,
+                C=C,
+                ROWS_PER_CTA=ctx.rows_per_cta,
+                BLOCK_C=ctx.block_c,
+                num_warps=ctx.num_warps,
+            )
+            sum_d_1d = dot_over_r.sum().reshape(1)
+            if need_ds:
+                d_s_out = (sum_d_1d * scale_1d * clamp_mask).to(ctx.s_dtype).reshape(ctx.s_shape)
+            else:
+                d_s_out = None
+            if need_dw:
+                d_w_out = torch.empty_like(w_c)
+                _rownorm_mean_bwd_dw_kernel[grid](
+                    w_c,
+                    dy_c,
+                    rms,
+                    dot_over_r,
+                    exp_s_1d,
+                    mean_rms_1d,
+                    sum_d_1d,
+                    d_w_out,
+                    V,
+                    C=C,
+                    ROWS_PER_CTA=ctx.rows_per_cta,
+                    BLOCK_C=ctx.block_c,
+                    num_warps=ctx.num_warps,
+                )
+            else:
+                d_w_out = None
+            return d_w_out, d_s_out, None
+
+
+def _fused_rownorm_tied_weight(
+    weight: torch.Tensor,
+    log_scale: torch.Tensor,
+    mode: str,
+) -> torch.Tensor:
+    if (
+        _HAS_TRITON
+        and weight.is_cuda
+        and log_scale.is_cuda
+        and weight.ndim == 2
+        and weight.size(1) <= 1024
+        and weight.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    ):
+        return _FusedRowNormTiedWeight.apply(weight, log_scale, mode)
+    wf = weight.float()
+    if mode == "unit_inv_sqrt_c":
+        row_rms = wf.square().mean(dim=-1, keepdim=True).add(1e-12).sqrt()
+        scale = (0.5 / math.sqrt(float(weight.size(-1)))) * torch.exp(
+            log_scale.float().clamp(-4.0, 4.0)
+        )
+        return (wf * (scale / row_rms)).to(weight.dtype)
+    if mode == "mean_rms":
+        row_rms = wf.square().mean(dim=-1, keepdim=True).add(1e-8).sqrt()
+        scale = row_rms.mean() * torch.exp(log_scale.float().clamp(-4.0, 4.0))
+        return (wf * (scale / row_rms)).to(weight.dtype)
+    raise ValueError(f"Unsupported tied_lm_head_norm_mode: {mode!r}")
+
 try:
     from transformers import PretrainedConfig
 except ImportError:
@@ -1358,6 +1751,12 @@ class IrisConfig(PretrainedConfig):
         use_cross_layer_control_bus: bool = False,
         use_ec_cumulative_bus: bool = False,
         use_leaky_silu_slot: bool = False,
+        # Iris-1C-v9 opt-in pure-Iris enhancements (all default off/legacy for v3..v8 compatibility)
+        tied_lm_head_norm_mode: str = "none",
+        we_init_mode: str = "rwkv7_1e4",
+        use_pre_head_adapter: bool = False,
+        use_prev_og_to_decay_vg: bool = False,
+        use_h47_leaky_silu_slot: bool = False,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -1475,9 +1874,34 @@ class IrisConfig(PretrainedConfig):
             ("use_cross_layer_control_bus", use_cross_layer_control_bus),
             ("use_ec_cumulative_bus", use_ec_cumulative_bus),
             ("use_leaky_silu_slot", use_leaky_silu_slot),
+            ("use_pre_head_adapter", use_pre_head_adapter),
+            ("use_prev_og_to_decay_vg", use_prev_og_to_decay_vg),
+            ("use_h47_leaky_silu_slot", use_h47_leaky_silu_slot),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}")
+        if tied_lm_head_norm_mode not in ("none", "unit_inv_sqrt_c", "mean_rms"):
+            raise ValueError(
+                "tied_lm_head_norm_mode must be 'none', 'unit_inv_sqrt_c', or 'mean_rms', "
+                f"got {tied_lm_head_norm_mode!r}"
+            )
+        if tied_lm_head_norm_mode != "none" and not tie_word_embeddings:
+            raise ValueError("tied_lm_head_norm_mode != 'none' requires tie_word_embeddings=True")
+        if we_init_mode not in ("rwkv7_1e4", "std_inv_sqrt_c"):
+            raise ValueError(
+                f"we_init_mode must be 'rwkv7_1e4' or 'std_inv_sqrt_c', got {we_init_mode!r}"
+            )
+        if use_prev_og_to_decay_vg and not use_cross_layer_control_bus:
+            raise ValueError(
+                "use_prev_og_to_decay_vg=True requires use_cross_layer_control_bus=True"
+            )
+        if use_h47_leaky_silu_slot and (
+            not use_h47_sparse_coupled_erase or num_slots == 1 or use_leaky_silu_slot
+        ):
+            raise ValueError(
+                "use_h47_leaky_silu_slot=True requires use_h47_sparse_coupled_erase=True, "
+                "num_slots > 1, and use_leaky_silu_slot=False"
+            )
         if use_h47_steep_shifted_erase and (
             not use_dual_key_softerase or not use_h47_sparse_coupled_erase
         ):
@@ -1650,6 +2074,11 @@ class IrisConfig(PretrainedConfig):
         self.use_cross_layer_control_bus = use_cross_layer_control_bus
         self.use_ec_cumulative_bus = use_ec_cumulative_bus
         self.use_leaky_silu_slot = use_leaky_silu_slot
+        self.tied_lm_head_norm_mode = tied_lm_head_norm_mode
+        self.we_init_mode = we_init_mode
+        self.use_pre_head_adapter = use_pre_head_adapter
+        self.use_prev_og_to_decay_vg = use_prev_og_to_decay_vg
+        self.use_h47_leaky_silu_slot = use_h47_leaky_silu_slot
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -1849,6 +2278,15 @@ class IrisForCausalLM(nn.Module):
             config.vocab_size,
             bias=bool(getattr(config, "use_lm_head_bias", False)),
         )
+        self.tied_lm_head_norm_mode = getattr(config, "tied_lm_head_norm_mode", "none")
+        if self.tied_lm_head_norm_mode != "none":
+            self.lm_head_log_scale = nn.Parameter(torch.zeros(1))
+        else:
+            self.register_parameter("lm_head_log_scale", None)
+        if bool(getattr(config, "use_pre_head_adapter", False)):
+            self.head_adapt = nn.Linear(config.hidden_size, config.hidden_size, bias=False)
+        else:
+            self.head_adapt = None
 
         self._init_rwkv7_weights()
         if config.tie_word_embeddings:
@@ -1856,9 +2294,16 @@ class IrisForCausalLM(nn.Module):
 
     @torch.no_grad()
     def _init_rwkv7_weights(self):
-        """RWKV-7 style initialization."""
-        # Embedding: small uniform range (paired with ln0 / norm_after_embedding).
-        nn.init.uniform_(self.we.weight, a=-1e-4, b=1e-4)
+        """RWKV-7 style initialization (with optional v9 std_inv_sqrt_c embedding init)."""
+        if getattr(self.config, "we_init_mode", "rwkv7_1e4") == "std_inv_sqrt_c":
+            nn.init.normal_(
+                self.we.weight,
+                mean=0.0,
+                std=0.5 / math.sqrt(self.config.hidden_size),
+            )
+        else:
+            # Embedding: small uniform range (paired with ln0 / norm_after_embedding).
+            nn.init.uniform_(self.we.weight, a=-1e-4, b=1e-4)
 
         # Output head: scaled orthogonal init when untied (do not overwrite tied we.weight).
         if not self.config.tie_word_embeddings:
@@ -1867,6 +2312,10 @@ class IrisForCausalLM(nn.Module):
             nn.init.orthogonal_(self.lm_head.weight, gain=scale)
         if self.lm_head.bias is not None:
             nn.init.zeros_(self.lm_head.bias)
+        if self.lm_head_log_scale is not None:
+            nn.init.zeros_(self.lm_head_log_scale)
+        if self.head_adapt is not None:
+            nn.init.zeros_(self.head_adapt.weight)
 
         for block in self.block:
             # FFN (analogous to RWKV-7 CMix: input projs orthogonal, output proj zero).
@@ -1981,6 +2430,8 @@ class IrisForCausalLM(nn.Module):
                 "prev_og_highway_proj",
                 "prev_og_beta_proj",
                 "prev_og_erase_proj",
+                "prev_og_decay_proj",
+                "prev_og_vg_proj",
             ):
                 mod = getattr(mx, attr, None)
                 if mod is not None:
@@ -1990,6 +2441,15 @@ class IrisForCausalLM(nn.Module):
 
     def tie_weights(self):
         self.lm_head.weight = self.we.weight
+
+    def _effective_lm_head_weight(self) -> torch.Tensor:
+        if self.tied_lm_head_norm_mode == "none":
+            return self.lm_head.weight
+        return _fused_rownorm_tied_weight(
+            self.lm_head.weight,
+            self.lm_head_log_scale,
+            self.tied_lm_head_norm_mode,
+        )
 
     def _chunked_cross_entropy(
         self,
@@ -2003,11 +2463,12 @@ class IrisForCausalLM(nn.Module):
         if end <= 0:
             raise ValueError("Sequence length must be >= 2 when labels_shifted=False")
 
+        eff_weight = self._effective_lm_head_weight()
         if (
             _USE_FUSED_CHUNKED_CE
             and _HAS_TRITON
             and hidden_states.is_cuda
-            and self.lm_head.weight.is_cuda
+            and eff_weight.is_cuda
             and labels.is_cuda
             and (
                 self.lm_head.bias is None
@@ -2022,17 +2483,17 @@ class IrisForCausalLM(nn.Module):
             and not self.lm_head._backward_pre_hooks
             and hidden_states.ndim == 3
             and hidden_states.dtype in (torch.float32, torch.bfloat16, torch.float16)
-            and self.lm_head.weight.dtype in (torch.float32, torch.bfloat16, torch.float16)
+            and eff_weight.dtype in (torch.float32, torch.bfloat16, torch.float16)
         ):
             need_grad = torch.is_grad_enabled() and (
                 hidden_states.requires_grad
-                or self.lm_head.weight.requires_grad
+                or eff_weight.requires_grad
                 or (self.lm_head.bias is not None and self.lm_head.bias.requires_grad)
             )
             if need_grad:
                 return _FusedChunkedLinearCE.apply(
                     hidden_states,
-                    self.lm_head.weight,
+                    eff_weight,
                     self.lm_head.bias,
                     labels,
                     self.config.ce_chunk_size,
@@ -2040,7 +2501,7 @@ class IrisForCausalLM(nn.Module):
                 )
             return _fused_chunked_linear_ce_no_grad(
                 hidden_states,
-                self.lm_head.weight,
+                eff_weight,
                 self.lm_head.bias,
                 labels,
                 self.config.ce_chunk_size,
@@ -2050,9 +2511,15 @@ class IrisForCausalLM(nn.Module):
         ce_sum = hidden_states.sum(dtype=torch.float32) * 0.0
         n_valid = torch.zeros((), dtype=torch.int64, device=hidden_states.device)
         chunk = self.config.ce_chunk_size
+        use_raw_lm_head = self.tied_lm_head_norm_mode == "none"
         for start in range(0, end, chunk):
             stop = min(start + chunk, end)
-            logits = self.lm_head(hidden_states[:, start:stop]).float()
+            if use_raw_lm_head:
+                logits = self.lm_head(hidden_states[:, start:stop]).float()
+            else:
+                logits = F.linear(
+                    hidden_states[:, start:stop], eff_weight, self.lm_head.bias
+                ).float()
             targets = labels[:, start + offset : stop + offset]
             token_ce = F.cross_entropy(
                 logits.reshape(-1, logits.size(-1)),
@@ -2285,6 +2752,8 @@ class IrisForCausalLM(nn.Module):
                 )
             else:
                 x = self.norm_before_lm_head(x)
+        if self.head_adapt is not None:
+            x = x + self.head_adapt(x)
         return x, (tuple(cache) if use_cache else None)
 
     def forward(
@@ -2310,7 +2779,10 @@ class IrisForCausalLM(nn.Module):
             )
 
         kept = x if logits_to_keep == 0 else x[:, -logits_to_keep:]
-        logits = self.lm_head(kept)
+        if self.tied_lm_head_norm_mode == "none":
+            logits = self.lm_head(kept)
+        else:
+            logits = F.linear(kept, self._effective_lm_head_weight(), self.lm_head.bias)
         return IrisCausalLMOutput(
             loss=None,
             logits=logits,
