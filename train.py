@@ -151,6 +151,9 @@ def arguments():
     cli.add_argument("--dynamic-logit-temp", action="store_true")
     cli.add_argument("--dynamic-logit-temp-bound", type=float, default=1.0)
     cli.add_argument("--stacked-head-mlp-rank", type=int, default=0)
+    # Iris-1C-v11 opt-in enhancements (all default False for v3..v10 backward compatibility)
+    cli.add_argument("--dual-anchor-value-residual", action="store_true")
+    cli.add_argument("--h47-antijensen-decay", action="store_true")
 
     args = cli.parse_args()
     if args.min_lr is not None and args.min_lr_ratio is not None:
@@ -232,6 +235,8 @@ def arguments():
         use_dynamic_logit_temp=args.dynamic_logit_temp,
         dynamic_logit_temp_bound=args.dynamic_logit_temp_bound,
         stacked_head_mlp_rank=args.stacked_head_mlp_rank,
+        use_dual_anchor_value_residual=args.dual_anchor_value_residual,
+        use_h47_antijensen_decay=args.h47_antijensen_decay,
     )
 
     p = dict(
@@ -305,6 +310,8 @@ def enable_recompute(model, n):
             prev_og=None,
             return_bus_state=False,
             prev_ec_in=None,
+            value_prev=None,
+            return_value_prev=False,
             _forward=original,
         ):
             if torch.is_grad_enabled() and not use_cache and past_key_value is None:
@@ -316,6 +323,7 @@ def enable_recompute(model, n):
                     ("prev_ec_bus", prev_ec_bus),
                     ("prev_og", prev_og),
                     ("prev_ec_in", prev_ec_in),
+                    ("value_prev", value_prev),
                 ):
                     if val is not None:
                         opt_names.append(nm)
@@ -334,6 +342,8 @@ def enable_recompute(model, n):
                         prev_og=kw.get("prev_og"),
                         return_bus_state=return_bus_state,
                         prev_ec_in=kw.get("prev_ec_in"),
+                        value_prev=kw.get("value_prev"),
+                        return_value_prev=return_value_prev,
                     )
 
                 return checkpoint(
@@ -354,6 +364,8 @@ def enable_recompute(model, n):
                 prev_og=prev_og,
                 return_bus_state=return_bus_state,
                 prev_ec_in=prev_ec_in,
+                value_prev=value_prev,
+                return_value_prev=return_value_prev,
             )
 
         block.forward = recompute

@@ -4477,6 +4477,7 @@ if _HAS_TRITON:
         be_u_ptr,
         td_ptr,
         prior_ptr,
+        floor_ptr,
         b_beta_ptr,
         b_erase_ptr,
         rep_s_ptr,
@@ -4514,6 +4515,7 @@ if _HAS_TRITON:
         USE_H47_STEEP_SHIFTED: tl.constexpr = False,
         USE_LEAKY_SILU_SLOT: tl.constexpr = False,
         USE_H47_LEAKY_SILU_SLOT: tl.constexpr = False,
+        USE_H47_ANTIJENSEN_DECAY: tl.constexpr = False,
     ):
         """Zero-transpose native band-split read/write/decay/erase prep fwd (Plan A, Plan B, v6, v7, v8 & v9)."""
         h = tl.program_id(0).to(tl.int64)
@@ -4667,10 +4669,24 @@ if _HAS_TRITON:
             mask=mask_rm,
             other=0.0,
         ).to(tl.float32)
-        if HAS_PRIOR:
-            prior = tl.load(prior_ptr + h * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
-            td = td + prior[None, :]
-        a = tl.minimum(tl.maximum(tl.sigmoid(td) * keep, 1e-5), 1.0)
+        if USE_H47_ANTIJENSEN_DECAY:
+            if is_hi:
+                prior = tl.load(prior_ptr + h * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                floor = tl.load(floor_ptr + h_loc * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                prior_eff = tl.maximum(prior, floor)
+                forget_prior = tl.sigmoid(-prior_eff)
+                td_base_val = 1.0 - forget_prior[None, :] * (2.0 * tl.sigmoid(-td))
+                a = tl.minimum(tl.maximum(td_base_val * keep, 1e-5), 1.0)
+            else:
+                if HAS_PRIOR:
+                    prior = tl.load(prior_ptr + h * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                    td = td + prior[None, :]
+                a = tl.minimum(tl.maximum(tl.sigmoid(td) * keep, 1e-5), 1.0)
+        else:
+            if HAS_PRIOR:
+                prior = tl.load(prior_ptr + h * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+                td = td + prior[None, :]
+            a = tl.minimum(tl.maximum(tl.sigmoid(td) * keep, 1e-5), 1.0)
         tl.store(td_out_ptr + out_offs, a, mask=mask_rm)
 
         if RETURN_SHORT_DC:
@@ -4773,6 +4789,9 @@ if _HAS_TRITON:
         wp_ptr,
         be_u_ptr,
         a_ptr,
+        td_in_ptr,
+        prior_ptr,
+        floor_ptr,
         b_beta_ptr,
         b_erase_ptr,
         rep_s_ptr,
@@ -4816,6 +4835,7 @@ if _HAS_TRITON:
         USE_H47_STEEP_SHIFTED: tl.constexpr = False,
         USE_LEAKY_SILU_SLOT: tl.constexpr = False,
         USE_H47_LEAKY_SILU_SLOT: tl.constexpr = False,
+        USE_H47_ANTIJENSEN_DECAY: tl.constexpr = False,
     ):
         """Zero-transpose native band-split write/decay/erase backward (Plan A, Plan B, v6, v7, v8 & v9, 0 spills)."""
         h = tl.program_id(0).to(tl.int64)
@@ -4833,6 +4853,17 @@ if _HAS_TRITON:
         wp_base = wp_ptr + (g * BT_total) * STRIDE_WP
         dwp_base = dwp_ptr + (g * BT_total) * STRIDE_WP
         dtd_base = dtd_ptr + (g * BT_total) * half_gate
+        if USE_H47_ANTIJENSEN_DECAY:
+            td_in_base = td_in_ptr + (g * BT_total) * half_gate
+            prior_h = tl.load(prior_ptr + h * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
+            floor_h = tl.load(floor_ptr + h_loc * M + offs_m, mask=mask_m & is_hi, other=0.0).to(
+                tl.float32
+            )
+            prior_eff_h = tl.maximum(prior_h, floor_h)
+            forget_prior_h = tl.sigmoid(-prior_eff_h)
+            prior_grad_mask_h = tl.where(
+                prior_h > floor_h, 1.0, tl.where(prior_h == floor_h, 0.5, 0.0)
+            )
 
         if HAS_W_BIAS:
             wb = tl.load(wb_ptr + h * M + offs_m, mask=mask_m, other=0.0).to(tl.float32)
@@ -4940,17 +4971,54 @@ if _HAS_TRITON:
                             ).to(tl.float32)
                             * inv_m
                         )[:, None]
-                d_td_raw = tl.where((a > 1e-5) & mask_rm, da, 0.0)
-                if ZERO_ERASE:
-                    td_base = tl.minimum(a, 1.0)
+                if USE_H47_ANTIJENSEN_DECAY:
+                    if is_hi:
+                        d_hi_in = tl.load(td_in_base + td_offs, mask=mask_rm, other=0.0).to(tl.float32)
+                        s_neg = tl.sigmoid(-d_hi_in)
+                        f_hi = forget_prior_h[None, :] * (2.0 * s_neg)
+                        td_base_hi = 1.0 - f_hi
+                        keep_val = 1.0 if ZERO_ERASE else keep
+                        a_unclamped = td_base_hi * keep_val
+                        d_td_raw = tl.where(
+                            (a_unclamped > 1e-5) & (a_unclamped < 1.0) & mask_rm, da, 0.0
+                        )
+                        d_td_base = d_td_raw * keep_val
+                        d_td = d_td_base * f_hi * (1.0 - s_neg)
+                        tl.store(dtd_base + td_offs, d_td, mask=mask_rm)
+                        if HAS_PRIOR:
+                            d_p = (
+                                d_td_base
+                                * f_hi
+                                * (1.0 - forget_prior_h[None, :])
+                                * prior_grad_mask_h[None, :]
+                            )
+                            acc_dprior += tl.sum(tl.where(mask_rm, d_p, 0.0), axis=0)
+                        if not ZERO_ERASE:
+                            d_e_slot = -d_td_raw * a_unclamped
+                    else:
+                        d_td_raw = tl.where((a > 1e-5) & mask_rm, da, 0.0)
+                        if ZERO_ERASE:
+                            td_base = tl.minimum(a, 1.0)
+                        else:
+                            td_base = tl.minimum(a * tl.exp(e), 1.0)
+                        d_td = d_td_raw * a * (1.0 - td_base)
+                        tl.store(dtd_base + td_offs, d_td, mask=mask_rm)
+                        if HAS_PRIOR:
+                            acc_dprior += tl.sum(tl.where(mask_rm, d_td, 0.0), axis=0)
+                        if not ZERO_ERASE:
+                            d_e_slot = -d_td_raw * a
                 else:
-                    td_base = tl.minimum(a * tl.exp(e), 1.0)
-                d_td = d_td_raw * a * (1.0 - td_base)
-                tl.store(dtd_base + td_offs, d_td, mask=mask_rm)
-                if HAS_PRIOR:
-                    acc_dprior += tl.sum(tl.where(mask_rm, d_td, 0.0), axis=0)
-                if not ZERO_ERASE:
-                    d_e_slot = -d_td_raw * a
+                    d_td_raw = tl.where((a > 1e-5) & mask_rm, da, 0.0)
+                    if ZERO_ERASE:
+                        td_base = tl.minimum(a, 1.0)
+                    else:
+                        td_base = tl.minimum(a * tl.exp(e), 1.0)
+                    d_td = d_td_raw * a * (1.0 - td_base)
+                    tl.store(dtd_base + td_offs, d_td, mask=mask_rm)
+                    if HAS_PRIOR:
+                        acc_dprior += tl.sum(tl.where(mask_rm, d_td, 0.0), axis=0)
+                    if not ZERO_ERASE:
+                        d_e_slot = -d_td_raw * a
             else:
                 tl.store(
                     dtd_base + td_offs,
@@ -7884,6 +7952,8 @@ def _fused_read_write_decay_h47_coupled_prep(
     use_h47_steep_shifted: bool = False,
     use_leaky_silu_slot: bool = False,
     use_h47_leaky_silu_slot: bool = False,
+    use_h47_antijensen_decay: bool = False,
+    h47_prior_floor: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Fused FP32 read/write/decay prep with H0..H/2-1 dense erase and H/2..H-1 sparse coupled erase."""
     if (
@@ -7892,6 +7962,7 @@ def _fused_read_write_decay_h47_coupled_prep(
         and (not use_h47_steep_shifted)
         and (not use_leaky_silu_slot)
         and (not use_h47_leaky_silu_slot)
+        and (not use_h47_antijensen_decay)
         and _HAS_TRITON
         and read_logits.is_cuda
         and write_logits.is_cuda
@@ -7947,10 +8018,18 @@ def _fused_read_write_decay_h47_coupled_prep(
         wl = torch.cat((wl[:, :, :half_h], 0.5 * wl_hi + 0.5 * F.silu(wl_hi)), dim=2)
     w_dir = F.normalize(wl - wl.mean(dim=-1, keepdim=True), dim=-1, eps=1e-5)
 
-    decay_in = decay_logits.float()
-    if retention_prior is not None:
-        decay_in = decay_in + retention_prior.float()
-    td_base = torch.sigmoid(decay_in)
+    if use_h47_antijensen_decay and retention_prior is not None and h47_prior_floor is not None:
+        decay_lo = decay_logits[:, :, :half_h].float() + retention_prior[:, :, :half_h].float()
+        td_base_lo = torch.sigmoid(decay_lo)
+        prior_hi_eff = torch.maximum(retention_prior[:, :, half_h:].float(), h47_prior_floor.float())
+        forget_prior_hi = torch.sigmoid(-prior_hi_eff)
+        td_base_hi = 1.0 - forget_prior_hi * (2.0 * torch.sigmoid(-decay_logits[:, :, half_h:].float()))
+        td_base = torch.cat((td_base_lo, td_base_hi), dim=2)
+    else:
+        decay_in = decay_logits.float()
+        if retention_prior is not None:
+            decay_in = decay_in + retention_prior.float()
+        td_base = torch.sigmoid(decay_in)
 
     beta = torch.sigmoid(beta_logits.float()).unsqueeze(-1)
     if zero_erase:
@@ -9225,6 +9304,8 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         use_h47_steep_shifted: bool = False,
         use_leaky_silu_slot: bool = False,
         use_h47_leaky_silu_slot: bool = False,
+        use_h47_antijensen_decay: bool = False,
+        h47_prior_floor: torch.Tensor | None = None,
     ):
         rg0_c = rg0.contiguous()
         rg1_c = rg1.contiguous()
@@ -9248,6 +9329,9 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         use_leaky_silu_b = bool(use_leaky_silu_slot)
         use_h47_leaky_silu_b = bool(use_h47_leaky_silu_slot) and (not use_leaky_silu_b)
         has_prior = retention_prior is not None
+        use_h47_antijensen_b = (
+            bool(use_h47_antijensen_decay) and has_prior and (h47_prior_floor is not None)
+        )
         has_b_beta = b_beta is not None
         has_b_erase = (b_erase is not None) and (not zero_erase_b)
         has_r_bias = r_bias is not None
@@ -9256,6 +9340,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
 
         be_u_c = be_u.contiguous() if has_be_u else dummy
         prior_c = retention_prior.contiguous() if has_prior else dummy
+        floor_c = h47_prior_floor.contiguous() if use_h47_antijensen_b else dummy
         bb_c = b_beta.contiguous() if has_b_beta else dummy
         be_c = b_erase.contiguous() if has_b_erase else dummy
         rep_c = (
@@ -9292,6 +9377,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 be_u_c,
                 td_c,
                 prior_c,
+                floor_c,
                 bb_c,
                 be_c,
                 rep_c,
@@ -9329,6 +9415,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 USE_H47_STEEP_SHIFTED=use_h47_steep_b,
                 USE_LEAKY_SILU_SLOT=use_leaky_silu_b,
                 USE_H47_LEAKY_SILU_SLOT=use_h47_leaky_silu_b,
+                USE_H47_ANTIJENSEN_DECAY=use_h47_antijensen_b,
                 num_warps=4,
             )
 
@@ -9347,6 +9434,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         ctx.use_h47_steep_shifted = use_h47_steep_b
         ctx.use_leaky_silu_slot = use_leaky_silu_b
         ctx.use_h47_leaky_silu_slot = use_h47_leaky_silu_b
+        ctx.use_h47_antijensen_decay = use_h47_antijensen_b
         ctx.has_prior = has_prior
         ctx.has_b_beta = has_b_beta
         ctx.has_b_erase = has_b_erase
@@ -9365,7 +9453,21 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
         ctx.td_dtype = td_c.dtype
         ctx.block_m = block_m
         ctx.save_for_backward(
-            rg0_c, rg1_c, r_mean, r_norm, wp_c, be_u_c, td_out, bb_c, be_c, rep_c, rb_c, wb_c
+            rg0_c,
+            rg1_c,
+            r_mean,
+            r_norm,
+            wp_c,
+            be_u_c,
+            td_out,
+            td_c if use_h47_antijensen_b else dummy,
+            prior_c if use_h47_antijensen_b else dummy,
+            floor_c if use_h47_antijensen_b else dummy,
+            bb_c,
+            be_c,
+            rep_c,
+            rb_c,
+            wb_c,
         )
         if return_short_dc:
             return rw_out, w_out, td_out, a_dc, b_dc
@@ -9380,11 +9482,25 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
             and grad_a_dc is None
             and grad_b_dc is None
         ):
-            return (None,) * 23
+            return (None,) * 25
 
-        rg0_c, rg1_c, r_mean, r_norm, wp_c, be_u_c, td_out, bb_c, be_c, rep_c, rb_c, wb_c = (
-            ctx.saved_tensors
-        )
+        (
+            rg0_c,
+            rg1_c,
+            r_mean,
+            r_norm,
+            wp_c,
+            be_u_c,
+            td_out,
+            td_in_c,
+            prior_c,
+            floor_c,
+            bb_c,
+            be_c,
+            rep_c,
+            rb_c,
+            wb_c,
+        ) = ctx.saved_tensors
         B, T, stride_rg0 = rg0_c.shape
         H = ctx.H
         M = ctx.M
@@ -9497,6 +9613,9 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 wp_c,
                 be_u_c,
                 td_out,
+                td_in_c,
+                prior_c,
+                floor_c,
                 bb_c,
                 be_c,
                 rep_c,
@@ -9540,6 +9659,7 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
                 USE_H47_STEEP_SHIFTED=ctx.use_h47_steep_shifted,
                 USE_LEAKY_SILU_SLOT=ctx.use_leaky_silu_slot,
                 USE_H47_LEAKY_SILU_SLOT=ctx.use_h47_leaky_silu_slot,
+                USE_H47_ANTIJENSEN_DECAY=ctx.use_h47_antijensen_decay,
                 num_warps=4,
                 num_stages=1,
             )
@@ -9605,6 +9725,8 @@ class _FusedReadWriteDecayPrepBand(torch.autograd.Function):
             None,
             None,
             dbe_u,
+            None,
+            None,
             None,
             None,
             None,
@@ -13140,13 +13262,33 @@ class Mixer(nn.Module):
         if self.retention_prior_mode not in ("uniform", "head_stratified"):
             raise ValueError("retention_prior_mode must be 'uniform' or 'head_stratified'")
 
+        self.use_h47_antijensen_decay = getattr(config, "use_h47_antijensen_decay", False)
+        if not isinstance(self.use_h47_antijensen_decay, bool):
+            raise ValueError(
+                f"use_h47_antijensen_decay must be a bool, got {self.use_h47_antijensen_decay!r}"
+            )
+        if self.use_h47_antijensen_decay and (
+            (not self.use_retention_prior)
+            or self.retention_prior_mode != "head_stratified"
+            or self.num_slots <= 1
+            or self.num_attention_heads < 2
+            or (self.num_attention_heads % 2 != 0)
+            or (not getattr(config, "use_h47_sparse_coupled_erase", False))
+        ):
+            raise ValueError(
+                "use_h47_antijensen_decay=True requires use_retention_prior=True, "
+                "retention_prior_mode='head_stratified', num_slots > 1, even num_attention_heads >= 2, "
+                "and use_h47_sparse_coupled_erase=True"
+            )
+
         self.causal_split_projection = CausalSplitProjection(config, layer_id=layer_id)
         self.ctx_proj = nn.Linear(self.hidden_size, self.mixer_dim, bias=False)
 
         # Multi-scale retention prior:
         #   - 1-slot: tau spans 1 .. 128 tokens across heads, shape (1, 1, H, 1).
         #   - multi-slot uniform: tau spans 1 .. 512 tokens across slots per head, shape (1, 1, H, M).
-        #   - multi-slot head_stratified: per-head narrow geometric bands spanning 1 .. 2048 tokens.
+        #   - multi-slot head_stratified: per-head narrow geometric bands spanning 1 .. 2048 tokens
+        #     (or 1 .. 10000 with indestructible H4..H7 floor when use_h47_antijensen_decay=True).
         if self.use_retention_prior:
             if self.num_slots == 1:
                 if self.num_attention_heads == 1:
@@ -13156,6 +13298,7 @@ class Mixer(nn.Module):
                 tau = 128.0 ** scale
                 prior = torch.logit(torch.exp(-1.0 / tau)).float()
                 self.retention_prior = nn.Parameter(prior.view(1, 1, self.num_attention_heads, 1))
+                self.register_buffer("h47_prior_floor", None)
             elif self.retention_prior_mode == "uniform":
                 scale = torch.linspace(0, 1, self.num_slots, dtype=torch.float64)
                 tau = 512.0 ** scale
@@ -13165,22 +13308,36 @@ class Mixer(nn.Module):
                     .expand(1, 1, self.num_attention_heads, self.num_slots)
                     .clone()
                 )
+                self.register_buffer("h47_prior_floor", None)
             else:
                 if self.num_attention_heads == 8:
-                    bands = [
-                        (1.0, 3.5),
-                        (3.5, 14.0),
-                        (14.0, 56.0),
-                        (56.0, 180.0),
-                        (150.0, 420.0),
-                        (280.0, 720.0),
-                        (500.0, 1200.0),
-                        (850.0, 2048.0),
-                    ]
+                    if self.use_h47_antijensen_decay:
+                        bands = [
+                            (1.0, 3.5),
+                            (3.5, 14.0),
+                            (14.0, 56.0),
+                            (56.0, 180.0),
+                            (250.0, 750.0),
+                            (600.0, 1800.0),
+                            (1500.0, 4500.0),
+                            (3500.0, 10000.0),
+                        ]
+                    else:
+                        bands = [
+                            (1.0, 3.5),
+                            (3.5, 14.0),
+                            (14.0, 56.0),
+                            (56.0, 180.0),
+                            (150.0, 420.0),
+                            (280.0, 720.0),
+                            (500.0, 1200.0),
+                            (850.0, 2048.0),
+                        ]
                 elif self.num_attention_heads == 1:
                     bands = [(1.0, 2048.0)]
                 else:
-                    total_log = math.log(2048.0)
+                    max_tau = 10000.0 if self.use_h47_antijensen_decay else 2048.0
+                    total_log = math.log(max_tau)
                     log_span = total_log * min(0.75, 1.5 / self.num_attention_heads)
                     span_ratio = math.exp(log_span)
                     bands = []
@@ -13190,7 +13347,7 @@ class Mixer(nn.Module):
                             if h == 0
                             else math.exp(h * (total_log - log_span) / (self.num_attention_heads - 1))
                         )
-                        hi = 2048.0 if h == self.num_attention_heads - 1 else lo * span_ratio
+                        hi = max_tau if h == self.num_attention_heads - 1 else lo * span_ratio
                         bands.append((lo, hi))
                 prior = torch.empty(
                     (1, 1, self.num_attention_heads, self.num_slots), dtype=torch.float32
@@ -13203,8 +13360,15 @@ class Mixer(nn.Module):
                     )
                     prior[0, 0, h] = torch.logit(torch.exp(-1.0 / taus)).float()
                 self.retention_prior = nn.Parameter(prior)
+                if self.use_h47_antijensen_decay:
+                    self.register_buffer(
+                        "h47_prior_floor", prior[:, :, self.num_attention_heads // 2 :, :].clone()
+                    )
+                else:
+                    self.register_buffer("h47_prior_floor", None)
         else:
             self.register_parameter("retention_prior", None)
+            self.register_buffer("h47_prior_floor", None)
 
         # Strictly per-token, per-head RMSNorm over head_dim (D); replaces nn.GroupNorm
         # to avoid normalizing across the sequence dimension T (which leaks future tokens).
@@ -13681,22 +13845,32 @@ class Mixer(nn.Module):
         use_cache: bool,
         return_value_first: bool,
         return_bus_state: bool,
+        ctx_cur: torch.Tensor | None = None,
+        return_ctx: bool = False,
     ):
         if not return_bus_state:
             if use_cache and return_value_first:
-                return mixed, cache, next_value_first
-            if use_cache:
-                return mixed, cache
-            if return_value_first:
-                return mixed, next_value_first
-            return mixed
-        if use_cache and return_value_first:
-            return mixed, cache, next_value_first, bus_state
-        if use_cache:
-            return mixed, cache, bus_state
-        if return_value_first:
-            return mixed, next_value_first, bus_state
-        return mixed, bus_state
+                out = (mixed, cache, next_value_first)
+            elif use_cache:
+                out = (mixed, cache)
+            elif return_value_first:
+                out = (mixed, next_value_first)
+            else:
+                out = mixed
+        else:
+            if use_cache and return_value_first:
+                out = (mixed, cache, next_value_first, bus_state)
+            elif use_cache:
+                out = (mixed, cache, bus_state)
+            elif return_value_first:
+                out = (mixed, next_value_first, bus_state)
+            else:
+                out = (mixed, bus_state)
+        if not return_ctx:
+            return out
+        if isinstance(out, tuple):
+            return out + (ctx_cur,)
+        return (out, ctx_cur)
 
     def forward(
         self,
@@ -13710,6 +13884,7 @@ class Mixer(nn.Module):
         prev_og: torch.Tensor | None = None,
         return_bus_state: bool = False,
         prev_ec_in: torch.Tensor | None = None,
+        return_ctx: bool = False,
     ):
         """Run mixer over ``(B, T, C)``.
 
@@ -14040,6 +14215,8 @@ class Mixer(nn.Module):
                     self.use_h47_steep_shifted_erase,
                     self.use_leaky_silu_slot,
                     self.use_h47_leaky_silu_slot,
+                    self.use_h47_antijensen_decay,
+                    self.h47_prior_floor,
                 )
             )
 
@@ -14207,6 +14384,8 @@ class Mixer(nn.Module):
                 use_cache,
                 return_value_first,
                 return_bus_state,
+                ctx_cur=ctx,
+                return_ctx=return_ctx,
             )
 
         write_logits = None
@@ -14363,6 +14542,8 @@ class Mixer(nn.Module):
                 use_h47_steep_shifted=self.use_h47_steep_shifted_erase,
                 use_leaky_silu_slot=self.use_leaky_silu_slot,
                 use_h47_leaky_silu_slot=self.use_h47_leaky_silu_slot,
+                use_h47_antijensen_decay=self.use_h47_antijensen_decay,
+                h47_prior_floor=self.h47_prior_floor,
             )
         elif self.causal_split_projection.use_write_strength:
             # write_gate from CausalSplitProjection is already FP32 zero-mean beta * w_dir.
@@ -14513,4 +14694,6 @@ class Mixer(nn.Module):
             use_cache,
             return_value_first,
             return_bus_state,
+            ctx_cur=ctx,
+            return_ctx=return_ctx,
         )
