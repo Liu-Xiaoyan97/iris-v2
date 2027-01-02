@@ -146,6 +146,11 @@ def arguments():
     cli.add_argument("--pre-head-adapter", action="store_true")
     cli.add_argument("--prev-og-to-decay-vg", action="store_true")
     cli.add_argument("--h47-leaky-silu-slot", action="store_true")
+    cli.add_argument("--ffn-res-gate", action="store_true")
+    cli.add_argument("--normed-dynamic-ec-bus", action="store_true")
+    cli.add_argument("--dynamic-logit-temp", action="store_true")
+    cli.add_argument("--dynamic-logit-temp-bound", type=float, default=1.0)
+    cli.add_argument("--stacked-head-mlp-rank", type=int, default=0)
 
     args = cli.parse_args()
     if args.min_lr is not None and args.min_lr_ratio is not None:
@@ -222,6 +227,11 @@ def arguments():
         use_pre_head_adapter=args.pre_head_adapter,
         use_prev_og_to_decay_vg=args.prev_og_to_decay_vg,
         use_h47_leaky_silu_slot=args.h47_leaky_silu_slot,
+        use_ffn_res_gate=args.ffn_res_gate,
+        use_normed_dynamic_ec_bus=args.normed_dynamic_ec_bus,
+        use_dynamic_logit_temp=args.dynamic_logit_temp,
+        dynamic_logit_temp_bound=args.dynamic_logit_temp_bound,
+        stacked_head_mlp_rank=args.stacked_head_mlp_rank,
     )
 
     p = dict(

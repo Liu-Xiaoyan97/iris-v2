@@ -87,6 +87,9 @@ def make_optimizer(model, p):
                 "prev_og_beta_proj.weight",
                 "prev_og_erase_proj.weight",
                 "ec_bus_alpha",
+                "ec_alpha_proj.weight",
+                "ffn_res_gate_ec.weight",
+                "ffn_res_gate_og.weight",
             )
             or name.endswith(
                 (
@@ -114,6 +117,9 @@ def make_optimizer(model, p):
                     ".prev_og_beta_proj.weight",
                     ".prev_og_erase_proj.weight",
                     ".ec_bus_alpha",
+                    ".ec_alpha_proj.weight",
+                    ".ffn_res_gate_ec.weight",
+                    ".ffn_res_gate_og.weight",
                 )
             )
         )

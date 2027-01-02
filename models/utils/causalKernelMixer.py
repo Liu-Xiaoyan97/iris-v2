@@ -13412,6 +13412,7 @@ class Mixer(nn.Module):
             "use_leaky_silu_slot",
             "use_prev_og_to_decay_vg",
             "use_h47_leaky_silu_slot",
+            "use_normed_dynamic_ec_bus",
         ):
             val = getattr(config, flag_name, False)
             if not isinstance(val, bool):
@@ -13424,6 +13425,7 @@ class Mixer(nn.Module):
         self.use_leaky_silu_slot = getattr(config, "use_leaky_silu_slot", False)
         self.use_prev_og_to_decay_vg = getattr(config, "use_prev_og_to_decay_vg", False)
         self.use_h47_leaky_silu_slot = getattr(config, "use_h47_leaky_silu_slot", False)
+        self.use_normed_dynamic_ec_bus = getattr(config, "use_normed_dynamic_ec_bus", False)
 
         if self.use_h47_steep_shifted_erase and (
             not self.causal_split_projection.use_dual_key_softerase
@@ -13465,6 +13467,13 @@ class Mixer(nn.Module):
             )
         if self.use_ec_cumulative_bus and (not self.use_cross_layer_control_bus):
             raise ValueError("use_ec_cumulative_bus=True requires use_cross_layer_control_bus=True")
+        if self.use_normed_dynamic_ec_bus and (
+            not self.use_ec_cumulative_bus or not self.use_cross_layer_control_bus
+        ):
+            raise ValueError(
+                "use_normed_dynamic_ec_bus=True requires use_ec_cumulative_bus=True "
+                "and use_cross_layer_control_bus=True"
+            )
         if self.use_prev_og_to_decay_vg and (not self.use_cross_layer_control_bus):
             raise ValueError(
                 "use_prev_og_to_decay_vg=True requires use_cross_layer_control_bus=True"
@@ -13493,12 +13502,22 @@ class Mixer(nn.Module):
             self.cg_direct_skip = None
             self.og_direct_skip = None
 
+        if self.use_normed_dynamic_ec_bus and self.layer_id < (config.num_hidden_layers - 1):
+            self.ec_bus_ln = nn.LayerNorm(2 * H, eps=1e-5)
+        else:
+            self.ec_bus_ln = None
+
         if self.use_cross_layer_control_bus and self.layer_id > 0:
             ec_in_dim = (4 * H) if self.use_ec_cumulative_bus else (2 * H)
             if self.use_ec_cumulative_bus and self.layer_id >= 2:
                 self.ec_bus_alpha = nn.Parameter(torch.zeros(2 * H))
+                if self.use_normed_dynamic_ec_bus:
+                    self.ec_alpha_proj = nn.Linear(2 * H, 2 * H, bias=False)
+                else:
+                    self.ec_alpha_proj = None
             else:
                 self.register_parameter("ec_bus_alpha", None)
+                self.ec_alpha_proj = None
             self.prev_ec_beta_proj = nn.Linear(ec_in_dim, H, bias=False)
             self.prev_ec_erase_proj = nn.Linear(ec_in_dim, H, bias=False)
             self.prev_ec_og_proj = nn.Linear(ec_in_dim, self.out_gate_rank, bias=False)
@@ -13535,11 +13554,13 @@ class Mixer(nn.Module):
                     self.prev_og_erase_proj,
                     self.prev_og_decay_proj,
                     self.prev_og_vg_proj,
+                    self.ec_alpha_proj,
                 ):
                     if mod is not None:
                         nn.init.zeros_(mod.weight)
         else:
             self.register_parameter("ec_bus_alpha", None)
+            self.ec_alpha_proj = None
             self.prev_ec_beta_proj = None
             self.prev_ec_erase_proj = None
             self.prev_ec_og_proj = None

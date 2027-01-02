@@ -513,6 +513,447 @@ if _HAS_TRITON:
         dw = (exp_s * inv_r)[:, None] * (mean_rms * dy + w_coeff[:, None] * w)
         tl.store(dw_ptr + offs_rc, dw, mask=mask_rc)
 
+    @triton.jit
+    def _grouped_gate_res_ln_fwd_kernel(
+        x_ptr,
+        delta_ptr,
+        g_ptr,
+        w_ptr,
+        b_ptr,
+        sx_ptr,
+        sd_ptr,
+        x_next_ptr,
+        y_ptr,
+        mean_ptr,
+        rstd_ptr,
+        N_rows,
+        C: tl.constexpr,
+        H: tl.constexpr,
+        HEAD_DIM: tl.constexpr,
+        eps,
+        HAS_WEIGHT: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
+        HAS_SX: tl.constexpr,
+        HAS_SD: tl.constexpr,
+        ROWS_PER_BLOCK: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill 1-pass fused (sx*x + sd*2*sigmoid(g_h)*delta) + LayerNorm forward."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_c = offs_c < C
+        head_idx = offs_c // HEAD_DIM
+        inv_c: tl.constexpr = 1.0 / C
+
+        if HAS_WEIGHT:
+            w = tl.load(w_ptr + offs_c, mask=mask_c, other=0.0).to(tl.float32)
+        if HAS_BIAS:
+            b = tl.load(b_ptr + offs_c, mask=mask_c, other=0.0).to(tl.float32)
+        if HAS_SX:
+            sx = tl.load(sx_ptr).to(tl.float32)
+        if HAS_SD:
+            sd = tl.load(sd_ptr).to(tl.float32)
+
+        row_base = pid * ROWS_PER_BLOCK
+        for k in range(ROWS_PER_BLOCK):
+            r = row_base + k
+            if r < N_rows:
+                row_off = r * C + offs_c
+                s = tl.load(x_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                if HAS_SX:
+                    s = s * sx
+                d = tl.load(delta_ptr + row_off, mask=mask_c, other=0.0).to(tl.float32)
+                g_val = tl.load(g_ptr + r * H + head_idx, mask=mask_c, other=0.0).to(tl.float32)
+                fg = 2.0 * tl.sigmoid(g_val)
+                if HAS_SD:
+                    d = d * (sd * fg)
+                else:
+                    d = d * fg
+                s = s + d
+                tl.store(x_next_ptr + row_off, s, mask=mask_c)
+                s = s.to(x_next_ptr.dtype.element_ty).to(tl.float32)
+
+                mean = tl.sum(tl.where(mask_c, s, 0.0), axis=0) * inv_c
+                xc = tl.where(mask_c, s - mean, 0.0)
+                var = tl.sum(xc * xc, axis=0) * inv_c
+                rstd = tl.rsqrt(var + eps)
+                y = xc * rstd
+                if HAS_WEIGHT:
+                    y = y * w
+                if HAS_BIAS:
+                    y = y + b
+
+                tl.store(y_ptr + row_off, y, mask=mask_c)
+                tl.store(mean_ptr + r, mean)
+                tl.store(rstd_ptr + r, rstd)
+
+    @triton.jit
+    def _grouped_gate_res_ln_bwd_kernel(
+        x_ptr,
+        delta_ptr,
+        g_ptr,
+        w_ptr,
+        sx_ptr,
+        sd_ptr,
+        mean_ptr,
+        rstd_ptr,
+        dy_ptr,
+        dx_next_ptr,
+        dx_ptr,
+        ddelta_ptr,
+        dg_ptr,
+        part_dw_ptr,
+        part_db_ptr,
+        part_dsx_ptr,
+        part_dsd_ptr,
+        N_rows,
+        C: tl.constexpr,
+        H: tl.constexpr,
+        HEAD_DIM: tl.constexpr,
+        X_NEXT_DTYPE_CODE: tl.constexpr,
+        HAS_WEIGHT: tl.constexpr,
+        HAS_BIAS: tl.constexpr,
+        HAS_DX_NEXT: tl.constexpr,
+        HAS_SX: tl.constexpr,
+        HAS_SD: tl.constexpr,
+        COMPUTE_DSX: tl.constexpr,
+        COMPUTE_DSD: tl.constexpr,
+        ROWS_PER_BLOCK: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill, zero-atomic backward for grouped-gate Residual + LayerNorm (C == BLOCK_C == H*HEAD_DIM)."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_c = tl.arange(0, BLOCK_C)
+        offs_h = tl.arange(0, H)
+        head_idx = offs_c // HEAD_DIM
+        inv_c: tl.constexpr = 1.0 / C
+
+        if HAS_WEIGHT:
+            w = tl.load(w_ptr + offs_c).to(tl.float32)
+            acc_dw = tl.zeros([BLOCK_C], dtype=tl.float32)
+        if HAS_BIAS:
+            acc_db = tl.zeros([BLOCK_C], dtype=tl.float32)
+        if HAS_SX:
+            sx = tl.load(sx_ptr).to(tl.float32)
+        if HAS_SD:
+            sd = tl.load(sd_ptr).to(tl.float32)
+        if COMPUTE_DSX:
+            acc_dsx = 0.0
+        if COMPUTE_DSD:
+            acc_dsd = 0.0
+
+        row_base = pid * ROWS_PER_BLOCK
+        for k in range(ROWS_PER_BLOCK):
+            r = row_base + k
+            if r < N_rows:
+                row_off = r * C + offs_c
+                x_row = tl.load(x_ptr + row_off).to(tl.float32)
+                d_row = tl.load(delta_ptr + row_off).to(tl.float32)
+                fg = 2.0 * tl.sigmoid(tl.load(g_ptr + r * H + head_idx).to(tl.float32))
+
+                s = x_row * sx if HAS_SX else x_row
+                s = s + (d_row * (sd * fg) if HAS_SD else d_row * fg)
+                if X_NEXT_DTYPE_CODE == 1:
+                    s = s.to(tl.bfloat16).to(tl.float32)
+                elif X_NEXT_DTYPE_CODE == 2:
+                    s = s.to(tl.float16).to(tl.float32)
+
+                dy = tl.load(dy_ptr + row_off).to(tl.float32)
+                mean = tl.load(mean_ptr + r).to(tl.float32)
+                rstd = tl.load(rstd_ptr + r).to(tl.float32)
+                x_hat = (s - mean) * rstd
+                if HAS_WEIGHT:
+                    acc_dw += dy * x_hat
+                    dx_hat = dy * w
+                else:
+                    dx_hat = dy
+                if HAS_BIAS:
+                    acc_db += dy
+
+                c1 = tl.sum(dx_hat, axis=0) * inv_c
+                c2 = tl.sum(dx_hat * x_hat, axis=0) * inv_c
+                d_total = rstd * (dx_hat - c1 - x_hat * c2)
+                if HAS_DX_NEXT:
+                    d_total = d_total + tl.load(dx_next_ptr + row_off).to(tl.float32)
+
+                if COMPUTE_DSX:
+                    acc_dsx += tl.sum(d_total * x_row, axis=0)
+                dx_val = d_total * sx if HAS_SX else d_total
+                tl.store(dx_ptr + row_off, dx_val)
+
+                dt_fg = d_total * fg
+                if COMPUTE_DSD:
+                    acc_dsd += tl.sum(dt_fg * d_row, axis=0)
+                dd_val = dt_fg * sd if HAS_SD else dt_fg
+                tl.store(ddelta_ptr + row_off, dd_val)
+
+                d_g_elem = dd_val * d_row * (1.0 - 0.5 * fg)
+                dg_h = tl.sum(tl.reshape(d_g_elem, (H, HEAD_DIM)), axis=1)
+                tl.store(dg_ptr + r * H + offs_h, dg_h)
+
+        if HAS_WEIGHT:
+            tl.store(part_dw_ptr + pid * C + offs_c, acc_dw)
+        if HAS_BIAS:
+            tl.store(part_db_ptr + pid * C + offs_c, acc_db)
+        if COMPUTE_DSX:
+            tl.store(part_dsx_ptr + pid, acc_dsx)
+        if COMPUTE_DSD:
+            tl.store(part_dsd_ptr + pid, acc_dsd)
+
+    @triton.jit
+    def _ec_log_ln_fwd_kernel(
+        ec_ptr,
+        w_ptr,
+        b_ptr,
+        out_ptr,
+        mean_ptr,
+        rstd_ptr,
+        N_rows,
+        E: tl.constexpr,
+        HALF_E: tl.constexpr,
+        eps,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_E: tl.constexpr,
+    ):
+        """Zero-spill 1-pass fused log1p(clamp(e_hit, 0)) + cat(c_hc) + LayerNorm forward."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_e = tl.arange(0, BLOCK_E)
+        mask_r = offs_r < N_rows
+        mask_e = offs_e < E
+        mask_re = mask_r[:, None] & mask_e[None, :]
+        offs_re = offs_r[:, None] * E + offs_e[None, :]
+        inv_e: tl.constexpr = 1.0 / E
+
+        w = tl.load(w_ptr + offs_e, mask=mask_e, other=0.0).to(tl.float32)
+        b = tl.load(b_ptr + offs_e, mask=mask_e, other=0.0).to(tl.float32)
+        raw = tl.load(ec_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+        is_ehit = offs_e[None, :] < HALF_E
+        v = tl.where(is_ehit, tl.log(1.0 + tl.maximum(raw, 0.0)), raw)
+        v = tl.where(mask_re, v, 0.0)
+
+        mean = tl.sum(v, axis=1) * inv_e
+        vc = tl.where(mask_re, v - mean[:, None], 0.0)
+        var = tl.sum(vc * vc, axis=1) * inv_e
+        rstd = tl.rsqrt(var + eps)
+        y = (vc * rstd[:, None]) * w[None, :] + b[None, :]
+
+        tl.store(out_ptr + offs_re, y, mask=mask_re)
+        tl.store(mean_ptr + offs_r, mean, mask=mask_r)
+        tl.store(rstd_ptr + offs_r, rstd, mask=mask_r)
+
+    @triton.jit
+    def _ec_log_ln_bwd_kernel(
+        ec_ptr,
+        w_ptr,
+        mean_ptr,
+        rstd_ptr,
+        dy_ptr,
+        dec_ptr,
+        part_dw_ptr,
+        part_db_ptr,
+        N_rows,
+        E: tl.constexpr,
+        HALF_E: tl.constexpr,
+        ROWS_PER_BLOCK: tl.constexpr,
+        STEP_ROWS: tl.constexpr,
+        BLOCK_E: tl.constexpr,
+    ):
+        """Zero-spill, zero-atomic backward for fused ec log1p + LayerNorm."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_e = tl.arange(0, BLOCK_E)
+        mask_e = offs_e < E
+        is_ehit = offs_e[None, :] < HALF_E
+        inv_e: tl.constexpr = 1.0 / E
+
+        w = tl.load(w_ptr + offs_e, mask=mask_e, other=0.0).to(tl.float32)
+        acc_dw = tl.zeros([BLOCK_E], dtype=tl.float32)
+        acc_db = tl.zeros([BLOCK_E], dtype=tl.float32)
+
+        row_start = pid * ROWS_PER_BLOCK
+        for off in range(0, ROWS_PER_BLOCK, STEP_ROWS):
+            offs_r = row_start + off + tl.arange(0, STEP_ROWS)
+            mask_r = offs_r < N_rows
+            mask_re = mask_r[:, None] & mask_e[None, :]
+            offs_re = offs_r[:, None] * E + offs_e[None, :]
+
+            raw = tl.load(ec_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+            dy = tl.load(dy_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+            mean = tl.load(mean_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+            rstd = tl.load(rstd_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+
+            clamped = tl.maximum(raw, 0.0)
+            v = tl.where(is_ehit, tl.log(1.0 + clamped), raw)
+            v_hat = tl.where(mask_re, (v - mean[:, None]) * rstd[:, None], 0.0)
+
+            acc_dw += tl.sum(tl.where(mask_re, dy * v_hat, 0.0), axis=0)
+            acc_db += tl.sum(tl.where(mask_re, dy, 0.0), axis=0)
+
+            dx_hat = tl.where(mask_re, dy * w[None, :], 0.0)
+            c1 = tl.sum(dx_hat, axis=1) * inv_e
+            c2 = tl.sum(dx_hat * v_hat, axis=1) * inv_e
+            dv = rstd[:, None] * (dx_hat - c1[:, None] - v_hat * c2[:, None])
+            d_raw = tl.where(is_ehit, tl.where(raw > 0.0, dv / (1.0 + clamped), 0.0), dv)
+            tl.store(dec_ptr + offs_re, d_raw, mask=mask_re)
+
+        tl.store(part_dw_ptr + pid * E + offs_e, acc_dw, mask=mask_e)
+        tl.store(part_db_ptr + pid * E + offs_e, acc_db, mask=mask_e)
+
+    @triton.jit
+    def _dyn_ec_bus_fwd_kernel(
+        prev_bus_ptr,
+        ec_norm_ptr,
+        alpha_base_ptr,
+        alpha_dyn_ptr,
+        next_bus_ptr,
+        next_ec_in_ptr,
+        N_rows,
+        E: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_E: tl.constexpr,
+    ):
+        """Zero-spill 1-pass dynamic ec_bus EMA: a=sig(base+dyn), next_bus=a*ec+(1-a)*prev, pack [ec, next_bus]."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_e = tl.arange(0, BLOCK_E)
+        mask_r = offs_r < N_rows
+        mask_e = offs_e < E
+        mask_re = mask_r[:, None] & mask_e[None, :]
+        offs_re = offs_r[:, None] * E + offs_e[None, :]
+
+        ab = tl.load(alpha_base_ptr + offs_e, mask=mask_e, other=0.0).to(tl.float32)
+        ad = tl.load(alpha_dyn_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+        pb = tl.load(prev_bus_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+        ce = tl.load(ec_norm_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+
+        a = tl.sigmoid(ab[None, :] + ad)
+        nb = a * ce + (1.0 - a) * pb
+
+        tl.store(next_bus_ptr + offs_re, nb, mask=mask_re)
+        offs_2e_0 = offs_r[:, None] * (2 * E) + offs_e[None, :]
+        offs_2e_1 = offs_2e_0 + E
+        tl.store(next_ec_in_ptr + offs_2e_0, ce, mask=mask_re)
+        tl.store(next_ec_in_ptr + offs_2e_1, nb, mask=mask_re)
+
+    @triton.jit
+    def _dyn_ec_bus_bwd_kernel(
+        prev_bus_ptr,
+        ec_norm_ptr,
+        alpha_base_ptr,
+        alpha_dyn_ptr,
+        gnb_ptr,
+        gecin_ptr,
+        dpb_ptr,
+        dce_ptr,
+        dad_ptr,
+        part_dab_ptr,
+        N_rows,
+        E: tl.constexpr,
+        HAS_GNB: tl.constexpr,
+        HAS_GECIN: tl.constexpr,
+        ROWS_PER_BLOCK: tl.constexpr,
+        STEP_ROWS: tl.constexpr,
+        BLOCK_E: tl.constexpr,
+    ):
+        """Zero-spill, zero-atomic backward for dynamic ec_bus EMA + pack."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_e = tl.arange(0, BLOCK_E)
+        mask_e = offs_e < E
+        ab = tl.load(alpha_base_ptr + offs_e, mask=mask_e, other=0.0).to(tl.float32)
+        acc_dab = tl.zeros([BLOCK_E], dtype=tl.float32)
+
+        row_start = pid * ROWS_PER_BLOCK
+        for off in range(0, ROWS_PER_BLOCK, STEP_ROWS):
+            offs_r = row_start + off + tl.arange(0, STEP_ROWS)
+            mask_r = offs_r < N_rows
+            mask_re = mask_r[:, None] & mask_e[None, :]
+            offs_re = offs_r[:, None] * E + offs_e[None, :]
+
+            pb = tl.load(prev_bus_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+            ce = tl.load(ec_norm_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+            ad = tl.load(alpha_dyn_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+            a = tl.sigmoid(ab[None, :] + ad)
+
+            g_nb = tl.zeros([STEP_ROWS, BLOCK_E], dtype=tl.float32)
+            g_ce_dir = tl.zeros([STEP_ROWS, BLOCK_E], dtype=tl.float32)
+            if HAS_GNB:
+                g_nb = g_nb + tl.load(gnb_ptr + offs_re, mask=mask_re, other=0.0).to(tl.float32)
+            if HAS_GECIN:
+                offs_2e_0 = offs_r[:, None] * (2 * E) + offs_e[None, :]
+                offs_2e_1 = offs_2e_0 + E
+                g_ce_dir = tl.load(gecin_ptr + offs_2e_0, mask=mask_re, other=0.0).to(tl.float32)
+                g_nb = g_nb + tl.load(gecin_ptr + offs_2e_1, mask=mask_re, other=0.0).to(tl.float32)
+
+            d_pb = g_nb * (1.0 - a)
+            d_ce = g_ce_dir + g_nb * a
+            d_logit = g_nb * (ce - pb) * a * (1.0 - a)
+
+            tl.store(dpb_ptr + offs_re, d_pb, mask=mask_re)
+            tl.store(dce_ptr + offs_re, d_ce, mask=mask_re)
+            tl.store(dad_ptr + offs_re, d_logit, mask=mask_re)
+            acc_dab += tl.sum(tl.where(mask_re, d_logit, 0.0), axis=0)
+
+        tl.store(part_dab_ptr + pid * E + offs_e, acc_dab, mask=mask_e)
+
+    @triton.jit
+    def _dyn_temp_scale_fwd_kernel(
+        x_ptr,
+        t_ptr,
+        out_ptr,
+        N_rows,
+        C: tl.constexpr,
+        BOUND,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill 1-pass token-dependent dynamic logit scale: out = x * exp(BOUND * tanh(t))."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < N_rows
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+
+        t_raw = tl.load(t_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+        th = 2.0 * tl.sigmoid(2.0 * t_raw) - 1.0
+        tau = tl.exp(BOUND * th)
+        x = tl.load(x_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        tl.store(out_ptr + offs_rc, x * tau[:, None], mask=mask_rc)
+
+    @triton.jit
+    def _dyn_temp_scale_bwd_kernel(
+        x_ptr,
+        t_ptr,
+        dy_ptr,
+        dx_ptr,
+        dt_ptr,
+        N_rows,
+        C: tl.constexpr,
+        BOUND,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_C: tl.constexpr,
+    ):
+        """Zero-spill, zero-atomic 1-pass backward for dynamic logit temperature scale."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_c = tl.arange(0, BLOCK_C)
+        mask_r = offs_r < N_rows
+        mask_c = offs_c < C
+        mask_rc = mask_r[:, None] & mask_c[None, :]
+        offs_rc = offs_r[:, None] * C + offs_c[None, :]
+
+        t_raw = tl.load(t_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+        th = 2.0 * tl.sigmoid(2.0 * t_raw) - 1.0
+        tau = tl.exp(BOUND * th)
+        x = tl.load(x_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+        dy = tl.load(dy_ptr + offs_rc, mask=mask_rc, other=0.0).to(tl.float32)
+
+        tl.store(dx_ptr + offs_rc, dy * tau[:, None], mask=mask_rc)
+        dot = tl.sum(tl.where(mask_rc, dy * x, 0.0), axis=1)
+        dt = dot * tau * BOUND * (1.0 - th * th)
+        tl.store(dt_ptr + offs_r, dt, mask=mask_r)
+
 
 def _ln_fwd_block_cfg(block_c: int) -> tuple[int, int]:
     if block_c <= 1024:
@@ -1624,6 +2065,572 @@ def _fused_rownorm_tied_weight(
         return (wf * (scale / row_rms)).to(weight.dtype)
     raise ValueError(f"Unsupported tied_lm_head_norm_mode: {mode!r}")
 
+
+class _FusedGroupedGateResidualLN(torch.autograd.Function):
+    """Zero-spill, zero-atomic fused (sx*x + sd*2*sigmoid(g_h)*delta) + LayerNorm."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        x: torch.Tensor,
+        delta: torch.Tensor,
+        g_logits: torch.Tensor,
+        weight: torch.Tensor | None,
+        bias: torch.Tensor | None,
+        eps: float,
+        sx: torch.Tensor | None = None,
+        sd: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        x_c = x.contiguous()
+        d_c = delta.contiguous()
+        g_c = g_logits.contiguous()
+        C = x_c.size(-1)
+        H = g_c.size(-1)
+        head_dim = C // H
+        n_rows = x_c.numel() // C
+        x_next_dtype = torch.promote_types(x_c.dtype, d_c.dtype)
+        y_dtype = torch.float32 if _is_cuda_autocast_enabled() else x_next_dtype
+
+        has_weight = weight is not None
+        has_bias = bias is not None
+        has_sx = sx is not None
+        has_sd = sd is not None
+        dummy = x_c.new_empty(1)
+        w_c = weight.contiguous() if has_weight else dummy
+        b_c = bias.contiguous() if has_bias else dummy
+        sx_c = sx.contiguous().reshape(1) if has_sx else dummy
+        sd_c = sd.contiguous().reshape(1) if has_sd else dummy
+
+        x_next = torch.empty(x_c.shape, device=x_c.device, dtype=x_next_dtype)
+        y = torch.empty(x_c.shape, device=x_c.device, dtype=y_dtype)
+        mean = torch.empty((n_rows,), device=x_c.device, dtype=torch.float32)
+        rstd = torch.empty((n_rows,), device=x_c.device, dtype=torch.float32)
+
+        block_c = max(16, triton.next_power_of_2(C))
+        if n_rows > 0:
+            rows_per_block, nw = _ln_fwd_block_cfg(block_c)
+            _grouped_gate_res_ln_fwd_kernel[(triton.cdiv(n_rows, rows_per_block),)](
+                x_c,
+                d_c,
+                g_c,
+                w_c,
+                b_c,
+                sx_c,
+                sd_c,
+                x_next,
+                y,
+                mean,
+                rstd,
+                n_rows,
+                C=C,
+                H=H,
+                HEAD_DIM=head_dim,
+                eps=float(eps),
+                HAS_WEIGHT=has_weight,
+                HAS_BIAS=has_bias,
+                HAS_SX=has_sx,
+                HAS_SD=has_sd,
+                ROWS_PER_BLOCK=rows_per_block,
+                BLOCK_C=block_c,
+                num_warps=nw,
+            )
+
+        ctx.set_materialize_grads(False)
+        ctx.orig_shape = x_c.shape
+        ctx.g_shape = g_c.shape
+        ctx.H = H
+        ctx.head_dim = head_dim
+        ctx.has_weight = has_weight
+        ctx.has_bias = has_bias
+        ctx.has_sx = has_sx
+        ctx.has_sd = has_sd
+        ctx.block_c = block_c
+        ctx.x_dtype = x_c.dtype
+        ctx.d_dtype = d_c.dtype
+        ctx.g_dtype = g_c.dtype
+        ctx.x_next_dtype = x_next_dtype
+        ctx.w_dtype = weight.dtype if has_weight else torch.float32
+        ctx.b_dtype = bias.dtype if has_bias else torch.float32
+        ctx.sx_dtype = sx.dtype if has_sx else torch.float32
+        ctx.sd_dtype = sd.dtype if has_sd else torch.float32
+        ctx.sx_shape = sx.shape if has_sx else ()
+        ctx.sd_shape = sd.shape if has_sd else ()
+
+        ctx.save_for_backward(x_c, d_c, g_c, w_c, sx_c, sd_c, mean, rstd)
+        return x_next, y
+
+    @staticmethod
+    def backward(ctx, grad_x_next: torch.Tensor | None, grad_y: torch.Tensor | None):
+        if grad_x_next is None and grad_y is None:
+            return None, None, None, None, None, None, None, None
+
+        x_c, d_c, g_c, w_c, sx_c, sd_c, mean, rstd = ctx.saved_tensors
+        orig_shape = ctx.orig_shape
+        C = orig_shape[-1]
+        H = ctx.H
+        head_dim = ctx.head_dim
+        n_rows = x_c.numel() // C
+        device = x_c.device
+
+        compute_dsx = ctx.has_sx and ctx.needs_input_grad[6]
+        compute_dsd = ctx.has_sd and ctx.needs_input_grad[7]
+
+        if grad_y is None:
+            if n_rows == 0:
+                dx = torch.empty(orig_shape, device=device, dtype=ctx.x_dtype) if ctx.needs_input_grad[0] else None
+                dd = torch.empty(orig_shape, device=device, dtype=ctx.d_dtype) if ctx.needs_input_grad[1] else None
+                dg = torch.empty(ctx.g_shape, device=device, dtype=ctx.g_dtype) if ctx.needs_input_grad[2] else None
+                dsx = torch.zeros(ctx.sx_shape, device=device, dtype=ctx.sx_dtype) if compute_dsx else None
+                dsd = torch.zeros(ctx.sd_shape, device=device, dtype=ctx.sd_dtype) if compute_dsd else None
+                return dx, dd, dg, None, None, None, dsx, dsd
+            gn = grad_x_next.float()
+            sg = torch.sigmoid(g_c.float())
+            fg = 2.0 * sg
+            fg_exp = fg.unsqueeze(-1).expand(*g_c.shape[:-1], H, head_dim).reshape(orig_shape)
+            sx_f = sx_c.float() if ctx.has_sx else 1.0
+            sd_f = sd_c.float() if ctx.has_sd else 1.0
+            dx = (gn * sx_f).to(ctx.x_dtype) if ctx.needs_input_grad[0] else None
+            dd = (gn * sd_f * fg_exp).to(ctx.d_dtype) if ctx.needs_input_grad[1] else None
+            if ctx.needs_input_grad[2]:
+                dg_elem = (gn * d_c.float() * sd_f).view(*g_c.shape[:-1], H, head_dim).sum(dim=-1)
+                dg = (dg_elem * fg * (1.0 - sg)).to(ctx.g_dtype)
+            else:
+                dg = None
+            dsx = (gn * x_c.float()).sum(dtype=torch.float32).reshape(ctx.sx_shape).to(ctx.sx_dtype) if compute_dsx else None
+            dsd = (gn * fg_exp * d_c.float()).sum(dtype=torch.float32).reshape(ctx.sd_shape).to(ctx.sd_dtype) if compute_dsd else None
+            return dx, dd, dg, None, None, None, dsx, dsd
+
+        has_dx_next = grad_x_next is not None
+        dummy = x_c.new_empty(1)
+        dy_c = grad_y.contiguous()
+        dx_next_c = grad_x_next.contiguous() if has_dx_next else dummy
+
+        dx = torch.empty(orig_shape, device=device, dtype=ctx.x_dtype)
+        dd = torch.empty(orig_shape, device=device, dtype=ctx.d_dtype)
+        dg = torch.empty(ctx.g_shape, device=device, dtype=ctx.g_dtype)
+
+        if n_rows > 0:
+            rows_per_block, nw = _ln_bwd_block_cfg(n_rows, ctx.block_c)
+            if ctx.block_c >= 512:
+                nw = max(nw, 8)
+            num_blocks = triton.cdiv(n_rows, rows_per_block)
+            part_dw = torch.empty((num_blocks, C), device=device, dtype=torch.float32) if ctx.has_weight else dummy
+            part_db = torch.empty((num_blocks, C), device=device, dtype=torch.float32) if ctx.has_bias else dummy
+            part_dsx = torch.empty((num_blocks,), device=device, dtype=torch.float32) if compute_dsx else dummy
+            part_dsd = torch.empty((num_blocks,), device=device, dtype=torch.float32) if compute_dsd else dummy
+            x_next_dtype_code = 1 if ctx.x_next_dtype == torch.bfloat16 else (2 if ctx.x_next_dtype == torch.float16 else 0)
+            _grouped_gate_res_ln_bwd_kernel[(num_blocks,)](
+                x_c,
+                d_c,
+                g_c,
+                w_c,
+                sx_c,
+                sd_c,
+                mean,
+                rstd,
+                dy_c,
+                dx_next_c,
+                dx,
+                dd,
+                dg,
+                part_dw,
+                part_db,
+                part_dsx,
+                part_dsd,
+                n_rows,
+                C=C,
+                H=H,
+                HEAD_DIM=head_dim,
+                X_NEXT_DTYPE_CODE=x_next_dtype_code,
+                HAS_WEIGHT=ctx.has_weight,
+                HAS_BIAS=ctx.has_bias,
+                HAS_DX_NEXT=has_dx_next,
+                HAS_SX=ctx.has_sx,
+                HAS_SD=ctx.has_sd,
+                COMPUTE_DSX=compute_dsx,
+                COMPUTE_DSD=compute_dsd,
+                ROWS_PER_BLOCK=rows_per_block,
+                BLOCK_C=ctx.block_c,
+                num_warps=nw,
+            )
+            dw = part_dw.sum(dim=0).to(ctx.w_dtype) if (ctx.has_weight and ctx.needs_input_grad[3]) else None
+            db = part_db.sum(dim=0).to(ctx.b_dtype) if (ctx.has_bias and ctx.needs_input_grad[4]) else None
+            dsx = part_dsx.sum().reshape(ctx.sx_shape).to(ctx.sx_dtype) if compute_dsx else None
+            dsd = part_dsd.sum().reshape(ctx.sd_shape).to(ctx.sd_dtype) if compute_dsd else None
+        else:
+            dw = torch.zeros((C,), device=device, dtype=ctx.w_dtype) if (ctx.has_weight and ctx.needs_input_grad[3]) else None
+            db = torch.zeros((C,), device=device, dtype=ctx.b_dtype) if (ctx.has_bias and ctx.needs_input_grad[4]) else None
+            dsx = torch.zeros(ctx.sx_shape, device=device, dtype=ctx.sx_dtype) if compute_dsx else None
+            dsd = torch.zeros(ctx.sd_shape, device=device, dtype=ctx.sd_dtype) if compute_dsd else None
+
+        return (
+            dx if ctx.needs_input_grad[0] else None,
+            dd if ctx.needs_input_grad[1] else None,
+            dg if ctx.needs_input_grad[2] else None,
+            dw,
+            db,
+            None,
+            dsx,
+            dsd,
+        )
+
+
+def _grouped_gate_scaled_residual_add(
+    x: torch.Tensor,
+    delta: torch.Tensor,
+    g_logits: torch.Tensor,
+    sx: torch.Tensor | None,
+    sd: torch.Tensor | None,
+) -> torch.Tensor:
+    H = g_logits.size(-1)
+    head_dim = delta.size(-1) // H
+    fg = (2.0 * torch.sigmoid(g_logits.float())).to(delta.dtype)
+    gated = (delta.view(*delta.shape[:-1], H, head_dim) * fg.unsqueeze(-1)).reshape_as(delta)
+    return _scaled_residual_add(x, gated, sx, sd)
+
+
+def _fused_grouped_gate_residual_layernorm(
+    x: torch.Tensor,
+    delta: torch.Tensor,
+    g_logits: torch.Tensor,
+    weight: torch.Tensor | None,
+    bias: torch.Tensor | None,
+    eps: float,
+    sx: torch.Tensor | None = None,
+    sd: torch.Tensor | None = None,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    C = x.size(-1)
+    H = g_logits.size(-1)
+    head_dim = C // H if (H > 0 and C % H == 0) else 0
+    if (
+        _HAS_TRITON
+        and x.is_cuda
+        and delta.is_cuda
+        and g_logits.is_cuda
+        and x.shape == delta.shape
+        and g_logits.shape[:-1] == x.shape[:-1]
+        and head_dim > 0
+        and C <= 4096
+        and (C & (C - 1)) == 0
+        and (H & (H - 1)) == 0
+        and (head_dim & (head_dim - 1)) == 0
+        and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and delta.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and g_logits.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and (weight is None or weight.is_cuda)
+        and (bias is None or bias.is_cuda)
+        and (sx is None or (sx.is_cuda and sx.numel() == 1))
+        and (sd is None or (sd.is_cuda and sd.numel() == 1))
+    ):
+        return _FusedGroupedGateResidualLN.apply(x, delta, g_logits, weight, bias, float(eps), sx, sd)
+    x_next = _grouped_gate_scaled_residual_add(x, delta, g_logits, sx, sd)
+    y_norm = F.layer_norm(x_next, (C,), weight, bias, eps)
+    return x_next, y_norm
+
+
+class _FusedEcLogLayerNorm(torch.autograd.Function):
+    """Zero-spill, zero-atomic fused log1p(clamp(e_hit, 0)) + cat(c_hc) + LayerNorm."""
+
+    @staticmethod
+    def forward(ctx, cur_ec: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor, eps: float) -> torch.Tensor:
+        ec_c = cur_ec.contiguous()
+        w_c = weight.contiguous()
+        b_c = bias.contiguous()
+        E = ec_c.size(-1)
+        half_e = E // 2
+        n_rows = ec_c.numel() // E
+        out = torch.empty_like(ec_c)
+        mean = torch.empty((n_rows,), device=ec_c.device, dtype=torch.float32)
+        rstd = torch.empty((n_rows,), device=ec_c.device, dtype=torch.float32)
+        block_e = max(16, triton.next_power_of_2(E))
+        rows_per_cta = 16 if block_e <= 32 else 8
+        if n_rows > 0:
+            _ec_log_ln_fwd_kernel[(triton.cdiv(n_rows, rows_per_cta),)](
+                ec_c,
+                w_c,
+                b_c,
+                out,
+                mean,
+                rstd,
+                n_rows,
+                E=E,
+                HALF_E=half_e,
+                eps=float(eps),
+                ROWS_PER_CTA=rows_per_cta,
+                BLOCK_E=block_e,
+                num_warps=4,
+            )
+        ctx.block_e = block_e
+        ctx.half_e = half_e
+        ctx.w_dtype = weight.dtype
+        ctx.b_dtype = bias.dtype
+        ctx.save_for_backward(ec_c, w_c, mean, rstd)
+        return out
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor):
+        if grad_out is None:
+            return None, None, None, None
+        ec_c, w_c, mean, rstd = ctx.saved_tensors
+        E = ec_c.size(-1)
+        n_rows = ec_c.numel() // E
+        dy_c = grad_out.contiguous()
+        d_ec = torch.empty_like(ec_c)
+        if n_rows == 0:
+            dw = torch.zeros((E,), device=ec_c.device, dtype=ctx.w_dtype) if ctx.needs_input_grad[1] else None
+            db = torch.zeros((E,), device=ec_c.device, dtype=ctx.b_dtype) if ctx.needs_input_grad[2] else None
+            return d_ec if ctx.needs_input_grad[0] else None, dw, db, None
+
+        block_e = ctx.block_e
+        step_rows = 16 if block_e <= 32 else 8
+        rows_per_block = 256 if n_rows >= 256 else max(step_rows, triton.next_power_of_2(max(n_rows, 1)))
+        num_blocks = triton.cdiv(n_rows, rows_per_block)
+        part_dw = torch.empty((num_blocks, E), device=ec_c.device, dtype=torch.float32)
+        part_db = torch.empty((num_blocks, E), device=ec_c.device, dtype=torch.float32)
+        _ec_log_ln_bwd_kernel[(num_blocks,)](
+            ec_c,
+            w_c,
+            mean,
+            rstd,
+            dy_c,
+            d_ec,
+            part_dw,
+            part_db,
+            n_rows,
+            E=E,
+            HALF_E=ctx.half_e,
+            ROWS_PER_BLOCK=rows_per_block,
+            STEP_ROWS=step_rows,
+            BLOCK_E=block_e,
+            num_warps=4,
+        )
+        dw = part_dw.sum(dim=0).to(ctx.w_dtype) if ctx.needs_input_grad[1] else None
+        db = part_db.sum(dim=0).to(ctx.b_dtype) if ctx.needs_input_grad[2] else None
+        return d_ec if ctx.needs_input_grad[0] else None, dw, db, None
+
+
+def _fused_ec_log_layernorm(
+    cur_ec: torch.Tensor,
+    weight: torch.Tensor,
+    bias: torch.Tensor,
+    eps: float = 1e-5,
+) -> torch.Tensor:
+    E = cur_ec.size(-1)
+    if (
+        _HAS_TRITON
+        and cur_ec.is_cuda
+        and weight.is_cuda
+        and bias.is_cuda
+        and E % 2 == 0
+        and E <= 256
+        and cur_ec.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    ):
+        return _FusedEcLogLayerNorm.apply(cur_ec, weight, bias, float(eps))
+    half_e = E // 2
+    e_log = torch.log1p(cur_ec[..., :half_e].float().clamp(min=0.0))
+    ec_raw = torch.cat((e_log, cur_ec[..., half_e:].float()), dim=-1)
+    return F.layer_norm(ec_raw, (E,), weight.float(), bias.float(), eps).to(cur_ec.dtype)
+
+
+class _FusedDynEcBusStep(torch.autograd.Function):
+    """Zero-spill, zero-atomic dynamic ec_bus EMA + [ec_norm, next_bus] pack."""
+
+    @staticmethod
+    def forward(
+        ctx,
+        prev_bus: torch.Tensor,
+        ec_norm: torch.Tensor,
+        alpha_base: torch.Tensor,
+        alpha_dyn: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        pb_c = prev_bus.contiguous()
+        ce_c = ec_norm.contiguous()
+        ab_c = alpha_base.contiguous()
+        ad_c = alpha_dyn.contiguous()
+        B, T, E = ce_c.shape
+        n_rows = B * T
+        next_bus = torch.empty_like(ce_c)
+        next_ec_in = torch.empty((B, T, 2 * E), device=ce_c.device, dtype=ce_c.dtype)
+        block_e = max(16, triton.next_power_of_2(E))
+        rows_per_cta = 16 if block_e <= 32 else 8
+        if n_rows > 0:
+            _dyn_ec_bus_fwd_kernel[(triton.cdiv(n_rows, rows_per_cta),)](
+                pb_c,
+                ce_c,
+                ab_c,
+                ad_c,
+                next_bus,
+                next_ec_in,
+                n_rows,
+                E=E,
+                ROWS_PER_CTA=rows_per_cta,
+                BLOCK_E=block_e,
+                num_warps=4,
+            )
+        ctx.block_e = block_e
+        ctx.ab_dtype = alpha_base.dtype
+        ctx.ad_dtype = alpha_dyn.dtype
+        ctx.save_for_backward(pb_c, ce_c, ab_c, ad_c)
+        return next_bus, next_ec_in
+
+    @staticmethod
+    def backward(ctx, grad_next_bus: torch.Tensor | None, grad_next_ec_in: torch.Tensor | None):
+        if grad_next_bus is None and grad_next_ec_in is None:
+            return None, None, None, None
+        pb_c, ce_c, ab_c, ad_c = ctx.saved_tensors
+        B, T, E = ce_c.shape
+        n_rows = B * T
+        if n_rows == 0:
+            return (
+                torch.empty_like(pb_c),
+                torch.empty_like(ce_c),
+                torch.zeros_like(ab_c, dtype=ctx.ab_dtype),
+                torch.empty_like(ad_c, dtype=ctx.ad_dtype),
+            )
+        has_gnb = grad_next_bus is not None
+        has_gecin = grad_next_ec_in is not None
+        dummy = ce_c.new_empty(1)
+        gnb_c = grad_next_bus.contiguous() if has_gnb else dummy
+        gecin_c = grad_next_ec_in.contiguous() if has_gecin else dummy
+        d_pb = torch.empty_like(pb_c)
+        d_ce = torch.empty_like(ce_c)
+        d_ad = torch.empty_like(ad_c)
+        block_e = ctx.block_e
+        step_rows = 16 if block_e <= 32 else 8
+        rows_per_block = 256 if n_rows >= 256 else max(step_rows, triton.next_power_of_2(max(n_rows, 1)))
+        num_blocks = triton.cdiv(n_rows, rows_per_block)
+        part_dab = torch.empty((num_blocks, E), device=ce_c.device, dtype=torch.float32)
+        _dyn_ec_bus_bwd_kernel[(num_blocks,)](
+            pb_c,
+            ce_c,
+            ab_c,
+            ad_c,
+            gnb_c,
+            gecin_c,
+            d_pb,
+            d_ce,
+            d_ad,
+            part_dab,
+            n_rows,
+            E=E,
+            HAS_GNB=has_gnb,
+            HAS_GECIN=has_gecin,
+            ROWS_PER_BLOCK=rows_per_block,
+            STEP_ROWS=step_rows,
+            BLOCK_E=block_e,
+            num_warps=4,
+        )
+        d_ab = part_dab.sum(dim=0).to(ctx.ab_dtype)
+        return d_pb, d_ce, d_ab, d_ad
+
+
+def _fused_dyn_ec_bus_step(
+    prev_bus: torch.Tensor,
+    ec_norm: torch.Tensor,
+    alpha_base: torch.Tensor,
+    alpha_dyn: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    if (
+        _HAS_TRITON
+        and prev_bus.is_cuda
+        and ec_norm.is_cuda
+        and alpha_base.is_cuda
+        and alpha_dyn.is_cuda
+        and prev_bus.shape == ec_norm.shape
+        and alpha_dyn.shape == ec_norm.shape
+        and prev_bus.dtype == ec_norm.dtype
+        and ec_norm.size(-1) <= 256
+        and ec_norm.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    ):
+        return _FusedDynEcBusStep.apply(prev_bus, ec_norm, alpha_base, alpha_dyn)
+    a_dyn = torch.sigmoid(alpha_base.float() + alpha_dyn.float())
+    next_bus = (a_dyn * ec_norm.float() + (1.0 - a_dyn) * prev_bus.float()).to(ec_norm.dtype)
+    next_ec_in = torch.cat((ec_norm, next_bus), dim=-1)
+    return next_bus, next_ec_in
+
+
+class _FusedDynamicLogitTempScale(torch.autograd.Function):
+    """Zero-spill, zero-atomic 1-pass tokenwise x * exp(bound * tanh(t_raw))."""
+
+    @staticmethod
+    def forward(ctx, x: torch.Tensor, t_raw: torch.Tensor, bound: float) -> torch.Tensor:
+        x_c = x.contiguous()
+        t_c = t_raw.contiguous()
+        C = x_c.size(-1)
+        n_rows = x_c.numel() // C
+        out = torch.empty_like(x_c)
+        block_c = max(16, triton.next_power_of_2(C))
+        rows_per_cta, nw = _rownorm_block_cfg(block_c)
+        if n_rows > 0:
+            _dyn_temp_scale_fwd_kernel[(triton.cdiv(n_rows, rows_per_cta),)](
+                x_c,
+                t_c.view(n_rows),
+                out,
+                n_rows,
+                C=C,
+                BOUND=float(bound),
+                ROWS_PER_CTA=rows_per_cta,
+                BLOCK_C=block_c,
+                num_warps=nw,
+            )
+        ctx.bound = float(bound)
+        ctx.block_c = block_c
+        ctx.rows_per_cta = rows_per_cta
+        ctx.num_warps = nw
+        ctx.t_shape = t_c.shape
+        ctx.save_for_backward(x_c, t_c)
+        return out
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor):
+        if grad_out is None:
+            return None, None, None
+        x_c, t_c = ctx.saved_tensors
+        C = x_c.size(-1)
+        n_rows = x_c.numel() // C
+        dy_c = grad_out.contiguous()
+        dx = torch.empty_like(x_c)
+        dt = torch.empty(ctx.t_shape, device=t_c.device, dtype=t_c.dtype)
+        if n_rows > 0:
+            _dyn_temp_scale_bwd_kernel[(triton.cdiv(n_rows, ctx.rows_per_cta),)](
+                x_c,
+                t_c.view(n_rows),
+                dy_c,
+                dx,
+                dt.view(n_rows),
+                n_rows,
+                C=C,
+                BOUND=ctx.bound,
+                ROWS_PER_CTA=ctx.rows_per_cta,
+                BLOCK_C=ctx.block_c,
+                num_warps=ctx.num_warps,
+            )
+        return (
+            dx if ctx.needs_input_grad[0] else None,
+            dt if ctx.needs_input_grad[1] else None,
+            None,
+        )
+
+
+def _fused_dynamic_logit_temp_scale(
+    x: torch.Tensor,
+    t_raw: torch.Tensor,
+    bound: float,
+) -> torch.Tensor:
+    if (
+        _HAS_TRITON
+        and x.is_cuda
+        and t_raw.is_cuda
+        and x.size(-1) <= 4096
+        and t_raw.shape[:-1] == x.shape[:-1]
+        and t_raw.size(-1) == 1
+        and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and t_raw.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    ):
+        return _FusedDynamicLogitTempScale.apply(x, t_raw, float(bound))
+    tau = torch.exp(float(bound) * torch.tanh(t_raw.float())).to(x.dtype)
+    return x * tau
+
 try:
     from transformers import PretrainedConfig
 except ImportError:
@@ -1757,6 +2764,12 @@ class IrisConfig(PretrainedConfig):
         use_pre_head_adapter: bool = False,
         use_prev_og_to_decay_vg: bool = False,
         use_h47_leaky_silu_slot: bool = False,
+        # Iris-1C-v10 opt-in pure-Iris enhancements (all default off/legacy for v3..v9 compatibility)
+        use_ffn_res_gate: bool = False,
+        use_normed_dynamic_ec_bus: bool = False,
+        use_dynamic_logit_temp: bool = False,
+        dynamic_logit_temp_bound: float = 1.0,
+        stacked_head_mlp_rank: int = 0,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -1877,9 +2890,32 @@ class IrisConfig(PretrainedConfig):
             ("use_pre_head_adapter", use_pre_head_adapter),
             ("use_prev_og_to_decay_vg", use_prev_og_to_decay_vg),
             ("use_h47_leaky_silu_slot", use_h47_leaky_silu_slot),
+            ("use_ffn_res_gate", use_ffn_res_gate),
+            ("use_normed_dynamic_ec_bus", use_normed_dynamic_ec_bus),
+            ("use_dynamic_logit_temp", use_dynamic_logit_temp),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}")
+        _validate_non_negative_int("stacked_head_mlp_rank", stacked_head_mlp_rank)
+        if (
+            isinstance(dynamic_logit_temp_bound, bool)
+            or not isinstance(dynamic_logit_temp_bound, (int, float))
+            or not math.isfinite(dynamic_logit_temp_bound)
+            or not (0.0 < float(dynamic_logit_temp_bound) <= 4.0)
+        ):
+            raise ValueError(
+                "dynamic_logit_temp_bound must be a finite number in (0.0, 4.0], "
+                f"got {dynamic_logit_temp_bound!r}"
+            )
+        if use_ffn_res_gate and not use_cross_layer_control_bus:
+            raise ValueError("use_ffn_res_gate=True requires use_cross_layer_control_bus=True")
+        if use_normed_dynamic_ec_bus and (not use_ec_cumulative_bus or not use_cross_layer_control_bus):
+            raise ValueError(
+                "use_normed_dynamic_ec_bus=True requires use_ec_cumulative_bus=True "
+                "and use_cross_layer_control_bus=True"
+            )
+        if stacked_head_mlp_rank > 0 and not use_pre_head_adapter:
+            raise ValueError("stacked_head_mlp_rank > 0 requires use_pre_head_adapter=True")
         if tied_lm_head_norm_mode not in ("none", "unit_inv_sqrt_c", "mean_rms"):
             raise ValueError(
                 "tied_lm_head_norm_mode must be 'none', 'unit_inv_sqrt_c', or 'mean_rms', "
@@ -2079,6 +3115,11 @@ class IrisConfig(PretrainedConfig):
         self.use_pre_head_adapter = use_pre_head_adapter
         self.use_prev_og_to_decay_vg = use_prev_og_to_decay_vg
         self.use_h47_leaky_silu_slot = use_h47_leaky_silu_slot
+        self.use_ffn_res_gate = use_ffn_res_gate
+        self.use_normed_dynamic_ec_bus = use_normed_dynamic_ec_bus
+        self.use_dynamic_logit_temp = use_dynamic_logit_temp
+        self.dynamic_logit_temp_bound = float(dynamic_logit_temp_bound)
+        self.stacked_head_mlp_rank = int(stacked_head_mlp_rank)
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -2162,6 +3203,19 @@ class Block(nn.Module):
             self.register_parameter("res_xf_scale", None)
             self.register_parameter("res_ffn_scale", None)
 
+        self.use_ffn_res_gate = bool(getattr(config, "use_ffn_res_gate", False))
+        if self.use_ffn_res_gate:
+            H = config.num_attention_heads
+            og_r = config.out_gate_rank
+            self.ffn_res_gate_ec = nn.Linear(2 * H, H, bias=False)
+            self.ffn_res_gate_og = nn.Linear(og_r, H, bias=False)
+            with torch.no_grad():
+                nn.init.zeros_(self.ffn_res_gate_ec.weight)
+                nn.init.zeros_(self.ffn_res_gate_og.weight)
+        else:
+            self.ffn_res_gate_ec = None
+            self.ffn_res_gate_og = None
+
     def forward(
         self,
         x: torch.Tensor,
@@ -2236,11 +3290,26 @@ class Block(nn.Module):
                 sx=self.res_xm_scale,
                 sd=None,
             )
-            x = _scaled_residual_add(x, self.ffn(ln2_x), self.res_xf_scale, self.res_ffn_scale)
+            ffn_out = self.ffn(ln2_x)
+            if self.ffn_res_gate_ec is not None and bus_state is not None:
+                cur_ec, cur_og = bus_state
+                g_logits = self.ffn_res_gate_ec(cur_ec.to(cur_og.dtype)) + self.ffn_res_gate_og(cur_og)
+                x = _grouped_gate_scaled_residual_add(
+                    x, ffn_out, g_logits, self.res_xf_scale, self.res_ffn_scale
+                )
+            else:
+                x = _scaled_residual_add(x, ffn_out, self.res_xf_scale, self.res_ffn_scale)
         else:
             x = _scaled_residual_add(x, self.resid_drop(mixed), self.res_xm_scale, None)
             ffn_out = self.resid_drop(self.ffn(self.ln2(x)))
-            x = _scaled_residual_add(x, ffn_out, self.res_xf_scale, self.res_ffn_scale)
+            if self.ffn_res_gate_ec is not None and bus_state is not None:
+                cur_ec, cur_og = bus_state
+                g_logits = self.ffn_res_gate_ec(cur_ec.to(cur_og.dtype)) + self.ffn_res_gate_og(cur_og)
+                x = _grouped_gate_scaled_residual_add(
+                    x, ffn_out, g_logits, self.res_xf_scale, self.res_ffn_scale
+                )
+            else:
+                x = _scaled_residual_add(x, ffn_out, self.res_xf_scale, self.res_ffn_scale)
         if return_bus_state:
             if use_cache and return_value_first:
                 return x, cache, next_value_first, bus_state
@@ -2287,6 +3356,21 @@ class IrisForCausalLM(nn.Module):
             self.head_adapt = nn.Linear(config.hidden_size, config.hidden_size, bias=False)
         else:
             self.head_adapt = None
+        self.stacked_head_mlp_rank = int(getattr(config, "stacked_head_mlp_rank", 0))
+        if self.stacked_head_mlp_rank > 0:
+            self.head_mlp_ln = nn.LayerNorm(config.hidden_size, eps=config.layer_norm_epsilon)
+            self.head_mlp_up = nn.Linear(config.hidden_size, self.stacked_head_mlp_rank, bias=False)
+            self.head_mlp_down = nn.Linear(self.stacked_head_mlp_rank, config.hidden_size, bias=False)
+        else:
+            self.head_mlp_ln = None
+            self.head_mlp_up = None
+            self.head_mlp_down = None
+        self.use_dynamic_logit_temp = bool(getattr(config, "use_dynamic_logit_temp", False))
+        self.dynamic_logit_temp_bound = float(getattr(config, "dynamic_logit_temp_bound", 1.0))
+        if self.use_dynamic_logit_temp:
+            self.logit_temp_proj = nn.Linear(config.hidden_size, 1, bias=False)
+        else:
+            self.logit_temp_proj = None
 
         self._init_rwkv7_weights()
         if config.tie_word_embeddings:
@@ -2316,6 +3400,11 @@ class IrisForCausalLM(nn.Module):
             nn.init.zeros_(self.lm_head_log_scale)
         if self.head_adapt is not None:
             nn.init.zeros_(self.head_adapt.weight)
+        if self.head_mlp_up is not None:
+            nn.init.orthogonal_(self.head_mlp_up.weight, gain=1.0)
+            nn.init.zeros_(self.head_mlp_down.weight)
+        if self.logit_temp_proj is not None:
+            nn.init.zeros_(self.logit_temp_proj.weight)
 
         for block in self.block:
             # FFN (analogous to RWKV-7 CMix: input projs orthogonal, output proj zero).
@@ -2432,12 +3521,16 @@ class IrisForCausalLM(nn.Module):
                 "prev_og_erase_proj",
                 "prev_og_decay_proj",
                 "prev_og_vg_proj",
+                "ec_alpha_proj",
             ):
                 mod = getattr(mx, attr, None)
                 if mod is not None:
                     nn.init.zeros_(mod.weight)
             if getattr(mx, "ec_bus_alpha", None) is not None:
                 nn.init.zeros_(mx.ec_bus_alpha)
+            if block.ffn_res_gate_ec is not None:
+                nn.init.zeros_(block.ffn_res_gate_ec.weight)
+                nn.init.zeros_(block.ffn_res_gate_og.weight)
 
     def tie_weights(self):
         self.lm_head.weight = self.we.weight
@@ -2583,6 +3676,7 @@ class IrisForCausalLM(nn.Module):
         use_value_residual = bool(self.config.use_value_residual) and self.config.num_slots > 1
         use_control_bus = bool(getattr(self.config, "use_cross_layer_control_bus", False))
         use_ec_bus = bool(getattr(self.config, "use_ec_cumulative_bus", False)) and use_control_bus
+        use_normed_dyn_ec = bool(getattr(self.config, "use_normed_dynamic_ec_bus", False)) and use_ec_bus
         value_first = None
         prev_ec = None
         prev_ec_bus = None
@@ -2652,34 +3746,70 @@ class IrisForCausalLM(nn.Module):
                     sd=None,
                 )
                 ffn_out = block.ffn(ln2_x)
+                g_logits = None
+                if block.ffn_res_gate_ec is not None and bus_state is not None:
+                    cur_ec_b, cur_og_b = bus_state
+                    g_logits = block.ffn_res_gate_ec(cur_ec_b.to(cur_og_b.dtype)) + block.ffn_res_gate_og(cur_og_b)
 
                 if i + 1 < num_blocks:
                     next_block = self.block[i + 1]
                     if self._block_can_chain_fused_ln(next_block, x_mid):
-                        x, pre_ln1 = _fused_residual_layernorm(
-                            x_mid,
-                            ffn_out,
-                            next_block.ln1.weight,
-                            next_block.ln1.bias,
-                            next_block.ln1.eps,
-                            sx=block.res_xf_scale,
-                            sd=block.res_ffn_scale,
+                        if g_logits is not None:
+                            x, pre_ln1 = _fused_grouped_gate_residual_layernorm(
+                                x_mid,
+                                ffn_out,
+                                g_logits,
+                                next_block.ln1.weight,
+                                next_block.ln1.bias,
+                                next_block.ln1.eps,
+                                sx=block.res_xf_scale,
+                                sd=block.res_ffn_scale,
+                            )
+                        else:
+                            x, pre_ln1 = _fused_residual_layernorm(
+                                x_mid,
+                                ffn_out,
+                                next_block.ln1.weight,
+                                next_block.ln1.bias,
+                                next_block.ln1.eps,
+                                sx=block.res_xf_scale,
+                                sd=block.res_ffn_scale,
+                            )
+                    elif g_logits is not None:
+                        x = _grouped_gate_scaled_residual_add(
+                            x_mid, ffn_out, g_logits, block.res_xf_scale, block.res_ffn_scale
                         )
                     else:
                         x = _scaled_residual_add(
                             x_mid, ffn_out, block.res_xf_scale, block.res_ffn_scale
                         )
                 elif _ln_is_fusable(self.norm_before_lm_head, x_mid):
-                    _, x = _fused_residual_layernorm(
-                        x_mid,
-                        ffn_out,
-                        self.norm_before_lm_head.weight,
-                        self.norm_before_lm_head.bias,
-                        self.norm_before_lm_head.eps,
-                        sx=block.res_xf_scale,
-                        sd=block.res_ffn_scale,
-                    )
+                    if g_logits is not None:
+                        _, x = _fused_grouped_gate_residual_layernorm(
+                            x_mid,
+                            ffn_out,
+                            g_logits,
+                            self.norm_before_lm_head.weight,
+                            self.norm_before_lm_head.bias,
+                            self.norm_before_lm_head.eps,
+                            sx=block.res_xf_scale,
+                            sd=block.res_ffn_scale,
+                        )
+                    else:
+                        _, x = _fused_residual_layernorm(
+                            x_mid,
+                            ffn_out,
+                            self.norm_before_lm_head.weight,
+                            self.norm_before_lm_head.bias,
+                            self.norm_before_lm_head.eps,
+                            sx=block.res_xf_scale,
+                            sd=block.res_ffn_scale,
+                        )
                     final_norm_done = True
+                elif g_logits is not None:
+                    x = _grouped_gate_scaled_residual_add(
+                        x_mid, ffn_out, g_logits, block.res_xf_scale, block.res_ffn_scale
+                    )
                 else:
                     x = _scaled_residual_add(
                         x_mid, ffn_out, block.res_xf_scale, block.res_ffn_scale
@@ -2734,7 +3864,21 @@ class IrisForCausalLM(nn.Module):
                 cur_ec, cur_og = bus_state
                 if use_ec_bus:
                     if i + 1 < num_blocks:
-                        if prev_ec_bus is None:
+                        if use_normed_dyn_ec:
+                            ec_ln = block.mixer.ec_bus_ln
+                            ec_norm = _fused_ec_log_layernorm(
+                                cur_ec, ec_ln.weight, ec_ln.bias, ec_ln.eps
+                            )
+                            if prev_ec_bus is None:
+                                prev_ec_bus = ec_norm
+                                prev_ec_in = torch.cat((ec_norm, ec_norm), dim=-1)
+                            else:
+                                nxt_mx = self.block[i + 1].mixer
+                                alpha_dyn = nxt_mx.ec_alpha_proj(ec_norm)
+                                prev_ec_bus, prev_ec_in = _fused_dyn_ec_bus_step(
+                                    prev_ec_bus, ec_norm, nxt_mx.ec_bus_alpha, alpha_dyn
+                                )
+                        elif prev_ec_bus is None:
                             prev_ec_bus = cur_ec
                             prev_ec_in = torch.cat((cur_ec, cur_ec), dim=-1)
                         else:
@@ -2757,8 +3901,23 @@ class IrisForCausalLM(nn.Module):
                 )
             else:
                 x = self.norm_before_lm_head(x)
+        x_normed = x
         if self.head_adapt is not None:
-            x = x + self.head_adapt(x)
+            x = x_normed + self.head_adapt(x_normed)
+        if self.head_mlp_up is not None:
+            if _ln_is_fusable(self.head_mlp_ln, x):
+                h_ln = _fused_layernorm(
+                    x,
+                    self.head_mlp_ln.weight,
+                    self.head_mlp_ln.bias,
+                    self.head_mlp_ln.eps,
+                )
+            else:
+                h_ln = self.head_mlp_ln(x)
+            x = x + self.head_mlp_down(F.silu(self.head_mlp_up(h_ln)))
+        if self.logit_temp_proj is not None:
+            t_raw = self.logit_temp_proj(x_normed)
+            x = _fused_dynamic_logit_temp_scale(x, t_raw, self.dynamic_logit_temp_bound)
         return x, (tuple(cache) if use_cache else None)
 
     def forward(
