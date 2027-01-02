@@ -4980,7 +4980,7 @@ if _HAS_TRITON:
                         keep_val = 1.0 if ZERO_ERASE else keep
                         a_unclamped = td_base_hi * keep_val
                         d_td_raw = tl.where(
-                            (a_unclamped > 1e-5) & (a_unclamped < 1.0) & mask_rm, da, 0.0
+                            (a_unclamped >= 1e-5) & (a_unclamped <= 1.0) & mask_rm, da, 0.0
                         )
                         d_td_base = d_td_raw * keep_val
                         d_td = d_td_base * f_hi * (1.0 - s_neg)
