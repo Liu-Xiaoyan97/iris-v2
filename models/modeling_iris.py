@@ -954,6 +954,68 @@ if _HAS_TRITON:
         dt = dot * tau * BOUND * (1.0 - th * th)
         tl.store(dt_ptr + offs_r, dt, mask=mask_r)
 
+    @triton.jit
+    def _dual_anchor_blend_fwd_kernel(
+        v0_ptr,
+        vp_ptr,
+        g_ptr,
+        out_ptr,
+        N_rows,
+        D: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        """Zero-spill 1-pass dual-anchor value residual blend: out = v0 + tanh(g) * (vp - v0)."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_r = offs_r < N_rows
+        mask_d = offs_d < D
+        mask_rd = mask_r[:, None] & mask_d[None, :]
+        offs_rd = offs_r[:, None] * D + offs_d[None, :]
+
+        g = tl.load(g_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+        th = 2.0 * tl.sigmoid(2.0 * g) - 1.0
+        v0 = tl.load(v0_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+        vp = tl.load(vp_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+        out = v0 + th[:, None] * (vp - v0)
+        tl.store(out_ptr + offs_rd, out, mask=mask_rd)
+
+    @triton.jit
+    def _dual_anchor_blend_bwd_kernel(
+        v0_ptr,
+        vp_ptr,
+        g_ptr,
+        dy_ptr,
+        dv0_ptr,
+        dvp_ptr,
+        dg_ptr,
+        N_rows,
+        D: tl.constexpr,
+        ROWS_PER_CTA: tl.constexpr,
+        BLOCK_D: tl.constexpr,
+    ):
+        """Zero-spill, zero-atomic 1-pass backward for dual-anchor value residual blend."""
+        pid = tl.program_id(0).to(tl.int64)
+        offs_r = pid * ROWS_PER_CTA + tl.arange(0, ROWS_PER_CTA)
+        offs_d = tl.arange(0, BLOCK_D)
+        mask_r = offs_r < N_rows
+        mask_d = offs_d < D
+        mask_rd = mask_r[:, None] & mask_d[None, :]
+        offs_rd = offs_r[:, None] * D + offs_d[None, :]
+
+        g = tl.load(g_ptr + offs_r, mask=mask_r, other=0.0).to(tl.float32)
+        th = 2.0 * tl.sigmoid(2.0 * g) - 1.0
+        v0 = tl.load(v0_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+        vp = tl.load(vp_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+        dy = tl.load(dy_ptr + offs_rd, mask=mask_rd, other=0.0).to(tl.float32)
+
+        tl.store(dv0_ptr + offs_rd, dy * (1.0 - th[:, None]), mask=mask_rd)
+        tl.store(dvp_ptr + offs_rd, dy * th[:, None], mask=mask_rd)
+        dot = tl.sum(tl.where(mask_rd, dy * (vp - v0), 0.0), axis=1)
+        dg = dot * (1.0 - th * th)
+        tl.store(dg_ptr + offs_r, dg, mask=mask_r)
+
 
 def _ln_fwd_block_cfg(block_c: int) -> tuple[int, int]:
     if block_c <= 1024:
@@ -2631,6 +2693,94 @@ def _fused_dynamic_logit_temp_scale(
     tau = torch.exp(float(bound) * torch.tanh(t_raw.float())).to(x.dtype)
     return x * tau
 
+
+class _FusedDualAnchorBlend(torch.autograd.Function):
+    """Zero-spill, zero-atomic 1-pass dual-anchor value residual blend: v0 + tanh(g) * (vp - v0)."""
+
+    @staticmethod
+    def forward(ctx, v0: torch.Tensor, vp: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
+        v0_c = v0.contiguous()
+        vp_c = vp.contiguous()
+        g_c = g.contiguous()
+        D = v0_c.size(-1)
+        n_rows = v0_c.numel() // D
+        out = torch.empty_like(v0_c)
+        block_d = max(16, triton.next_power_of_2(D))
+        rows_per_cta = 8 if block_d <= 128 else (4 if block_d <= 256 else 2)
+        nw = 4 if block_d <= 512 else 8
+        if n_rows > 0:
+            _dual_anchor_blend_fwd_kernel[(triton.cdiv(n_rows, rows_per_cta),)](
+                v0_c,
+                vp_c,
+                g_c.view(n_rows),
+                out,
+                n_rows,
+                D=D,
+                ROWS_PER_CTA=rows_per_cta,
+                BLOCK_D=block_d,
+                num_warps=nw,
+            )
+        ctx.block_d = block_d
+        ctx.rows_per_cta = rows_per_cta
+        ctx.num_warps = nw
+        ctx.g_shape = g_c.shape
+        ctx.save_for_backward(v0_c, vp_c, g_c)
+        return out
+
+    @staticmethod
+    def backward(ctx, grad_out: torch.Tensor):
+        if grad_out is None:
+            return None, None, None
+        v0_c, vp_c, g_c = ctx.saved_tensors
+        D = v0_c.size(-1)
+        n_rows = v0_c.numel() // D
+        dy_c = grad_out.contiguous()
+        dv0 = torch.empty_like(v0_c)
+        dvp = torch.empty_like(vp_c)
+        dg = torch.empty(ctx.g_shape, device=g_c.device, dtype=g_c.dtype)
+        if n_rows > 0:
+            _dual_anchor_blend_bwd_kernel[(triton.cdiv(n_rows, ctx.rows_per_cta),)](
+                v0_c,
+                vp_c,
+                g_c.view(n_rows),
+                dy_c,
+                dv0,
+                dvp,
+                dg.view(n_rows),
+                n_rows,
+                D=D,
+                ROWS_PER_CTA=ctx.rows_per_cta,
+                BLOCK_D=ctx.block_d,
+                num_warps=ctx.num_warps,
+            )
+        return (
+            dv0 if ctx.needs_input_grad[0] else None,
+            dvp if ctx.needs_input_grad[1] else None,
+            dg if ctx.needs_input_grad[2] else None,
+        )
+
+
+def _fused_dual_anchor_blend(
+    v0: torch.Tensor,
+    vp: torch.Tensor,
+    g: torch.Tensor,
+) -> torch.Tensor:
+    if (
+        _HAS_TRITON
+        and v0.is_cuda
+        and vp.is_cuda
+        and g.is_cuda
+        and v0.shape == vp.shape
+        and g.shape == v0.shape[:-1]
+        and v0.size(-1) <= 1024
+        and v0.dtype == vp.dtype
+        and v0.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and g.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    ):
+        return _FusedDualAnchorBlend.apply(v0, vp, g)
+    gp = torch.tanh(g.float()).unsqueeze(-1)
+    return (v0.float() + gp * (vp.float() - v0.float())).to(v0.dtype)
+
 try:
     from transformers import PretrainedConfig
 except ImportError:
@@ -2770,6 +2920,9 @@ class IrisConfig(PretrainedConfig):
         use_dynamic_logit_temp: bool = False,
         dynamic_logit_temp_bound: float = 1.0,
         stacked_head_mlp_rank: int = 0,
+        # Iris-1C-v11 opt-in pure-Iris enhancements (all default False for v3..v10 compatibility)
+        use_dual_anchor_value_residual: bool = False,
+        use_h47_antijensen_decay: bool = False,
         # Compatibility aliases used in Iris configs/scripts
         n_embd: int | None = None,
         n_layer: int | None = None,
@@ -2893,6 +3046,8 @@ class IrisConfig(PretrainedConfig):
             ("use_ffn_res_gate", use_ffn_res_gate),
             ("use_normed_dynamic_ec_bus", use_normed_dynamic_ec_bus),
             ("use_dynamic_logit_temp", use_dynamic_logit_temp),
+            ("use_dual_anchor_value_residual", use_dual_anchor_value_residual),
+            ("use_h47_antijensen_decay", use_h47_antijensen_decay),
         ):
             if not isinstance(flag_val, bool):
                 raise ValueError(f"{flag_name} must be a bool, got {flag_val!r}")
@@ -2916,6 +3071,23 @@ class IrisConfig(PretrainedConfig):
             )
         if stacked_head_mlp_rank > 0 and not use_pre_head_adapter:
             raise ValueError("stacked_head_mlp_rank > 0 requires use_pre_head_adapter=True")
+        if use_dual_anchor_value_residual and (not use_value_residual or num_slots == 1):
+            raise ValueError(
+                "use_dual_anchor_value_residual=True requires use_value_residual=True and num_slots > 1"
+            )
+        if use_h47_antijensen_decay and (
+            not use_retention_prior
+            or retention_prior_mode != "head_stratified"
+            or num_slots == 1
+            or resolved_heads < 2
+            or resolved_heads % 2 != 0
+            or not use_h47_sparse_coupled_erase
+        ):
+            raise ValueError(
+                "use_h47_antijensen_decay=True requires use_retention_prior=True, "
+                "retention_prior_mode='head_stratified', num_slots > 1, even num_attention_heads >= 2, "
+                "and use_h47_sparse_coupled_erase=True"
+            )
         if tied_lm_head_norm_mode not in ("none", "unit_inv_sqrt_c", "mean_rms"):
             raise ValueError(
                 "tied_lm_head_norm_mode must be 'none', 'unit_inv_sqrt_c', or 'mean_rms', "
@@ -3120,6 +3292,8 @@ class IrisConfig(PretrainedConfig):
         self.use_dynamic_logit_temp = use_dynamic_logit_temp
         self.dynamic_logit_temp_bound = float(dynamic_logit_temp_bound)
         self.stacked_head_mlp_rank = int(stacked_head_mlp_rank)
+        self.use_dual_anchor_value_residual = use_dual_anchor_value_residual
+        self.use_h47_antijensen_decay = use_h47_antijensen_decay
 
         # Also store Iris aliases for compatibility with existing repo configs/scripts
         self.n_embd = resolved_hidden
@@ -3216,6 +3390,16 @@ class Block(nn.Module):
             self.ffn_res_gate_ec = None
             self.ffn_res_gate_og = None
 
+        self.use_dual_anchor_value_residual = bool(
+            getattr(config, "use_dual_anchor_value_residual", False)
+        )
+        if self.use_dual_anchor_value_residual and layer_id >= 2:
+            self.vprev_gate = nn.Linear(config.hidden_size, config.num_attention_heads, bias=False)
+            with torch.no_grad():
+                nn.init.zeros_(self.vprev_gate.weight)
+        else:
+            self.vprev_gate = None
+
     def forward(
         self,
         x: torch.Tensor,
@@ -3228,12 +3412,17 @@ class Block(nn.Module):
         prev_og: torch.Tensor | None = None,
         return_bus_state: bool = False,
         prev_ec_in: torch.Tensor | None = None,
+        value_prev: torch.Tensor | None = None,
+        return_value_prev: bool = False,
     ):
         ln1_x = (
             _fused_layernorm(x, self.ln1.weight, self.ln1.bias, self.ln1.eps)
             if _ln_is_fusable(self.ln1, x)
             else self.ln1(x)
         )
+        vf_arg = value_first
+        if self.vprev_gate is not None and value_first is not None and value_prev is not None:
+            vf_arg = _fused_dual_anchor_blend(value_first, value_prev, self.vprev_gate(ln1_x))
         if (
             return_bus_state
             or prev_ec is not None
@@ -3245,41 +3434,55 @@ class Block(nn.Module):
                 ln1_x,
                 past_key_value=past_key_value,
                 use_cache=use_cache,
-                value_first=value_first,
+                value_first=vf_arg,
                 return_value_first=return_value_first,
                 prev_ec=prev_ec,
                 prev_ec_bus=prev_ec_bus,
                 prev_og=prev_og,
                 return_bus_state=return_bus_state,
                 prev_ec_in=prev_ec_in,
+                return_ctx=return_value_prev,
             )
         else:
             mixed = self.mixer(
                 ln1_x,
                 past_key_value=past_key_value,
                 use_cache=use_cache,
-                value_first=value_first,
+                value_first=vf_arg,
                 return_value_first=return_value_first,
+                return_ctx=return_value_prev,
             )
         cache = None
         next_value_first = value_first
         bus_state = None
+        next_value_prev = None
+        if return_value_prev:
+            next_value_prev = mixed[-1]
+            mixed = mixed[:-1]
+            if len(mixed) == 1:
+                mixed = mixed[0]
         if return_bus_state:
             if use_cache and return_value_first:
-                mixed, cache, next_value_first, bus_state = mixed
+                mixed, cache, vf_ret, bus_state = mixed
             elif use_cache:
                 mixed, cache, bus_state = mixed
+                vf_ret = value_first
             elif return_value_first:
-                mixed, next_value_first, bus_state = mixed
+                mixed, vf_ret, bus_state = mixed
             else:
                 mixed, bus_state = mixed
+                vf_ret = value_first
         else:
             if use_cache and return_value_first:
-                mixed, cache, next_value_first = mixed
+                mixed, cache, vf_ret = mixed
             elif use_cache:
                 mixed, cache = mixed
+                vf_ret = value_first
             elif return_value_first:
-                mixed, next_value_first = mixed
+                mixed, vf_ret = mixed
+            else:
+                vf_ret = value_first
+        next_value_first = vf_ret if (self.layer_id == 0 or value_first is None) else value_first
         if isinstance(self.resid_drop, nn.Identity) and _ln_is_fusable(self.ln2, x) and mixed.is_cuda:
             x, ln2_x = _fused_residual_layernorm(
                 x,
@@ -3312,19 +3515,27 @@ class Block(nn.Module):
                 x = _scaled_residual_add(x, ffn_out, self.res_xf_scale, self.res_ffn_scale)
         if return_bus_state:
             if use_cache and return_value_first:
-                return x, cache, next_value_first, bus_state
-            if use_cache:
-                return x, cache, bus_state
-            if return_value_first:
-                return x, next_value_first, bus_state
-            return x, bus_state
-        if use_cache and return_value_first:
-            return x, cache, next_value_first
-        if use_cache:
-            return x, cache
-        if return_value_first:
-            return x, next_value_first
-        return x
+                res = (x, cache, next_value_first, bus_state)
+            elif use_cache:
+                res = (x, cache, bus_state)
+            elif return_value_first:
+                res = (x, next_value_first, bus_state)
+            else:
+                res = (x, bus_state)
+        else:
+            if use_cache and return_value_first:
+                res = (x, cache, next_value_first)
+            elif use_cache:
+                res = (x, cache)
+            elif return_value_first:
+                res = (x, next_value_first)
+            else:
+                res = x
+        if not return_value_prev:
+            return res
+        if isinstance(res, tuple):
+            return res + (next_value_prev,)
+        return (res, next_value_prev)
 
 
 class IrisForCausalLM(nn.Module):
@@ -3674,10 +3885,15 @@ class IrisForCausalLM(nn.Module):
 
         cache = [] if use_cache else None
         use_value_residual = bool(self.config.use_value_residual) and self.config.num_slots > 1
+        use_dual_anchor = (
+            bool(getattr(self.config, "use_dual_anchor_value_residual", False))
+            and use_value_residual
+        )
         use_control_bus = bool(getattr(self.config, "use_cross_layer_control_bus", False))
         use_ec_bus = bool(getattr(self.config, "use_ec_cumulative_bus", False)) and use_control_bus
         use_normed_dyn_ec = bool(getattr(self.config, "use_normed_dynamic_ec_bus", False)) and use_ec_bus
         value_first = None
+        value_prev = None
         prev_ec = None
         prev_ec_bus = None
         prev_ec_in = None
@@ -3689,6 +3905,7 @@ class IrisForCausalLM(nn.Module):
         for i, block in enumerate(self.block):
             past_key_value = past_key_values[i] if past_key_values is not None else None
             bus_state = None
+            need_v_prev = use_dual_anchor and (i + 1 < num_blocks)
             if self._block_can_chain_fused_ln(block, x):
                 ln1_x = (
                     pre_ln1
@@ -3696,27 +3913,40 @@ class IrisForCausalLM(nn.Module):
                     else _fused_layernorm(x, block.ln1.weight, block.ln1.bias, block.ln1.eps)
                 )
                 pre_ln1 = None
+                vf_arg = value_first
+                if block.vprev_gate is not None and value_first is not None and value_prev is not None:
+                    vf_arg = _fused_dual_anchor_blend(value_first, value_prev, block.vprev_gate(ln1_x))
                 if use_control_bus:
                     mixed = block.mixer(
                         ln1_x,
                         past_key_value=past_key_value,
                         use_cache=use_cache,
-                        value_first=value_first,
+                        value_first=vf_arg,
                         return_value_first=use_value_residual,
                         prev_ec=(None if use_ec_bus else prev_ec),
                         prev_ec_bus=None,
                         prev_og=prev_og,
                         return_bus_state=True,
                         prev_ec_in=(prev_ec_in if use_ec_bus else None),
+                        return_ctx=need_v_prev,
                     )
+                    if need_v_prev:
+                        value_prev = mixed[-1]
+                        mixed = mixed[:-1]
+                        if len(mixed) == 1:
+                            mixed = mixed[0]
                     if use_cache and use_value_residual:
-                        mixed, block_cache, value_first, bus_state = mixed
+                        mixed, block_cache, vf_ret, bus_state = mixed
                         cache.append(block_cache)
+                        if i == 0:
+                            value_first = vf_ret
                     elif use_cache:
                         mixed, block_cache, bus_state = mixed
                         cache.append(block_cache)
                     elif use_value_residual:
-                        mixed, value_first, bus_state = mixed
+                        mixed, vf_ret, bus_state = mixed
+                        if i == 0:
+                            value_first = vf_ret
                     else:
                         mixed, bus_state = mixed
                 else:
@@ -3724,17 +3954,27 @@ class IrisForCausalLM(nn.Module):
                         ln1_x,
                         past_key_value=past_key_value,
                         use_cache=use_cache,
-                        value_first=value_first,
+                        value_first=vf_arg,
                         return_value_first=use_value_residual,
+                        return_ctx=need_v_prev,
                     )
+                    if need_v_prev:
+                        value_prev = mixed[-1]
+                        mixed = mixed[:-1]
+                        if len(mixed) == 1:
+                            mixed = mixed[0]
                     if use_cache and use_value_residual:
-                        mixed, block_cache, value_first = mixed
+                        mixed, block_cache, vf_ret = mixed
                         cache.append(block_cache)
+                        if i == 0:
+                            value_first = vf_ret
                     elif use_cache:
                         mixed, block_cache = mixed
                         cache.append(block_cache)
                     elif use_value_residual:
-                        mixed, value_first = mixed
+                        mixed, vf_ret = mixed
+                        if i == 0:
+                            value_first = vf_ret
 
                 x_mid, ln2_x = _fused_residual_layernorm(
                     x,
@@ -3828,15 +4068,26 @@ class IrisForCausalLM(nn.Module):
                         prev_og=prev_og,
                         return_bus_state=True,
                         prev_ec_in=(prev_ec_in if use_ec_bus else None),
+                        value_prev=(value_prev if use_dual_anchor else None),
+                        return_value_prev=need_v_prev,
                     )
+                    if need_v_prev:
+                        value_prev = out[-1]
+                        out = out[:-1]
+                        if len(out) == 1:
+                            out = out[0]
                     if use_cache and use_value_residual:
-                        x, block_cache, value_first, bus_state = out
+                        x, block_cache, vf_ret, bus_state = out
                         cache.append(block_cache)
+                        if i == 0:
+                            value_first = vf_ret
                     elif use_cache:
                         x, block_cache, bus_state = out
                         cache.append(block_cache)
                     elif use_value_residual:
-                        x, value_first, bus_state = out
+                        x, vf_ret, bus_state = out
+                        if i == 0:
+                            value_first = vf_ret
                     else:
                         x, bus_state = out
                 elif use_value_residual:
@@ -3846,12 +4097,23 @@ class IrisForCausalLM(nn.Module):
                         use_cache=use_cache,
                         value_first=value_first,
                         return_value_first=True,
+                        value_prev=(value_prev if use_dual_anchor else None),
+                        return_value_prev=need_v_prev,
                     )
+                    if need_v_prev:
+                        value_prev = out[-1]
+                        out = out[:-1]
+                        if len(out) == 1:
+                            out = out[0]
                     if use_cache:
-                        x, block_cache, value_first = out
+                        x, block_cache, vf_ret = out
                         cache.append(block_cache)
+                        if i == 0:
+                            value_first = vf_ret
                     else:
-                        x, value_first = out
+                        x, vf_ret = out
+                        if i == 0:
+                            value_first = vf_ret
                 else:
                     out = block(x, past_key_value=past_key_value, use_cache=use_cache)
                     if use_cache:
