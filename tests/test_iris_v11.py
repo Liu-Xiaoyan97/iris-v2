@@ -12,15 +12,21 @@ from models import IrisConfig, IrisForCausalLM
 from models.modeling_iris import (
     _FusedDualAnchorBlend,
     _HAS_TRITON,
-    _dual_anchor_blend_bwd_kernel,
-    _dual_anchor_blend_fwd_kernel,
     _fused_dual_anchor_blend,
 )
 from models.utils.causalKernelMixer import (
     _FusedReadWriteDecayPrepBand,
-    _read_write_decay_prep_band_fwd_kernel,
-    _write_decay_prep_band_bwd_kernel,
 )
+
+if _HAS_TRITON:
+    from models.modeling_iris import (
+        _dual_anchor_blend_bwd_kernel,
+        _dual_anchor_blend_fwd_kernel,
+    )
+    from models.utils.causalKernelMixer import (
+        _read_write_decay_prep_band_fwd_kernel,
+        _write_decay_prep_band_bwd_kernel,
+    )
 from training import core
 
 
@@ -362,6 +368,81 @@ def test_v11_antijensen_band_prep_kernel_parity(dtype, zero_erase, prior_case):
     if not zero_erase:
         assert (t_be.grad.float() - r_be.grad.float()).abs().max().item() < tol
         assert (t_rep.grad.float() - r_rep.grad.float()).abs().max().item() < tol
+
+
+@pytest.mark.skipif(not (torch.cuda.is_available() and _HAS_TRITON), reason="CUDA+Triton required")
+@pytest.mark.parametrize("zero_erase", [False, True])
+def test_v11_antijensen_fp32_one_boundary_parity(zero_erase):
+    """Regression test for FP32 a_unclamped == 1.0 boundary (d=+10 on tau=10000 H7)."""
+    torch.manual_seed(202703)
+    B, T, H, M = 2, 16, 8, 64
+    half_h = H // 2
+    half_gate = half_h * M
+    decay_r = 32
+    stride_rg0 = half_gate + 8
+    off_beta = half_gate + decay_r
+    off_erase = 0 if zero_erase else off_beta + half_h
+    stride_wp = off_beta + half_h + (0 if zero_erase else half_h) + 4
+    be_stride = H if zero_erase else 2 * H
+
+    rg0 = torch.randn(B, T, stride_rg0, device="cuda", dtype=torch.float32)
+    rg1 = torch.randn(B, T, half_gate, device="cuda", dtype=torch.float32)
+    wp = torch.randn(2, B, T, stride_wp, device="cuda", dtype=torch.float32)
+    be_u = torch.randn(B, T, be_stride, device="cuda", dtype=torch.float32)
+    # Force large positive d=+10.0 so td_base_hi rounds to exact 1.0 in FP32 on H7 slow slots
+    td_band = torch.full((2, B, T, half_gate), 10.0, device="cuda", dtype=torch.float32)
+
+    floor = torch.empty((1, 1, half_h, M), device="cuda", dtype=torch.float32)
+    for hi, (lo, hi_t) in enumerate([(250.0, 750.0), (600.0, 1800.0), (1500.0, 4500.0), (3500.0, 10000.0)]):
+        taus = torch.exp(torch.linspace(math.log(lo), math.log(hi_t), M, dtype=torch.float64, device="cuda"))
+        floor[0, 0, hi] = torch.logit(torch.exp(-1.0 / taus)).float()
+    prior = torch.randn(1, 1, H, M, device="cuda", dtype=torch.float32)
+    prior[:, :, half_h:, :] = floor + 0.5
+
+    b_beta = torch.zeros(H, device="cuda", dtype=torch.float32)
+    b_erase = None if zero_erase else torch.zeros(H, device="cuda", dtype=torch.float32)
+    rep_s = None if zero_erase else torch.zeros(1, 1, half_h, 1, device="cuda", dtype=torch.float32)
+
+    t_wp = wp.clone().requires_grad_(True)
+    t_td = td_band.clone().requires_grad_(True)
+    t_prior = prior.clone().requires_grad_(True)
+    t_beu = be_u.clone().requires_grad_(True)
+    _, _, td_t, _, _ = _FusedReadWriteDecayPrepBand.apply(
+        rg0, rg1, t_wp, t_td, t_prior, b_beta, b_erase, rep_s, None, None,
+        H, M, off_beta, off_erase, (not zero_erase), True, t_beu,
+        True, (not zero_erase), zero_erase, True, False, True, True, floor,
+    )
+    assert (td_t[:, :, 7, -1] == 1.0).any(), "Test must hit FP32 exact 1.0 boundary"
+
+    r_wp = wp.clone().requires_grad_(True)
+    r_td = td_band.clone().requires_grad_(True)
+    r_prior = prior.clone().requires_grad_(True)
+    r_beu = be_u.clone().requires_grad_(True)
+    read_logits = torch.cat((rg0[..., :half_gate].reshape(B, T, half_h, M), rg1.reshape(B, T, half_h, M)), dim=2)
+    write_logits = torch.cat((r_wp[0, ..., :half_gate].reshape(B, T, half_h, M), r_wp[1, ..., :half_gate].reshape(B, T, half_h, M)), dim=2)
+    decay_logits = torch.cat((r_td[0].reshape(B, T, half_h, M), r_td[1].reshape(B, T, half_h, M)), dim=2)
+    beta_key = torch.cat((r_wp[0, ..., off_beta : off_beta + half_h], r_wp[1, ..., off_beta : off_beta + half_h]), dim=-1)
+    beta_logits = r_beu[..., :H].float() + beta_key.float()
+    erase_logits = None if zero_erase else (
+        r_beu[..., H : 2 * H].float() + torch.cat((r_wp[0, ..., off_erase : off_erase + half_h], r_wp[1, ..., off_erase : off_erase + half_h]), dim=-1).float()
+    )
+    from models.utils.causalKernelMixer import _fused_read_write_decay_h47_coupled_prep
+    _, _, td_r = _fused_read_write_decay_h47_coupled_prep(
+        read_logits, write_logits, decay_logits, r_prior, beta_logits, erase_logits, rep_s,
+        use_softerase=(not zero_erase), zero_erase=zero_erase,
+        use_h47_steep_shifted=True, use_leaky_silu_slot=False, use_h47_leaky_silu_slot=True,
+        use_h47_antijensen_decay=True, h47_prior_floor=floor,
+    )
+    g_td = torch.randn_like(td_t)
+    (td_t * g_td).sum().backward()
+    (td_r * g_td).sum().backward()
+    assert (t_td.grad - r_td.grad).abs().max().item() < 1e-5
+    assert (t_prior.grad - r_prior.grad).abs().max().item() < 5e-4
+    if zero_erase:
+        assert t_beu.grad.abs().max().item() == 0.0
+    else:
+        assert (t_beu.grad - r_beu.grad).abs().max().item() < 5e-4
+        assert (t_wp.grad[..., off_erase : off_erase + half_h] - r_wp.grad[..., off_erase : off_erase + half_h]).abs().max().item() < 5e-4
 
 
 @pytest.mark.skipif(not (torch.cuda.is_available() and _HAS_TRITON), reason="CUDA+Triton required")

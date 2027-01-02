@@ -90,6 +90,7 @@ def make_optimizer(model, p):
                 "ec_alpha_proj.weight",
                 "ffn_res_gate_ec.weight",
                 "ffn_res_gate_og.weight",
+                "vprev_gate.weight",
             )
             or name.endswith(
                 (

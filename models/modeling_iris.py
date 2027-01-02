@@ -3742,6 +3742,8 @@ class IrisForCausalLM(nn.Module):
             if block.ffn_res_gate_ec is not None:
                 nn.init.zeros_(block.ffn_res_gate_ec.weight)
                 nn.init.zeros_(block.ffn_res_gate_og.weight)
+            if block.vprev_gate is not None:
+                nn.init.zeros_(block.vprev_gate.weight)
 
     def tie_weights(self):
         self.lm_head.weight = self.we.weight
